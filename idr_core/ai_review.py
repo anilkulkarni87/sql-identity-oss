@@ -22,6 +22,7 @@ from .ai_config import AIConfigContext, candidate_errors, draft_hash, policy_err
 from .config import (
     apply_config_to_warehouse,
     compute_dry_run_summary,
+    normalize_config_lists,
     validate_config,
     validate_identifier,
 )
@@ -357,6 +358,7 @@ class AIReviewService:
             )
 
     def preview(self, config, options=None, progress=None, ground_truth=None):
+        config = normalize_config_lists(config)
         try:
             validate_config(config)
         except ValueError as exc:
@@ -761,6 +763,7 @@ class AIReviewService:
         }
 
     def patch(self, config, patch):
+        config = normalize_config_lists(config)
         if patch.get("base_draft_hash") != draft_hash(config):
             raise StaleReview("Patch is stale; review the current draft")
         candidate = copy.deepcopy(config)
@@ -817,6 +820,7 @@ class AIReviewService:
         return candidate
 
     def compare(self, run_id, config, patch, lens="default", progress=None):
+        config = normalize_config_lists(config)
         baseline = self.get(run_id, draft_hash(config), lens)
         row = self._row(run_id)
         if row["input_expires_at"] <= datetime.now(timezone.utc).isoformat():
@@ -965,6 +969,7 @@ class AIReviewService:
         report = self.get(run_id, fingerprint, lens)
         # Upgrade older aggregate reports without re-running extraction or graph work.
         if draft_config is not None:
+            draft_config = normalize_config_lists(draft_config)
             if draft_hash(draft_config) != fingerprint:
                 raise StaleReview("Draft changed; run a fresh preview")
             generic = "Some shared identifiers exceeded group limits"

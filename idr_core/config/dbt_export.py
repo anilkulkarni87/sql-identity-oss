@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from .loader import validate_config
-from .validators import DEFAULT_EXCLUSIONS
+from .validators import DEFAULT_EXCLUSIONS, normalize_config_lists
 
 
 def config_to_dbt_seeds(config: Dict[str, Any], output_dir: str) -> Dict[str, str]:
@@ -19,6 +19,7 @@ def config_to_dbt_seeds(config: Dict[str, Any], output_dir: str) -> Dict[str, st
     `idr_attribute_mappings.csv`, `idr_rules.csv`, `idr_exclusions.csv`,
     `idr_survivorship_rules.csv`, `idr_overrides.csv`).
     """
+    config = normalize_config_lists(config)
     validate_config(config)
     out_path = Path(output_dir).resolve()
     out_path.mkdir(parents=True, exist_ok=True)

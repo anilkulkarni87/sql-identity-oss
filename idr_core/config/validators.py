@@ -214,3 +214,39 @@ def build_where_clause(
     if lookback_minutes and lookback_minutes > 0:
         return f"{watermark_column} > ('{last_watermark}'::TIMESTAMP - INTERVAL '{lookback_minutes} minutes')"
     return f"{watermark_column} > '{last_watermark}'::TIMESTAMP"
+
+
+_CONFIG_LIST_KEYS = (
+    "sources",
+    "rules",
+    "fuzzy_rules",
+    "survivorship",
+    "exclusions",
+    "overrides",
+    "lenses",
+    "grouped_outputs",
+)
+
+
+def normalize_config_lists(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Coerce explicit `None` list fields (e.g., from API `IDRConfig` serialization) to `[]`."""
+    if not isinstance(config, dict):
+        return config
+    cfg = dict(config)
+    for key in _CONFIG_LIST_KEYS:
+        if key in cfg and cfg[key] is None:
+            cfg[key] = []
+    if isinstance(cfg.get("sources"), list):
+        norm_sources = []
+        for src in cfg["sources"]:
+            if isinstance(src, dict):
+                s = dict(src)
+                if "identifiers" in s and s["identifiers"] is None:
+                    s["identifiers"] = []
+                if "attributes" in s and s["attributes"] is None:
+                    s["attributes"] = []
+                norm_sources.append(s)
+            else:
+                norm_sources.append(src)
+        cfg["sources"] = norm_sources
+    return cfg

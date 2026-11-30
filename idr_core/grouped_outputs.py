@@ -69,11 +69,13 @@ class GroupedStateOutput(BaseModel):
 
 
 def validate_grouped_outputs(config):
-    definitions = [GroupedStateOutput.model_validate(v) for v in config.get("grouped_outputs", [])]
+    definitions = [
+        GroupedStateOutput.model_validate(v) for v in (config.get("grouped_outputs") or [])
+    ]
     ids = [d.id for d in definitions]
     if len(set(ids)) != len(ids):
         raise ValueError("Grouped output IDs must be unique")
-    sources = {s["id"] for s in config.get("sources", [])}
+    sources = {s["id"] for s in (config.get("sources") or [])}
     if any(s.source_id not in sources for d in definitions for s in d.sources):
         raise ValueError(
             "Grouped output references an unknown source; include it in Sources & Mappings"
@@ -84,7 +86,7 @@ def validate_grouped_outputs(config):
 def definitions_from_warehouse(adapter):
     return [
         GroupedStateOutput.model_validate(v)
-        for v in read_extensions(adapter).get("grouped_outputs", [])
+        for v in (read_extensions(adapter).get("grouped_outputs") or [])
     ]
 
 

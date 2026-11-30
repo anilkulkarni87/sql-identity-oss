@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .loader import validate_config
 from .roundtrip_sql import config_to_sql
-from .validators import DEFAULT_EXCLUSIONS
+from .validators import DEFAULT_EXCLUSIONS, normalize_config_lists
 
 META_CONFIG_TABLES = (
     "source_table",
@@ -170,16 +170,19 @@ def apply_config_to_warehouse(
         10,
         "Checking sources, rules, and mappings...",
     )
-    cfg = dict(raw_config or {})
-    for key in ("sources", "rules", "fuzzy_rules", "survivorship", "exclusions", "overrides"):
+    cfg = normalize_config_lists(dict(raw_config or {}))
+    for key in (
+        "sources",
+        "rules",
+        "fuzzy_rules",
+        "survivorship",
+        "exclusions",
+        "overrides",
+        "lenses",
+        "grouped_outputs",
+    ):
         if cfg.get(key) is None:
             cfg[key] = []
-    for src in cfg.get("sources", []):
-        if isinstance(src, dict):
-            if src.get("identifiers") is None:
-                src["identifiers"] = []
-            if src.get("attributes") is None:
-                src["attributes"] = []
 
     validate_config(cfg)
     if cfg.get("ai_assistance"):

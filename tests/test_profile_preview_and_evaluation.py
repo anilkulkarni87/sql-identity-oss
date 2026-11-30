@@ -588,3 +588,31 @@ def test_databricks_query_budget_sql_cursor_and_spark_job_group():
             BudgetAdapter(db_spark, check).execute("SELECT 1")
     assert spark_events["set"] and spark_events["cancelled"] == spark_events["set"]
     assert spark_events["cleared"] is True
+
+
+@pytest.mark.integration
+def test_dry_run_preview_handles_null_optional_list_fields(seeded_duckdb_adapter):
+    """GET /api/setup/config serializes unset optional lists as None; preview/validate must handle None."""
+    from idr_api.routers.setup import IDRConfig
+    from idr_core.ai_review import AIReviewService
+    from idr_core.config import sql_to_config
+
+    loaded = sql_to_config(seeded_duckdb_adapter)
+    ui_roundtrip = IDRConfig(**loaded).model_dump()
+    assert ui_roundtrip["grouped_outputs"] is None
+    assert ui_roundtrip["lenses"] is None
+    assert ui_roundtrip["overrides"] is None
+
+    # Also test explicit None on nested source attributes/identifiers and survivorship/fuzzy_rules
+    ui_roundtrip["fuzzy_rules"] = None
+    ui_roundtrip["exclusions"] = None
+    ui_roundtrip["survivorship"] = None
+    ui_roundtrip["sources"][1]["attributes"] = None
+
+    preview = AIReviewService(seeded_duckdb_adapter, "local").preview(
+        ui_roundtrip,
+        {"run_mode": "FULL", "strict": False, "max_iters": 15, "lens": "default"},
+    )
+    assert preview["status"] == "DRY_RUN_COMPLETE"
+    assert preview["profile_validation"]["grouped_outputs"] == []
+    assert preview["profile_validation"]["attributes"] == []

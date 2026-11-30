@@ -220,6 +220,7 @@ class IDRConfig(BaseModel):
     grouped_outputs: Optional[List[Dict[str, Any]]] = None
     evaluation: Optional[Dict[str, Any]] = None
     activation_delta: Optional[Dict[str, Any]] = None
+    generate_evidence: Optional[bool] = None
     use_default_exclusions: Optional[bool] = False
 
 

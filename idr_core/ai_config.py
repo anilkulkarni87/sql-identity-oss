@@ -39,6 +39,9 @@ class AIConfigContext(BaseModel):
 
 def draft_hash(config: dict) -> str:
     """New versioned fingerprint; do not change historical warehouse config hashes."""
+    from .config import normalize_config_lists
+
+    config = normalize_config_lists(config)
     semantic = {
         k: config.get(k) or []
         for k in (
@@ -375,8 +378,14 @@ def pointer(config: dict, path: str) -> Any:
 def candidate_errors(config: dict) -> list[str]:
     """Static contract shared by generation, preview, patching and config saves."""
     from .canonicalizers import validate_canonicalize_spec
-    from .config import validate_config, validate_identifier, validate_sql_expr
+    from .config import (
+        normalize_config_lists,
+        validate_config,
+        validate_identifier,
+        validate_sql_expr,
+    )
 
+    config = normalize_config_lists(config)
     errors = []
     try:
         validate_config(config)
@@ -454,6 +463,9 @@ def candidate_errors(config: dict) -> list[str]:
 def policy_errors(
     config: dict, context: AIConfigContext, base: dict | None = None, profile: Any = None
 ) -> list[str]:
+    from .config import normalize_config_lists
+
+    config = normalize_config_lists(config)
     errors = []
     table_map = profile.table_map() if profile else {}
     for s in config.get("sources", []):
@@ -491,7 +503,9 @@ def policy_errors(
 
 
 def enforce_policy(config: dict, context: AIConfigContext, profile: Any) -> tuple[dict, list[dict]]:
-    cfg = copy.deepcopy(config)
+    from .config import normalize_config_lists
+
+    cfg = normalize_config_lists(copy.deepcopy(config))
     decisions = []
     tmap = profile.table_map()
     kept = []
