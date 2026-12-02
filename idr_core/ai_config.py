@@ -65,7 +65,7 @@ def draft_hash(config: dict) -> str:
             "canonicalize": "LOWERCASE",
             "max_group_size": 10000,
             **rule,
-            "id": str(rule["id"]),
+            "id": str(rule.get("id") if rule.get("id") is not None else rule.get("rule_id", "")),
         }
         for rule in semantic["rules"]
     ]
@@ -490,7 +490,9 @@ def policy_errors(
                         )
     for rule in config.get("rules", []):
         if any(not identifier_allowed(k, context, profile) for k in rule.get("match_keys", [])):
-            errors.append(f"Rule {rule['id']} violates allowed matching identifiers")
+            errors.append(
+                f"Rule {rule.get('id') or rule.get('rule_id') or 'rule'} violates allowed matching identifiers"
+            )
     if config.get("fuzzy_rules") and not context.fuzzy:
         errors.append("Fuzzy matching requires explicit policy selection")
     for path in context.locked_fields:
@@ -549,7 +551,7 @@ def enforce_policy(config: dict, context: AIConfigContext, profile: Any) -> tupl
         else:
             decisions.append(
                 {
-                    "target": rule["id"],
+                    "target": rule.get("id") or rule.get("rule_id") or "rule",
                     "origin": "deterministic",
                     "reason": "Matching identifier requires policy approval",
                     "needs_review": True,
@@ -560,19 +562,20 @@ def enforce_policy(config: dict, context: AIConfigContext, profile: Any) -> tupl
         cfg.pop("fuzzy_rules", None)
     attrs = {a["name"] for s in kept for a in s.get("attributes", [])}
     cfg["survivorship"] = [x for x in cfg.get("survivorship", []) if x["attribute"] in attrs]
-    source_ids = {s["id"] for s in kept}
+    source_ids = {s.get("id") or s.get("table_id") or s.get("table") or "" for s in kept}
     sor = next(
         (
-            s["id"]
+            (s.get("id") or s.get("table_id") or s.get("table") or "")
             for s in kept
-            if s["id"] == context.system_of_record or s["table"] == context.system_of_record
+            if (s.get("id") or s.get("table_id") or "") == context.system_of_record
+            or s.get("table") == context.system_of_record
         ),
         None,
     )
     for sv in cfg["survivorship"]:
         sv["source_priority"] = [x for x in sv.get("source_priority", []) if x in source_ids]
         contributors = {
-            s["id"]
+            (s.get("id") or s.get("table_id") or s.get("table") or "")
             for s in kept
             if any(a["name"] == sv["attribute"] for a in s.get("attributes", []))
         }
@@ -584,7 +587,11 @@ def enforce_policy(config: dict, context: AIConfigContext, profile: Any) -> tupl
             sv["source_priority"] = [sor] + [x for x in sv["source_priority"] if x != sor]
             sv["strategy"] = (
                 "PRIORITY_RECENCY"
-                if any(s.get("watermark_column") for s in kept if s["id"] == sor)
+                if any(
+                    s.get("watermark_column")
+                    for s in kept
+                    if (s.get("id") or s.get("table_id") or s.get("table") or "") == sor
+                )
                 else "PRIORITY"
             )
         if sv["strategy"] == "ANY_TRUE" and any(

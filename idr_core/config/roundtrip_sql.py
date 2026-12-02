@@ -411,6 +411,22 @@ def config_to_sql(
     return [s for s in statements if s]
 
 
+_MISSING_COL_TOKENS = (
+    "no such column",
+    "unrecognized name",
+    "invalid identifier",
+    "binder error",
+    "unresolved_column",
+    "cannot be resolved",
+    "cannot resolve",
+)
+
+
+def _is_missing_column_error(exc: Exception) -> bool:
+    err_l = str(exc).lower()
+    return any(tok in err_l for tok in _MISSING_COL_TOKENS)
+
+
 def sql_to_config(adapter: Any) -> Dict[str, Any]:
     """Reconstruct configuration dictionary from current `idr_meta.*` table state."""
     config: Dict[str, Any] = {"sources": [], "rules": [], "survivorship": []}
@@ -425,17 +441,20 @@ def sql_to_config(adapter: Any) -> Dict[str, Any]:
                     WHERE is_active = TRUE
                 """)
             except Exception as e:
-                err_l = str(e).lower()
-                if (
-                    "no such column" in err_l
-                    or "unrecognized name" in err_l
-                    or "invalid identifier" in err_l
-                    or "binder error" in err_l
-                ):
+                if not _is_missing_column_error(e):
+                    raise e
+                try:
+                    return adp.query("""
+                        SELECT table_id, table_fqn, entity_type, entity_key_expr,
+                               watermark_column, watermark_lookback_minutes, deduplicate, dedup_order_by
+                        FROM idr_meta.source_table
+                        WHERE is_active = TRUE
+                    """)
+                except Exception:
                     try:
                         return adp.query("""
                             SELECT table_id, table_fqn, entity_type, entity_key_expr,
-                                   watermark_column, watermark_lookback_minutes, deduplicate, dedup_order_by
+                                   watermark_column, watermark_lookback_minutes
                             FROM idr_meta.source_table
                             WHERE is_active = TRUE
                         """)
@@ -454,7 +473,6 @@ def sql_to_config(adapter: Any) -> Dict[str, Any]:
                                 SELECT table_id, table_fqn, entity_type, entity_key_expr, watermark_column
                                 FROM idr_meta.source_table
                             """)
-                raise e
 
         def _query_ids():
             return adapter.query("SELECT * FROM idr_meta.identifier_mapping")
@@ -474,11 +492,7 @@ def sql_to_config(adapter: Any) -> Dict[str, Any]:
                     ORDER BY priority ASC
                 """)
             except Exception as e:
-                if (
-                    "no such column" in str(e).lower()
-                    or "unrecognized name" in str(e).lower()
-                    or "invalid identifier" in str(e).lower()
-                ):
+                if _is_missing_column_error(e):
                     print("Warning: 'is_active' column missing in rule, assuming all active.")
                     return adapter.query("SELECT * FROM idr_meta.rule ORDER BY priority ASC")
                 raise e
@@ -487,11 +501,7 @@ def sql_to_config(adapter: Any) -> Dict[str, Any]:
             try:
                 return adapter.query("SELECT * FROM idr_meta.survivorship_rule WHERE is_active = TRUE")
             except Exception as e:
-                if (
-                    "no such column" in str(e).lower()
-                    or "unrecognized name" in str(e).lower()
-                    or "invalid identifier" in str(e).lower()
-                ):
+                if _is_missing_column_error(e):
                     print(
                         "Warning: 'is_active' column missing in survivorship_rule, assuming all active."
                     )

@@ -104,14 +104,34 @@ def parse_config_snapshot_row(row: Dict[str, Any]) -> Dict[str, Any]:
         else:
             config_dict["rules"] = parsed_rules
 
+    for rule in config_dict.get("rules") or []:
+        if isinstance(rule, dict):
+            if "id" not in rule and "rule_id" in rule:
+                rule["id"] = str(rule["rule_id"])
+            if "match_keys" not in rule and rule.get("identifier_type"):
+                rule["match_keys"] = [rule["identifier_type"]]
+            if "type" not in rule:
+                rule["type"] = "EXACT"
+    for frule in config_dict.get("fuzzy_rules") or []:
+        if isinstance(frule, dict):
+            if "id" not in frule and "rule_id" in frule:
+                frule["id"] = str(frule["rule_id"])
+            if "type" not in frule:
+                frule["type"] = "FUZZY"
+    for lens in config_dict.get("lenses") or []:
+        if isinstance(lens, dict) and "id" not in lens and "lens_id" in lens:
+            lens["id"] = str(lens["lens_id"])
+
     if row.get("mappings_json"):
         parsed_surv = json.loads(row["mappings_json"])
         if isinstance(parsed_surv, list):
-            config_dict["survivorship"] = [
-                s
-                for s in parsed_surv
-                if isinstance(s, dict) and ("attribute" in s or "attribute_name" in s)
-            ]
+            normalized_surv = []
+            for s in parsed_surv:
+                if isinstance(s, dict) and ("attribute" in s or "attribute_name" in s):
+                    if "attribute" not in s and "attribute_name" in s:
+                        s["attribute"] = s["attribute_name"]
+                    normalized_surv.append(s)
+            config_dict["survivorship"] = normalized_surv
 
     return config_dict
 
