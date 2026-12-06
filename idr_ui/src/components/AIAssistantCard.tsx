@@ -23,7 +23,7 @@ const FALLBACK_META: Record<string, WarehouseAIMeta> = {
         engine: 'ai_query',
         default_model: 'system.ai.meta-llama-3-3-70b-instruct',
         placeholder: 'system.ai.meta-llama-3-3-70b-instruct',
-        hint: 'Select a Unity Gateway model service (system.ai.*) or custom serving endpoint.',
+        hint: 'Select a Unity Gateway model service (system.ai.*, <catalog>.<schema>.<service>) or provider target (<catalog>.<schema>.<service>/<model>).',
         requires_explicit_model: false,
     },
     snowflake: {
@@ -224,8 +224,8 @@ export function AIAssistantCard({ platform, connected }: AIAssistantCardProps) {
         isCloudWarehouse && aiProvider === 'warehouse' && warehouseModels.length > 0 && !useCustomWarehouseModel
 
     return (
-        <section className="surface-panel overflow-hidden">
-            <div className="px-4 py-3 bg-subtle border-b border-line flex flex-wrap items-center justify-between gap-2">
+        <section className="surface-panel">
+            <div className="px-4 py-3 bg-subtle border-b border-line rounded-t-md flex flex-wrap items-center justify-between gap-2">
                 <div>
                     <h2 className="text-[13px] font-semibold text-ink flex items-center gap-1.5">
                         <Bot className="w-4 h-4 text-accent" />
@@ -327,7 +327,7 @@ export function AIAssistantCard({ platform, connected }: AIAssistantCardProps) {
                                 placeholder={warehouseMeta.placeholder || 'Select a model…'}
                                 className="w-full"
                                 buttonClassName="py-1.5 font-mono"
-                                menuClassName="left-0 right-auto w-full"
+                                menuClassName="left-0 w-full font-mono"
                             />
                         ) : !isCloudWarehouse && aiProvider === 'ollama' && ollamaModels.length > 0 ? (
                             <CustomSelect

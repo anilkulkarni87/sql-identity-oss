@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
 
@@ -55,7 +57,7 @@ _WAREHOUSE_META: Dict[str, Dict[str, Any]] = {
         "engine": "ai_query",
         "default_model": DATABRICKS_DEFAULT_MODEL,
         "placeholder": "system.ai.meta-llama-3-3-70b-instruct",
-        "hint": "Select a Unity Gateway model service (system.ai.*) or custom serving endpoint.",
+        "hint": "Select a Unity Gateway model service (system.ai.*, <catalog>.<schema>.<service>) or provider target (<catalog>.<schema>.<service>/<model>).",
         "requires_explicit_model": False,
     },
     "snowflake": {
@@ -171,6 +173,21 @@ def _http_get_json(url: str, token: str, timeout: float) -> Any:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _http_post_json(
+    url: str, body: Dict[str, Any], headers: Dict[str, str], timeout: float
+) -> Dict[str, Any]:
+    payload = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="ignore")
+        raise RuntimeError(f"Databricks Unity Gateway HTTP {exc.code} from {url}: {detail[:300]}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise RuntimeError(f"Failed to reach Databricks Unity Gateway {url}: {exc}") from exc
+
+
 def _resolve_databricks_http_creds(conn_config: Optional[Dict[str, Any]]) -> tuple[str, str]:
     cfg = conn_config or {}
     raw_host = (
@@ -199,16 +216,153 @@ def _resolve_databricks_http_creds(conn_config: Optional[Dict[str, Any]]) -> tup
                 token = _fetch_databricks_oauth_token(host, client_id, client_secret)
             except Exception:
                 token = ""
+    if host and not token:
+        try:
+            raw_tok = subprocess.check_output(
+                ["databricks", "auth", "token", "--host", f"https://{host}"],
+                timeout=5,
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+            tok_data = json.loads(raw_tok)
+            token = str(tok_data.get("access_token") or tok_data.get("token_value") or "").strip()
+        except Exception:
+            token = ""
     return host, token
+
+
+def _is_chat_provider_target(api_types: Any, model_name: str) -> bool:
+    if isinstance(api_types, list) and api_types:
+        lowered = [str(t).lower() for t in api_types]
+        return any(
+            tok in api_t
+            for api_t in lowered
+            for tok in ("chat/completions", "messages", "generatecontent", "responses")
+        )
+    low_m = model_name.lower()
+    return not any(tok in low_m for tok in ("embedding", "embed", "whisper", "tts", "dall-e", "image"))
+
+
+def is_databricks_gateway_model(model: str) -> bool:
+    """Return True if model refers to a Unity Gateway model-provider target or custom UC model service."""
+    m = (model or "").strip()
+    if not m:
+        return False
+    if "/" in m:
+        return True
+    return m.count(".") == 2 and not m.lower().startswith("system.ai.")
+
+
+def call_databricks_unity_gateway(
+    model: str,
+    messages: List[Dict[str, str]],
+    temperature: float = 0.1,
+    json_mode: bool = False,
+    conn_config: Optional[Dict[str, Any]] = None,
+    timeout: float = 90.0,
+) -> str:
+    """Invoke a Databricks Unity Gateway model service or model provider service over HTTP."""
+    host, token = _resolve_databricks_http_creds(conn_config)
+    if not host or not token:
+        raise RuntimeError(
+            "Databricks Unity Gateway calls require an active Databricks host and token or OAuth session."
+        )
+
+    clean_model = model.strip()
+    if "/" in clean_model:
+        service_name, target_model = clean_model.split("/", 1)
+        service_name = service_name.strip()
+        target_model = target_model.strip()
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "Databricks-Model-Provider-Service": service_name,
+        }
+        lower_t = target_model.lower()
+        if lower_t.startswith("claude-"):
+            sys_parts = [m["content"] for m in messages if m.get("role") == "system"]
+            chat_msgs = [m for m in messages if m.get("role") != "system"]
+            body: Dict[str, Any] = {
+                "model": target_model,
+                "max_tokens": 4096,
+                "temperature": temperature,
+                "messages": chat_msgs,
+            }
+            if sys_parts:
+                body["system"] = "\n".join(sys_parts)
+            headers["anthropic-version"] = "2023-06-01"
+            data = _http_post_json(
+                f"https://{host}/ai-gateway/anthropic/v1/messages", body, headers, timeout
+            )
+            content = data.get("content") or []
+            return "".join(b.get("text", "") for b in content if isinstance(b, dict)).strip()
+
+        if lower_t.startswith("gemini-"):
+            sys_parts = [m["content"] for m in messages if m.get("role") == "system"]
+            contents = [
+                {
+                    "role": "model" if m.get("role") == "assistant" else "user",
+                    "parts": [{"text": m.get("content", "")}],
+                }
+                for m in messages
+                if m.get("role") != "system"
+            ]
+            body = {
+                "contents": contents,
+                "generationConfig": {"temperature": temperature},
+            }
+            if json_mode:
+                body["generationConfig"]["responseMimeType"] = "application/json"
+            if sys_parts:
+                body["systemInstruction"] = {"parts": [{"text": "\n".join(sys_parts)}]}
+            enc_model = urllib.parse.quote(target_model, safe="")
+            data = _http_post_json(
+                f"https://{host}/ai-gateway/gemini/v1beta/models/{enc_model}:generateContent",
+                body,
+                headers,
+                timeout,
+            )
+            candidates = data.get("candidates") or []
+            if not candidates:
+                raise RuntimeError(f"Empty candidates in Gemini Unity Gateway response: {data}")
+            parts = candidates[0].get("content", {}).get("parts", [])
+            return "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+
+        url = f"https://{host}/ai-gateway/openai/v1/chat/completions"
+        req_model = target_model
+    else:
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+        }
+        url = f"https://{host}/ai-gateway/mlflow/v1/chat/completions"
+        req_model = clean_model
+
+    body = {"model": req_model, "messages": messages, "temperature": temperature}
+    if json_mode:
+        body["response_format"] = {"type": "json_object"}
+    try:
+        data = _http_post_json(url, body, headers, timeout)
+    except RuntimeError as exc:
+        if json_mode and ("HTTP 400" in str(exc) or "HTTP 422" in str(exc)):
+            body.pop("response_format", None)
+            data = _http_post_json(url, body, headers, timeout)
+        else:
+            raise
+    choices = data.get("choices") or []
+    if not choices:
+        raise RuntimeError(f"Empty choices in Unity Gateway response: {data}")
+    return str(choices[0].get("message", {}).get("content", "") or "").strip()
 
 
 def _discover_databricks_models(conn_config: Optional[Dict[str, Any]], timeout: float) -> Dict[str, Any]:
     host, token = _resolve_databricks_http_creds(conn_config)
-    discovered: List[str] = []
+    discovered_services: List[str] = []
+    discovered_custom: List[str] = []
     if host and token:
         try:
             payload = _http_get_json(
-                f"https://{host}/api/2.1/unity-catalog/model-services?parent=schemas/system.ai&view=BASIC",
+                f"https://{host}/api/2.1/unity-catalog/model-services?view=BASIC",
                 token,
                 timeout,
             )
@@ -228,34 +382,79 @@ def _discover_databricks_models(conn_config: Optional[Dict[str, Any]], timeout: 
                             continue
                     elif "embedding" in name.lower() or "bge" in name.lower() or "gte" in name.lower():
                         continue
-                    discovered.append(name)
+                    if name.lower().startswith("system.ai."):
+                        discovered_services.append(name)
+                    else:
+                        discovered_custom.append(name)
         except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError):
             pass
 
-        if not discovered:
-            try:
-                ep_payload = _http_get_json(f"https://{host}/api/2.0/serving-endpoints", token, timeout)
-                endpoints = ep_payload.get("endpoints", ep_payload) if isinstance(ep_payload, dict) else ep_payload
-                if isinstance(endpoints, list):
-                    for ep in endpoints:
-                        if not isinstance(ep, dict):
+        try:
+            prov_payload = _http_get_json(
+                f"https://{host}/api/2.1/unity-catalog/model-provider-services",
+                token,
+                timeout,
+            )
+            providers = (
+                prov_payload.get("model_provider_services", prov_payload)
+                if isinstance(prov_payload, dict)
+                else prov_payload
+            )
+            if isinstance(providers, list):
+                for svc in providers:
+                    if not isinstance(svc, dict):
+                        continue
+                    svc_name = str(svc.get("name") or "").strip()
+                    if svc_name.startswith("model-provider-services/"):
+                        svc_name = svc_name[len("model-provider-services/") :]
+                    if not svc_name:
+                        continue
+                    targets = (svc.get("config") or {}).get("targets") or []
+                    for tgt in targets:
+                        if not isinstance(tgt, dict):
                             continue
-                        ep_name = str(ep.get("name") or "").strip()
-                        ready = str((ep.get("state") or {}).get("ready") or "").upper()
-                        task = str(ep.get("task") or "").lower()
-                        if ep_name and ready == "READY" and (not task or task == "llm/v1/chat"):
-                            discovered.append(ep_name)
-            except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError):
-                pass
+                        tgt_model = str(tgt.get("model") or "").strip()
+                        if tgt_model and _is_chat_provider_target(tgt.get("native_api_types"), tgt_model):
+                            discovered_custom.append(f"{svc_name}/{tgt_model}")
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError):
+            pass
 
-    unique_live = sorted(_dedupe_preserve(discovered))
+        try:
+            ep_payload = _http_get_json(f"https://{host}/api/2.0/serving-endpoints", token, timeout)
+            endpoints = ep_payload.get("endpoints", ep_payload) if isinstance(ep_payload, dict) else ep_payload
+            system_ai_set = {m.lower() for m in discovered_services}
+            if isinstance(endpoints, list):
+                for ep in endpoints:
+                    if not isinstance(ep, dict):
+                        continue
+                    ep_name = str(ep.get("name") or "").strip()
+                    ready = str((ep.get("state") or {}).get("ready") or "").upper()
+                    task = str(ep.get("task") or "").lower()
+                    if not ep_name or ready != "READY" or (task and task != "llm/v1/chat"):
+                        continue
+                    if ep_name.lower().startswith("databricks-"):
+                        mirror = f"system.ai.{ep_name[len('databricks-'):].lower()}"
+                        if mirror in system_ai_set:
+                            continue
+                    discovered_custom.append(ep_name)
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError):
+            pass
+
+    custom_sorted = sorted(_dedupe_preserve(discovered_custom))
+    system_sorted = sorted(_dedupe_preserve(discovered_services))
+    unique_live = _dedupe_preserve(custom_sorted + system_sorted)
     if unique_live:
+        custom_note = (
+            f" (including {len(custom_sorted)} custom Unity Gateway / serving endpoint(s))"
+            if custom_sorted
+            else ""
+        )
         return {
             "platform": "databricks",
             "models": unique_live,
             "source": "live",
             "default_model": DATABRICKS_DEFAULT_MODEL if DATABRICKS_DEFAULT_MODEL in unique_live else unique_live[0],
-            "note": f"Discovered {len(unique_live)} chat model(s) from Databricks workspace.",
+            "note": f"Discovered {len(unique_live)} chat model(s) from Databricks workspace{custom_note}.",
         }
     return {
         "platform": "databricks",

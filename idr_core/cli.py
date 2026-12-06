@@ -797,7 +797,9 @@ def get_adapter(args):
             dbx_kwargs, resolved_catalog = build_databricks_connect_kwargs(discovered_params)
             print(f"Connecting to Databricks ({dbx_kwargs['server_hostname']})...")
             conn = sql.connect(**dbx_kwargs)
-            return DatabricksAdapter(conn, catalog=resolved_catalog)
+            adapter = DatabricksAdapter(conn, catalog=resolved_catalog)
+            adapter._conn_config = dict(discovered_params or {})
+            return adapter
 
         except ImportError:
             raise ImportError(

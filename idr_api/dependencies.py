@@ -80,6 +80,10 @@ class IDRManager:
         return cls._instance
 
     def set_adapter_for_user(self, user_key: str, adapter: IDRAdapter, config: Dict[str, Any]):
+        try:
+            setattr(adapter, "_conn_config", dict(config or {}))
+        except Exception:
+            pass
         self._store.set_adapter(user_key, adapter, config)
         try:
             from idr_core.connection_manager import ConnectionManager

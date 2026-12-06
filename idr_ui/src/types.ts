@@ -139,15 +139,27 @@ export interface AIReview {
     status: 'no_detected_risks' | 'needs_review' | 'high_risk' | 'insufficient_evidence';
     health: string;
     headline: string;
+    ai_summary?: string;
     provider: string;
     model: string;
     pii_masked: boolean;
     telemetry: {
-        total_entities: number; total_clusters: number; singletons: number;
-        singleton_pct: number; singleton_entity_pct?: number; max_cluster_size: number; large_clusters: number;
+        total_entities: number; total_subjects?: number; total_children?: number;
+        total_clusters: number; singletons: number;
+        singleton_pct: number; singleton_entity_pct?: number;
+        max_cluster_size: number; max_subject_cluster_size?: number;
+        large_clusters: number; event_heavy_large_clusters?: number;
         edges_by_type: Record<string, number>;
-        rule_contributions?: Array<{rule_id: string; edge_count: number; causal_effect_measured: boolean}>;
-        source_coverage?: Array<{source_id: string; total_entities: number; singleton_entities: number}>;
+        rule_contributions?: Array<{
+            rule_id: string; edge_count: number;
+            max_value_fanout?: number; max_subject_value_fanout?: number; mapped_source_count?: number;
+            causal_effect_measured: boolean;
+        }>;
+        source_coverage?: Array<{
+            source_id: string; entity_type?: string;
+            total_entities: number; singleton_entities: number; singleton_pct?: number;
+        }>;
+        unruled_cross_source_identifiers?: Array<{identifier_type: string; source_count: number; sources: string[]}>;
         skipped_supernodes: Array<{ identifier_type: string; skipped_groups: number; max_group_size_seen: number }>;
     };
     findings: Array<{ severity: 'high' | 'medium' | 'info'; title: string; detail: string; metric: string; recommendation?: string; expected_effect?: string; tradeoff?: string; current_value?: number; proposed_value?: number | null; patch?: ReviewPatch | null }>;

@@ -245,7 +245,9 @@ def create_adapter(config: Dict[str, Any]) -> IDRAdapter:
 
         dbx_kwargs, catalog = build_databricks_connect_kwargs(config)
         conn = sql.connect(**dbx_kwargs)
-        return DatabricksAdapter(conn, catalog=catalog, schema_mapping=schema_mapping)
+        adapter = DatabricksAdapter(conn, catalog=catalog, schema_mapping=schema_mapping)
+        adapter._conn_config = dict(config or {})
+        return adapter
 
     raise ValueError(f"Unsupported or unspecified platform: '{platform}'")
 

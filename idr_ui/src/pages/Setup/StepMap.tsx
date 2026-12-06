@@ -71,6 +71,28 @@ function defaultCanonicalizerFor(type: string): string {
     return 'LOWERCASE';
 }
 
+function normalizeSourcesMap(sources: SourceConfig[]): Record<string, SourceConfig> {
+    const next: Record<string, SourceConfig> = {};
+    for (const src of sources) {
+        if (src.table) {
+            next[src.table] = {
+                ...src,
+                identifiers: (src.identifiers || []).map(i => ({
+                    ...i,
+                    column: i.column || i.expr || '',
+                    expr: i.expr || i.column || '',
+                })),
+                attributes: (src.attributes || []).map(a => ({
+                    ...a,
+                    column: a.column || a.expr || a.name,
+                    expr: a.expr || a.column || a.name,
+                })),
+            };
+        }
+    }
+    return next;
+}
+
 export default function StepMap({
     tables,
     initialConfig,
@@ -81,27 +103,9 @@ export default function StepMap({
     onBack,
 }: StepMapProps) {
     const [columns, setColumns] = useState<Record<string, TableColumn[]>>({});
-    const [config, setConfig] = useState<Record<string, SourceConfig>>(() => {
-        const init: Record<string, SourceConfig> = {};
-        for (const src of initialConfig?.sources || []) {
-            if (src.table) {
-                init[src.table] = {
-                    ...src,
-                    identifiers: (src.identifiers || []).map(i => ({
-                        ...i,
-                        column: i.column || i.expr || '',
-                        expr: i.expr || i.column || '',
-                    })),
-                    attributes: (src.attributes || []).map(a => ({
-                        ...a,
-                        column: a.column || a.expr || a.name,
-                        expr: a.expr || a.column || a.name,
-                    })),
-                };
-            }
-        }
-        return init;
-    });
+    const [config, setConfig] = useState<Record<string, SourceConfig>>(() =>
+        normalizeSourcesMap(initialConfig?.sources || [])
+    );
 
     const [activeTable, setActiveTable] = useState<string | null>(tables[0] || null);
     const [loadingCols, setLoadingCols] = useState(false);
@@ -130,6 +134,8 @@ export default function StepMap({
     const [advancedPolicy, setAdvancedPolicy] = useState(initialConfig?.ai_assistance || {...defaultAIContext});
     const [aiReport, setAiReport] = useState<Awaited<ReturnType<typeof api.suggestConfigAi>> | null>(null);
     const [aiReportOpen, setAiReportOpen] = useState<boolean>(true);
+    const [aiApplied, setAiApplied] = useState(false);
+    const [previousAiDraft, setPreviousAiDraft] = useState<{ config: IDRConfig; tables: string[] } | null>(null);
 
     const generationContext = {...advancedPolicy, grain: aiGrain, event_policy: aiEventPolicy,
         system_of_record: aiSystemOfRecord || null, fuzzy: aiFuzzy,
@@ -155,6 +161,23 @@ export default function StepMap({
     const initialAutoScannedRef = useRef(false);
     const lastEmittedSourcesSigRef = useRef<string>('');
 
+    const applyCandidateToDraft = (candidate: IDRConfig, fallbackTables?: string[]) => {
+        const nextMap = normalizeSourcesMap(candidate.sources || []);
+        const normalizedSources = (candidate.sources || []).map(s => (s.table && nextMap[s.table]) || s);
+        const normalizedCandidate: IDRConfig = { ...candidate, sources: normalizedSources };
+        const nextTables = normalizedSources.length > 0
+            ? normalizedSources.map(source => source.table).filter(Boolean)
+            : (fallbackTables || tables);
+        latestConfigRef.current = nextMap;
+        lastEmittedSourcesSigRef.current = JSON.stringify(normalizedCandidate.sources);
+        setConfig(nextMap);
+        if (nextTables.length > 0 && (!activeTable || !nextTables.includes(activeTable))) {
+            setActiveTable(nextTables[0]);
+        }
+        onTablesChange?.(nextTables);
+        onChange?.(normalizedCandidate);
+    };
+
     // Keep config synced when an external source (like JSON import or warehouse hydrate) replaces initialConfig
     useEffect(() => {
         if (!initialConfig?.sources) return;
@@ -162,25 +185,7 @@ export default function StepMap({
         if (incomingSig === lastEmittedSourcesSigRef.current) return;
         lastEmittedSourcesSigRef.current = incomingSig;
 
-        const next: Record<string, SourceConfig> = {};
-        for (const src of initialConfig.sources) {
-            if (src.table) {
-                next[src.table] = {
-                    ...src,
-                    identifiers: (src.identifiers || []).map(i => ({
-                        ...i,
-                        column: i.column || i.expr || '',
-                        expr: i.expr || i.column || '',
-                    })),
-                    attributes: (src.attributes || []).map(a => ({
-                        ...a,
-                        column: a.column || a.expr || a.name,
-                        expr: a.expr || a.column || a.name,
-                    })),
-                };
-            }
-        }
-        setConfig(next);
+        setConfig(normalizeSourcesMap(initialConfig.sources));
     }, [initialConfig?.sources]);
 
     // Ensure activeTable stays valid when tables change
@@ -305,22 +310,10 @@ export default function StepMap({
 
             // Re-read latest config AFTER async column discovery so we never overwrite hydrated warehouse/JSON config
             const currentMap: Record<string, SourceConfig> = { ...latestConfigRef.current };
-            const initialSources = latestInitialConfigRef.current?.sources || [];
-            for (const src of initialSources) {
-                if (src.table && !currentMap[src.table]) {
-                    currentMap[src.table] = {
-                        ...src,
-                        identifiers: (src.identifiers || []).map(i => ({
-                            ...i,
-                            column: i.column || i.expr || '',
-                            expr: i.expr || i.column || '',
-                        })),
-                        attributes: (src.attributes || []).map(a => ({
-                            ...a,
-                            column: a.column || a.expr || a.name,
-                            expr: a.expr || a.column || a.name,
-                        })),
-                    };
+            const initialMap = normalizeSourcesMap(latestInitialConfigRef.current?.sources || []);
+            for (const [tbl, src] of Object.entries(initialMap)) {
+                if (!currentMap[tbl]) {
+                    currentMap[tbl] = src;
                 }
             }
 
@@ -408,15 +401,17 @@ export default function StepMap({
         commitUpdate(next);
     };
 
+    const sameCol = (a: string | undefined, b: string) => (a || '').toLowerCase() === b.toLowerCase();
+
     const toggleAttribute = (table: string, colName: string) => {
         const curr = config[table];
         if (!curr) return;
         const currentAttrs = curr.attributes || [];
-        const exists = currentAttrs.find(a => (a.column || a.expr || a.name) === colName);
-        const colMeta = (columns[table] || []).find(c => c.name === colName);
+        const exists = currentAttrs.find(a => sameCol(a.column || a.expr || a.name, colName));
+        const colMeta = (columns[table] || []).find(c => sameCol(c.name, colName));
 
         const newAttrs: Attribute[] = exists
-            ? currentAttrs.filter(a => (a.column || a.expr || a.name) !== colName)
+            ? currentAttrs.filter(a => !sameCol(a.column || a.expr || a.name, colName))
             : [...currentAttrs, { name: colName, column: colName, expr: colName, data_type: colMeta?.type }];
 
         commitUpdate({
@@ -430,7 +425,7 @@ export default function StepMap({
         if (!curr) return;
         const safeName = newName.replace(/[^a-zA-Z0-9_]/g, '').toLowerCase();
         const newAttrs = (curr.attributes || []).map(a =>
-            (a.column || a.expr || a.name) === colName ? { ...a, name: safeName } : a
+            sameCol(a.column || a.expr || a.name, colName) ? { ...a, name: safeName } : a
         );
         commitUpdate({ ...config, [table]: { ...curr, attributes: newAttrs } });
     };
@@ -439,11 +434,11 @@ export default function StepMap({
         const curr = config[table];
         if (!curr) return;
         const currentIds = curr.identifiers || [];
-        const exists = currentIds.find(i => (i.column || i.expr) === colName);
+        const exists = currentIds.find(i => sameCol(i.column || i.expr, colName));
 
         let newIds: Identifier[];
         if (exists) {
-            newIds = currentIds.filter(i => (i.column || i.expr) !== colName);
+            newIds = currentIds.filter(i => !sameCol(i.column || i.expr, colName));
         } else {
             const matchedPattern = IDENTIFIER_PATTERNS.find(p => p.pattern.test(colName));
             const defaultType = matchedPattern ? matchedPattern.type : colName.toLowerCase().replace(/[^a-z0-9_]/g, '_');
@@ -461,7 +456,7 @@ export default function StepMap({
         if (!curr) return;
         const safeType = newType.replace(/[^a-zA-Z0-9_]/g, '').toLowerCase();
         const newIds = (curr.identifiers || []).map(i =>
-            (i.column || i.expr) === colName ? { ...i, type: safeType } : i
+            sameCol(i.column || i.expr, colName) ? { ...i, type: safeType } : i
         );
         commitUpdate({ ...config, [table]: { ...curr, identifiers: newIds } });
     };
@@ -470,14 +465,14 @@ export default function StepMap({
         const curr = config[table];
         if (!curr) return;
         const newIds = (curr.identifiers || []).map(i =>
-            (i.column || i.expr) === colName ? { ...i, is_match_key: i.is_match_key === false } : i
+            sameCol(i.column || i.expr, colName) ? { ...i, is_match_key: i.is_match_key === false } : i
         );
         commitUpdate({ ...config, [table]: { ...curr, identifiers: newIds } });
     };
 
     const getColumnState = (table: string, colName: string) => {
-        const attrMatch = (config[table]?.attributes || []).find(a => (a.column || a.expr || a.name) === colName);
-        const idMatch = (config[table]?.identifiers || []).find(i => (i.column || i.expr) === colName);
+        const attrMatch = (config[table]?.attributes || []).find(a => sameCol(a.column || a.expr || a.name, colName));
+        const idMatch = (config[table]?.identifiers || []).find(i => sameCol(i.column || i.expr, colName));
         return {
             isAttr: Boolean(attrMatch), attrName: attrMatch?.name,
             isId: Boolean(idMatch), type: idMatch?.type,
@@ -533,7 +528,7 @@ export default function StepMap({
                     {tables.length > 0 && (
                         <button
                             type="button"
-                            disabled={aiSuggesting}
+                            disabled={aiSuggesting || loadingCols}
                             onClick={async () => {
                                 setAiSuggesting(true);
                                 setAiProgress({
@@ -544,6 +539,8 @@ export default function StepMap({
                                 });
                                 setValidationError(null);
                                 setAiNotice(null);
+                                setAiApplied(false);
+                                setPreviousAiDraft(null);
                                 try {
                                     const base = latestInitialConfigRef.current || { sources: [] };
                                     const context = generationContext;
@@ -553,7 +550,24 @@ export default function StepMap({
                                     }, {mode: 'config', current_config: base, context});
                                     setAiReport(res);
                                     setAiReportOpen(true);
-                                    setAiNotice('Proposal generated. Review the diff and apply it to your draft before starting a preview.');
+                                    const suggested = res.suggested_config as unknown as IDRConfig;
+                                    if (
+                                        res.status !== 'invalid' &&
+                                        Boolean(res.validation_report?.valid) &&
+                                        suggested &&
+                                        Array.isArray(suggested.sources) &&
+                                        suggested.sources.length > 0
+                                    ) {
+                                        setPreviousAiDraft({ config: base, tables: [...tables] });
+                                        applyCandidateToDraft(suggested);
+                                        setAiApplied(true);
+                                        const modeLabel = res.generation_mode === 'deterministic_fallback'
+                                            ? 'Deterministic Fallback'
+                                            : `AI (${res.provider}:${res.model})`;
+                                        setAiNotice(`${modeLabel} applied proposed mappings, rules, and survivorship to your draft. Review below or Revert before saving.`);
+                                    } else {
+                                        setAiNotice('Proposal generated with validation errors. Review details below before applying.');
+                                    }
                                 } catch (err: any) {
                                     setValidationError(`AI Suggest failed: ${err?.message || err}`);
                                 } finally {
@@ -721,13 +735,20 @@ export default function StepMap({
                     </div>
 
                     <AIProposalReview proposal={aiReport}
-                        stale={proposalBase !== JSON.stringify({config:initialConfig || {sources: []}, context:generationContext})}
+                        applied={aiApplied}
+                        stale={!aiApplied && proposalBase !== JSON.stringify({config:initialConfig || {sources: []}, context:generationContext})}
                         onApply={(candidate) => {
-                            onTablesChange?.(candidate.sources.map(source => source.table));
-                            onChange?.(candidate);
-                            setAiNotice('Proposal applied to draft. Start a Dry Run to evaluate it.');
-                            setAiReport(null);
-                        }} />
+                            setPreviousAiDraft({ config: latestInitialConfigRef.current || { sources: [] }, tables: [...tables] });
+                            applyCandidateToDraft(candidate);
+                            setAiApplied(true);
+                            setAiNotice('Proposal applied to draft. Review mapped columns or start a Dry Run.');
+                        }}
+                        onRevert={previousAiDraft ? () => {
+                            applyCandidateToDraft(previousAiDraft.config, previousAiDraft.tables);
+                            setProposalBase(JSON.stringify({config:previousAiDraft.config, context:generationContext}));
+                            setAiApplied(false);
+                            setAiNotice('Reverted to your previous draft. You can re-apply the proposal below.');
+                        } : undefined} />
 
                     {aiReport.validation_report?.warnings && aiReport.validation_report.warnings.length > 0 && (
                         <div className="bg-status-warning-soft border border-status-warning-border rounded-md p-2.5 text-status-warning space-y-1">

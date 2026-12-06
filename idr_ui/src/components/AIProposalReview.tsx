@@ -9,17 +9,44 @@ interface Proposal {
     validation_report?: { valid: boolean; errors: string[] }
 }
 
-export default function AIProposalReview({ proposal, stale, onApply }: {
-    proposal: Proposal; stale: boolean; onApply: (config: IDRConfig) => void
+export default function AIProposalReview({ proposal, stale, applied = false, onApply, onRevert }: {
+    proposal: Proposal
+    stale: boolean
+    applied?: boolean
+    onApply: (config: IDRConfig) => void
+    onRevert?: () => void
 }) {
     const invalid = proposal.status === 'invalid' || !proposal.validation_report?.valid
+    const effectiveStale = !applied && stale
     const blockedReasonId = useId()
     const blockedReason = invalid
         ? 'Cannot apply this proposal because validation failed. Resolve the errors above or generate a new proposal.'
-        : stale ? 'The draft changed. Generate a fresh proposal.' : undefined
+        : effectiveStale ? 'The draft changed. Generate a fresh proposal.' : undefined
     return <section className="surface-panel border-accent-border p-3.5 space-y-2.5 text-xs" aria-label="Review AI proposal">
-        <p className="font-semibold text-ink">Proposal: {proposal.status.replace(/_/g, ' ')}</p>
-        <p className="text-ink-secondary">Review these changes before applying them to your draft. Preview execution is a separate action.</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold text-ink">Proposal: {proposal.status.replace(/_/g, ' ')}</p>
+                    {applied && <span className="badge-success">Applied to draft</span>}
+                </div>
+                <p className="text-ink-secondary">
+                    {applied
+                        ? 'Changes are applied to your local draft. Review below, edit as needed, or Revert before saving / running a preview.'
+                        : 'Review these changes before applying them to your draft. Preview execution is a separate action.'}
+                </p>
+            </div>
+            {applied ? (
+                onRevert && (
+                    <button type="button" onClick={onRevert} className="btn-secondary text-xs shrink-0">
+                        Revert to previous draft
+                    </button>
+                )
+            ) : (
+                <button type="button" disabled={invalid || effectiveStale} onClick={() => onApply(proposal.suggested_config as unknown as IDRConfig)}
+                    aria-describedby={blockedReason ? blockedReasonId : undefined} title={blockedReason}
+                    className="btn-primary text-xs shrink-0">Apply proposal to draft</button>
+            )}
+        </div>
         {proposal.validation_report?.errors.map((error, i) => <p role="alert" key={i} className="text-status-danger font-medium">{error}</p>)}
         {proposal.decisions.map((d, i) => <p key={`${d.target}:${i}`} className="text-ink-secondary"><span className="font-mono text-ink">{d.target}</span>: {d.reason}{d.needs_review ? ' — review required' : ''}</p>)}
         {proposal.diff.map(change => <details key={change.path} className="surface-subtle p-2.5">
@@ -30,8 +57,10 @@ export default function AIProposalReview({ proposal, stale, onApply }: {
             </div>
         </details>)}
         {blockedReason && <p id={blockedReasonId} role="status" className="text-status-warning">{blockedReason}</p>}
-        <button type="button" disabled={invalid || stale} onClick={() => onApply(proposal.suggested_config as unknown as IDRConfig)}
-            aria-describedby={blockedReason ? blockedReasonId : undefined} title={blockedReason}
-            className="btn-primary text-xs">Apply proposal to draft</button>
+        {!applied && (
+            <button type="button" disabled={invalid || effectiveStale} onClick={() => onApply(proposal.suggested_config as unknown as IDRConfig)}
+                aria-describedby={blockedReason ? blockedReasonId : undefined} title={blockedReason}
+                className="btn-primary text-xs">Apply proposal to draft</button>
+        )}
     </section>
 }

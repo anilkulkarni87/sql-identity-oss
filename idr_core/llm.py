@@ -393,6 +393,21 @@ class LLMClient:
         if dialect == "snowflake":
             sql = f"SELECT SNOWFLAKE.CORTEX.COMPLETE('{escaped_model}', '{escaped_prompt}') AS response"
         elif dialect == "databricks":
+            from idr_core.warehouse_ai import (
+                call_databricks_unity_gateway,
+                is_databricks_gateway_model,
+            )
+
+            raw_model = (model or "").strip()
+            if is_databricks_gateway_model(raw_model):
+                return call_databricks_unity_gateway(
+                    raw_model,
+                    messages,
+                    temperature=temperature,
+                    json_mode=json_mode,
+                    conn_config=getattr(self.adapter, "_conn_config", None),
+                    timeout=self.config.timeout,
+                )
             if json_mode:
                 structured_sql = (
                     f"SELECT ai_query('{escaped_model}', '{escaped_prompt}', "

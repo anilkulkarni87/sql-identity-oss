@@ -97,42 +97,69 @@ def test_discover_databricks_models_unity_gateway_and_fallbacks():
                 "supported_api_types": ["mlflow/v1/chat/completions"],
             },
             {
+                "name": "model-services/dev.ecom.custom_router",
+                "supported_api_types": ["mlflow/v1/chat/completions"],
+            },
+            {
                 "name": "model-services/system.ai.bge-large-en",
                 "supported_api_types": ["mlflow/v1/embeddings"],
             },
         ]
     }
-    with patch("urllib.request.urlopen", return_value=_fake_http(gw_payload)):
+    prov_payload = {
+        "model_provider_services": [
+            {
+                "name": "model-provider-services/dev.ecom.openai",
+                "config": {
+                    "targets": [
+                        {
+                            "model": "gpt-4o-mini",
+                            "native_api_types": ["openai/v1/chat/completions"],
+                        },
+                        {
+                            "model": "text-embedding-3-small",
+                            "native_api_types": ["openai/v1/embeddings"],
+                        },
+                    ]
+                },
+            }
+        ]
+    }
+    ep_payload = {
+        "endpoints": [
+            {"name": "databricks-gpt-oss-120b", "task": "llm/v1/chat", "state": {"ready": "READY"}},
+            {"name": "custom-chat-ep", "task": "llm/v1/chat", "state": {"ready": "READY"}},
+            {"name": "embed-ep", "task": "llm/v1/embeddings", "state": {"ready": "READY"}},
+            {"name": "stopped-ep", "task": "llm/v1/chat", "state": {"ready": "NOT_READY"}},
+        ]
+    }
+
+    def _mock_get(req, timeout=5.0):
+        url = req.full_url
+        if "unity-catalog/model-provider-services" in url:
+            return _fake_http(prov_payload)
+        if "unity-catalog/model-services" in url:
+            return _fake_http(gw_payload)
+        if "serving-endpoints" in url:
+            return _fake_http(ep_payload)
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    with patch("urllib.request.urlopen", side_effect=_mock_get):
         res = discover_warehouse_models(
             adapter,
             {"server_hostname": "dbc-test.cloud.databricks.com", "access_token": "dapi123"},
         )
     assert res["platform"] == "databricks"
     assert res["source"] == "live"
+    # Custom services & endpoints first (sorted), then system.ai.* (databricks-gpt-oss-120b deduplicated)
     assert res["models"] == [
+        "custom-chat-ep",
+        "dev.ecom.custom_router",
+        "dev.ecom.openai/gpt-4o-mini",
         "system.ai.gpt-oss-120b",
         "system.ai.meta-llama-3-3-70b-instruct",
     ]
     assert res["default_model"] == DATABRICKS_DEFAULT_MODEL
-
-    # Fallback to serving-endpoints when model-services returns empty
-    ep_payload = {
-        "endpoints": [
-            {"name": "custom-chat-ep", "task": "llm/v1/chat", "state": {"ready": "READY"}},
-            {"name": "embed-ep", "task": "llm/v1/embeddings", "state": {"ready": "READY"}},
-            {"name": "stopped-ep", "task": "llm/v1/chat", "state": {"ready": "NOT_READY"}},
-        ]
-    }
-    with patch(
-        "urllib.request.urlopen",
-        side_effect=[_fake_http({"model_services": []}), _fake_http(ep_payload)],
-    ):
-        ep_res = discover_warehouse_models(
-            adapter,
-            {"server_hostname": "dbc-test.cloud.databricks.com", "access_token": "dapi123"},
-        )
-    assert ep_res["source"] == "live"
-    assert ep_res["models"] == ["custom-chat-ep"]
 
     # Curated fallback when workspace calls fail
     with patch("urllib.request.urlopen", side_effect=OSError("offline")):
@@ -423,4 +450,67 @@ def test_databricks_legacy_schema_fallback_and_snapshot_rule_id_normalization():
         profile,
     )
     assert enforced["rules"] == []
+
+
+def test_databricks_unity_gateway_http_routing():
+    dbx = _StubWarehouseAdapter("databricks")
+    dbx._conn_config = {
+        "server_hostname": "dbc-test.cloud.databricks.com",
+        "access_token": "dapi-test-tok",
+    }
+
+    captured: list[tuple[str, dict, dict]] = []
+
+    def _mock_post(req, timeout=90.0):
+        body = json.loads(req.data.decode("utf-8"))
+        headers = {k.lower(): v for k, v in req.header_items()}
+        captured.append((req.full_url, headers, body))
+        if "/ai-gateway/anthropic/" in req.full_url:
+            return _fake_http({"content": [{"type": "text", "text": '{"verdict": "ok"}'}]})
+        return _fake_http({"choices": [{"message": {"content": '{"verdict": "ok"}'}}]})
+
+    # 1. Model provider service (OpenAI target) routes to /ai-gateway/openai/v1/chat/completions
+    with patch("urllib.request.urlopen", side_effect=_mock_post):
+        out = LLMClient(
+            LLMConfig(provider="warehouse", model="dev.ecom.openai/gpt-4o-mini"),
+            adapter=dbx,
+        ).chat_structured(
+            [{"role": "user", "content": "Evaluate cluster"}],
+            json_schema={"type": "object", "properties": {"verdict": {"type": "string"}}},
+        )
+    assert out == {"verdict": "ok"}
+    assert dbx.executed_sqls == []  # did NOT call SQL ai_query
+    url, hdrs, body = captured[-1]
+    assert url == "https://dbc-test.cloud.databricks.com/ai-gateway/openai/v1/chat/completions"
+    assert hdrs.get("databricks-model-provider-service") == "dev.ecom.openai"
+    assert hdrs.get("authorization") == "Bearer dapi-test-tok"
+    assert body["model"] == "gpt-4o-mini"
+    assert body.get("response_format") == {"type": "json_object"}
+
+    # 2. Custom Unity Gateway model service routes to /ai-gateway/mlflow/v1/chat/completions
+    with patch("urllib.request.urlopen", side_effect=_mock_post):
+        out_svc = LLMClient(
+            LLMConfig(provider="warehouse", model="dev.ecom.custom_router"),
+            adapter=dbx,
+        ).chat([{"role": "user", "content": "Hello"}])
+    assert out_svc == '{"verdict": "ok"}'
+    url2, hdrs2, body2 = captured[-1]
+    assert url2 == "https://dbc-test.cloud.databricks.com/ai-gateway/mlflow/v1/chat/completions"
+    assert "databricks-model-provider-service" not in hdrs2
+    assert body2["model"] == "dev.ecom.custom_router"
+
+    # 3. Model provider service (Anthropic target) routes to /ai-gateway/anthropic/v1/messages
+    with patch("urllib.request.urlopen", side_effect=_mock_post):
+        out_ant = LLMClient(
+            LLMConfig(provider="warehouse", model="dev.ecom.anthropic/claude-3-5-sonnet"),
+            adapter=dbx,
+        ).chat([{"role": "system", "content": "Be brief"}, {"role": "user", "content": "Hi"}])
+    assert out_ant == '{"verdict": "ok"}'
+    url3, hdrs3, body3 = captured[-1]
+    assert url3 == "https://dbc-test.cloud.databricks.com/ai-gateway/anthropic/v1/messages"
+    assert hdrs3.get("databricks-model-provider-service") == "dev.ecom.anthropic"
+    assert body3["model"] == "claude-3-5-sonnet"
+    assert body3["system"] == "Be brief"
+    assert dbx.executed_sqls == []
+
 

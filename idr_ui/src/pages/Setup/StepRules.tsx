@@ -85,11 +85,21 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
     const [aiGenerating, setAiGenerating] = useState(false)
     const [aiProgress, setAiProgress] = useState<AiProgressEvent | null>(null)
     const [aiReport, setAiReport] = useState<Awaited<ReturnType<typeof api.suggestConfigAi>> | null>(null)
+    const [aiApplied, setAiApplied] = useState(false)
+    const [previousAiDraft, setPreviousAiDraft] = useState<IDRConfig | null>(null)
 
     const latestConfigRef = useRef(config)
     latestConfigRef.current = config
 
     const lastEmittedSigRef = useRef<string>('')
+
+    const applyRuleCandidate = (candidate: IDRConfig) => {
+        const nextRules = combineFromConfig(candidate)
+        setRules(nextRules)
+        lastEmittedSigRef.current = serializeRuleSlice(candidate.rules || [], candidate.fuzzy_rules || [],
+            exclusions, overrides, useDefaultExclusions, lenses)
+        onChange?.(candidate)
+    }
 
     const serializeRuleSlice = (
         r: MatchingRule[],
@@ -192,6 +202,8 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
             message: `Connecting to warehouse to profile ${tables.length} table(s)…`,
         })
         setValidationError(null)
+        setAiApplied(false)
+        setPreviousAiDraft(null)
         try {
             const base = latestConfigRef.current
             setProposalBase(JSON.stringify({config:base, context:generationContext}))
@@ -200,6 +212,13 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                 context: generationContext,
             })
             setAiReport(res)
+            const suggested = res.suggested_config as unknown as IDRConfig
+            if (res.status !== 'invalid' && Boolean(res.validation_report?.valid) && suggested) {
+                setPreviousAiDraft(base)
+                applyRuleCandidate(suggested)
+                setAiApplied(true)
+                toast('success', 'AI rules applied to draft', 'Mappings are preserved. Review below or Revert before saving.')
+            }
         } catch (err: any) {
             setValidationError(`AI Rule Generator failed: ${err?.message || err}`)
         } finally {
@@ -488,16 +507,20 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
 
             <AIConfigPolicy context={aiContext} tables={config.sources.map(s => s.table)} onChange={setAiContext} showBasics />
             {aiReport && <AIProposalReview proposal={aiReport}
-                stale={proposalBase !== JSON.stringify({config, context:generationContext})}
+                applied={aiApplied}
+                stale={!aiApplied && proposalBase !== JSON.stringify({config, context:generationContext})}
                 onApply={(candidate) => {
-                    const nextRules = combineFromConfig(candidate)
-                    setRules(nextRules)
-                    lastEmittedSigRef.current = serializeRuleSlice(candidate.rules || [], candidate.fuzzy_rules || [],
-                        exclusions, overrides, useDefaultExclusions, lenses)
-                    onChange?.(candidate)
-                    setAiReport(null)
+                    setPreviousAiDraft(latestConfigRef.current)
+                    applyRuleCandidate(candidate)
+                    setAiApplied(true)
                     toast('success', 'Rules applied to draft', 'Mappings are preserved. Run a preview to evaluate changes.')
-                }} />}
+                }}
+                onRevert={previousAiDraft ? () => {
+                    applyRuleCandidate(previousAiDraft)
+                    setProposalBase(JSON.stringify({config:previousAiDraft, context:generationContext}))
+                    setAiApplied(false)
+                    toast('info', 'Reverted to previous draft')
+                } : undefined} />}
             {validationError && (
                 <div role="alert" className="p-3 rounded-md bg-status-warning-soft border border-status-warning-border text-xs text-status-warning flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0" />
