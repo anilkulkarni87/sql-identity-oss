@@ -226,8 +226,32 @@ def create_adapter(config: Dict[str, Any]) -> IDRAdapter:
 
         project = config.get("project_id") or config.get("project") or _env("IDR_PROJECT")
         location = config.get("location") or _env("IDR_LOCATION") or "US"
-        client = bigquery.Client(project=project)
-        return BigQueryAdapter(client, project, location=location, dataset_mapping=schema_mapping)
+        default_dataset = (
+            config.get("dataset")
+            or config.get("schema")
+            or _env("IDR_DATASET")
+            or _env("BIGQUERY_DATASET")
+        )
+        credentials_json = config.get("credentials_json") or config.get("credentials")
+        if credentials_json:
+            from google.oauth2 import service_account
+
+            info = (
+                json.loads(credentials_json)
+                if isinstance(credentials_json, str)
+                else credentials_json
+            )
+            creds = service_account.Credentials.from_service_account_info(info)
+            client = bigquery.Client(project=project, credentials=creds)
+        else:
+            client = bigquery.Client(project=project)
+        return BigQueryAdapter(
+            client,
+            project,
+            location=location,
+            dataset_mapping=schema_mapping,
+            default_dataset=default_dataset,
+        )
 
     if platform == "snowflake":
         import snowflake.connector

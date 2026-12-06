@@ -17,6 +17,9 @@ class ConnectionRequest(BaseModel):
     platform: str  # duckdb, snowflake, bigquery, databricks
     connection_string: Optional[str] = None
     project_id: Optional[str] = None  # BigQuery
+    dataset: Optional[str] = None  # BigQuery default dataset
+    location: Optional[str] = None  # BigQuery location
+    credentials_json: Optional[str] = None  # BigQuery service account JSON
     database: Optional[str] = None  # DuckDB path
     # Snowflake fields
     account: Optional[str] = None

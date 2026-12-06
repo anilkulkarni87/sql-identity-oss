@@ -14,6 +14,77 @@ from typing import Any, Dict, List, Optional
 
 from .base import IDRAdapter
 
+_RESERVED_IDR_DATASETS = ("idr_meta", "idr_work", "idr_out")
+
+
+def normalize_bigquery_dataset(raw_dataset: Optional[str]) -> Optional[str]:
+    """Normalize a BigQuery dataset input (strips whitespace/backticks and project prefix)."""
+    if not raw_dataset:
+        return None
+    cleaned = str(raw_dataset).strip().strip("`").strip()
+    if not cleaned:
+        return None
+    if "." in cleaned:
+        cleaned = cleaned.rsplit(".", 1)[-1].strip().strip("`").strip()
+    return cleaned or None
+
+
+def build_bigquery_dataset_mapping(
+    default_dataset: Optional[str],
+    explicit_mapping: Optional[Dict[str, str]] = None,
+) -> Optional[Dict[str, str]]:
+    """Namespace idr_meta/idr_work/idr_out under <dataset>_idr_* when default_dataset is given."""
+    if explicit_mapping:
+        return dict(explicit_mapping)
+    ds = normalize_bigquery_dataset(default_dataset)
+    if not ds or not re.fullmatch(r"[A-Za-z0-9_]+", ds):
+        return None
+    lower = ds.lower()
+    if lower in _RESERVED_IDR_DATASETS or lower.endswith(
+        tuple(f"_{s}" for s in _RESERVED_IDR_DATASETS)
+    ):
+        return None
+    return {schema: f"{ds}_{schema}" for schema in _RESERVED_IDR_DATASETS}
+
+
+def build_bigquery_adapter_from_params(params: Dict[str, Any]) -> "BigQueryAdapter":
+    """Construct a BigQueryAdapter from UI/API connection params with dataset location auto-detection."""
+    import json
+
+    from google.cloud import bigquery
+    from google.oauth2 import service_account
+
+    project = params.get("project_id") or params.get("project") or None
+    credentials_json = params.get("credentials_json") or params.get("credentials")
+
+    if credentials_json:
+        info = json.loads(credentials_json) if isinstance(credentials_json, str) else credentials_json
+        creds = service_account.Credentials.from_service_account_info(info)
+        client = bigquery.Client(project=project, credentials=creds)
+    else:
+        client = bigquery.Client(project=project)
+
+    resolved_project = project or getattr(client, "project", None)
+    raw_dataset = (params.get("dataset") or params.get("schema") or "").strip() or None
+    default_dataset = normalize_bigquery_dataset(raw_dataset)
+    location = (params.get("location") or "").strip()
+    if not location and default_dataset and resolved_project:
+        try:
+            ds_obj = client.get_dataset(f"{resolved_project}.{default_dataset}")
+            ds_loc = getattr(ds_obj, "location", None)
+            if isinstance(ds_loc, str) and ds_loc.strip():
+                location = ds_loc.strip()
+        except Exception:
+            pass
+
+    return BigQueryAdapter(
+        client,
+        project=resolved_project,
+        location=location or "US",
+        dataset_mapping=params.get("schema_mapping"),
+        default_dataset=default_dataset,
+    )
+
 
 class BigQueryAdapter(IDRAdapter):
     """
@@ -26,7 +97,12 @@ class BigQueryAdapter(IDRAdapter):
     """
 
     def __init__(
-        self, client, project: str, location: str = "US", dataset_mapping: Dict[str, str] = None
+        self,
+        client,
+        project: str,
+        location: str = "US",
+        dataset_mapping: Dict[str, str] = None,
+        default_dataset: Optional[str] = None,
     ):
         """
         Initialize with BigQuery client.
@@ -36,11 +112,14 @@ class BigQueryAdapter(IDRAdapter):
             project: GCP project ID
             location: BigQuery location (default: US)
             dataset_mapping: Map of schema names to dataset names (e.g. {'idr_out': 'my_dataset'})
+            default_dataset: Optional default source dataset; scopes discovery and namespaces IDR datasets
         """
         self.client = client
         self.project = project or getattr(client, "project", None)
         self.location = location
-        self.init_schema_mapping(dataset_mapping)
+        self.default_dataset = normalize_bigquery_dataset(default_dataset)
+        effective_mapping = build_bigquery_dataset_mapping(self.default_dataset, dataset_mapping)
+        self.init_schema_mapping(effective_mapping)
         self.dataset_mapping = dict(self.schema_mapping)
         self._budget_local = threading.local()
 
@@ -171,27 +250,31 @@ class BigQueryAdapter(IDRAdapter):
         self._wait_job(job)
 
     def _prepare_sql_simple(self, sql: str) -> str:
-        """Replace canonical schema references with `project`.dataset using word boundaries."""
+        """Replace canonical schema references with `project`.dataset outside string literals."""
         project_ref = self.project
         if project_ref and not project_ref.startswith("`"):
             project_ref = f"`{project_ref}`"
 
-        for schema in ("idr_out", "idr_meta", "idr_work"):
-            target_dataset = self.dataset_mapping.get(schema, schema)
-            prefix = f"{project_ref}.{target_dataset}" if project_ref else target_dataset
-            sql = re.sub(
-                rf"(?<![\w`\.]){schema}(?=\s*\.)",
-                prefix,
-                sql,
-                flags=re.IGNORECASE,
-            )
-            sql = re.sub(
-                rf"(\b(?:CREATE|DROP)\s+SCHEMA(?:\s+IF\s+(?:NOT\s+)?EXISTS)?\s+){schema}\b",
-                rf"\1{prefix}",
-                sql,
-                flags=re.IGNORECASE,
-            )
-        return sql
+        parts = re.split(r"('(?:\\.|''|[^'\\])*')", sql)
+        for idx in range(0, len(parts), 2):
+            seg = parts[idx]
+            for schema in ("idr_out", "idr_meta", "idr_work"):
+                target_dataset = self.dataset_mapping.get(schema, schema)
+                prefix = f"{project_ref}.{target_dataset}" if project_ref else target_dataset
+                seg = re.sub(
+                    rf"(?<![\w`\.]){schema}(?=\s*\.)",
+                    prefix,
+                    seg,
+                    flags=re.IGNORECASE,
+                )
+                seg = re.sub(
+                    rf"(\b(?:CREATE|DROP)\s+SCHEMA(?:\s+IF\s+(?:NOT\s+)?EXISTS)?\s+){schema}\b",
+                    rf"\1{prefix}",
+                    seg,
+                    flags=re.IGNORECASE,
+                )
+            parts[idx] = seg
+        return "".join(parts)
 
     def query(self, sql: str, params: Optional[List[Any]] = None) -> List[Dict[str, Any]]:
         """Execute SQL and return results as list of dicts."""
@@ -270,6 +353,8 @@ class BigQueryAdapter(IDRAdapter):
                 schema, table = parts
                 dataset = self.dataset_mapping.get(schema, schema)
                 table_ref = f"{self.project}.{dataset}.{table}"
+            elif len(parts) == 1 and self.default_dataset:
+                table_ref = f"{self.project}.{self.default_dataset}.{parts[0]}"
             else:
                 table_ref = ".".join(parts)
 
@@ -285,6 +370,8 @@ class BigQueryAdapter(IDRAdapter):
             # Handle schema alias if present
             dataset = self.dataset_mapping.get(parts[0], parts[0])
             table_ref = f"{self.project}.{dataset}.{parts[1]}"
+        elif len(parts) == 1 and self.default_dataset:
+            table_ref = f"{self.project}.{self.default_dataset}.{parts[0]}"
         else:
             table_ref = ".".join(parts)
 
@@ -315,9 +402,11 @@ class BigQueryAdapter(IDRAdapter):
         return getattr(self, "_table_descriptions", {}).get(table_fqn)
 
     def list_tables(self, schema: Optional[str] = None) -> List[str]:
-        """List tables in a dataset, or all datasets if schema is None."""
+        """List tables in a dataset, default_dataset, or all non-IDR datasets if neither is set."""
         if schema:
             datasets = [self.dataset_mapping.get(schema, schema)]
+        elif self.default_dataset:
+            datasets = [self.default_dataset]
         else:
             try:
                 datasets = [
@@ -327,6 +416,7 @@ class BigQueryAdapter(IDRAdapter):
                         d.dataset_id.startswith("idr_meta")
                         or d.dataset_id.startswith("idr_work")
                         or d.dataset_id.startswith("idr_out")
+                        or d.dataset_id.endswith(("_idr_meta", "_idr_work", "_idr_out"))
                         or re.fullmatch(r"ai_p[0-9a-f]{24}_idr_(meta|work|out)", d.dataset_id)
                     )
                 ]

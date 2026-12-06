@@ -882,8 +882,6 @@ class IDRRunner:
         # Escape strings for SQL
         status_safe = status.replace("'", "''")
         # Replace single quotes with double quotes to avoid SQL syntax issues with escaping
-        error_safe = (error or "").replace("'", '"').replace("\n", "\\n").replace("\r", "")
-
         self.logger.info(
             f"Run finished with status: {status}",
             extra={
@@ -898,8 +896,25 @@ class IDRRunner:
         )
 
         # Update run history
+        raw_warnings_json = json.dumps(self._warnings or [])
+        if self.adapter.dialect == "bigquery":
+            error_safe = (
+                (error or "")
+                .replace("\\", "\\\\")
+                .replace("'", "\\'")
+                .replace("\r", "")
+                .replace("\n", "\\n")
+            )
+            warnings_json = (
+                raw_warnings_json.replace("\\", "\\\\")
+                .replace("'", "\\'")
+                .replace("\r", "")
+                .replace("\n", "\\n")
+            )
+        else:
+            error_safe = (error or "").replace("'", '"').replace("\n", "\\n").replace("\r", "")
+            warnings_json = raw_warnings_json.replace("'", "''")
         error_clause = f", error_message = '{error_safe}'" if error else ""
-        warnings_json = json.dumps(self._warnings or []).replace("'", "''")
 
         try:
             self.adapter.execute(f"""

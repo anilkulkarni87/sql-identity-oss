@@ -5,6 +5,7 @@ from io import BytesIO
 from unittest.mock import patch
 
 import duckdb
+import pytest
 from fastapi.testclient import TestClient
 
 from idr_api.main import app
@@ -984,5 +985,41 @@ def test_ai_rule_generator_lifts_degenerate_unit_max_group_size():
     spec, _ = gen._assemble_plan(sources, [], pass_b, SafeSchemaProfile(dialect="duckdb"))
     assert spec.rules[0].max_group_size >= 50
     adapter.close()
+
+
+def test_bigquery_ml_generate_text_escapes_multiline_strings_and_surfaces_status():
+    class _StubBQ:
+        dialect = "bigquery"
+
+        def __init__(self, rows):
+            self.rows = rows
+            self.last_sql = ""
+
+        def query(self, sql: str):
+            self.last_sql = sql
+            return self.rows
+
+    bq = _StubBQ([{"response": "OK", "status": ""}])
+    client = LLMClient(
+        LLMConfig(provider="warehouse", model="`ga4-134745.ecom.gemini-flash`"),
+        adapter=bq,
+    )
+    out = client.chat(
+        [
+            {"role": "system", "content": "Reply with exactly: OK"},
+            {"role": "user", "content": "Bob's path C:\\tmp\nping"},
+        ]
+    )
+    assert out == "OK"
+    assert "\n" not in bq.last_sql
+    assert "MODEL `ga4-134745.ecom.gemini-flash`" in bq.last_sql
+    assert "Bob\\'s path C:\\\\tmp\\nping" in bq.last_sql
+
+    bq_err = _StubBQ([{"response": None, "status": "PERMISSION_DENIED: Vertex AI API disabled"}])
+    with pytest.raises(RuntimeError, match="PERMISSION_DENIED"):
+        LLMClient(
+            LLMConfig(provider="warehouse", model="ga4-134745.ecom.gemini-flash"),
+            adapter=bq_err,
+        ).chat([{"role": "user", "content": "ping"}])
 
 

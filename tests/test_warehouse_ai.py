@@ -514,3 +514,113 @@ def test_databricks_unity_gateway_http_routing():
     assert dbx.executed_sqls == []
 
 
+def test_discover_bigquery_models_prioritizes_default_dataset_handles_errors_and_falls_back():
+    class _ResilientBQClient:
+        def list_datasets(self, project: str):
+            return [SimpleNamespace(dataset_id="restricted_ds")]
+
+        def list_models(self, ds_ref: str):
+            if ds_ref.endswith(".restricted_ds"):
+                raise RuntimeError("403 Access Denied")
+            assert ds_ref == "ga4-134745.ecom"
+            return [
+                SimpleNamespace(
+                    project="ga4-134745",
+                    dataset_id="ecom",
+                    model_id="gemini-flash",
+                    model_type="REMOTE_MODEL",
+                )
+            ]
+
+    adapter = _StubWarehouseAdapter("bigquery", project="ga4-134745")
+    adapter.default_dataset = "ecom"
+    adapter.client = _ResilientBQClient()
+    res = discover_warehouse_models(adapter)
+    assert res["source"] == "live"
+    assert res["models"] == ["ga4-134745.ecom.gemini-flash"]
+
+    # Falls back to INFORMATION_SCHEMA.MODELS when client.list_models finds nothing
+    class _EmptyListClient:
+        def list_datasets(self, project: str):
+            return []
+
+        def list_models(self, ds_ref: str):
+            return []
+
+    fallback_adapter = _StubWarehouseAdapter(
+        "bigquery",
+        project="ga4-134745",
+        rows=[{"model_fqn": "ga4-134745.ecom.gemini-flash"}],
+    )
+    fallback_adapter.client = _EmptyListClient()
+    fb_res = discover_warehouse_models(fallback_adapter)
+    assert fb_res["source"] == "live"
+    assert fb_res["models"] == ["ga4-134745.ecom.gemini-flash"]
+    assert "UPPER(model_type) LIKE 'REMOTE%'" in fallback_adapter.executed_sqls[0]
+
+
+def test_discover_bigquery_models_includes_cloud_ai_llm_and_open_model_and_dataset_info_schema():
+    class _VertexBQClient:
+        def list_datasets(self, project: str):
+            return [SimpleNamespace(dataset_id="ecom")]
+
+        def list_models(self, ds_ref: str):
+            return [
+                SimpleNamespace(
+                    project="ga4-134745",
+                    dataset_id="ecom",
+                    model_id="gemini_flash",
+                    model_type="CLOUD_AI_LARGE_LANGUAGE_MODEL_V1",
+                ),
+                SimpleNamespace(
+                    project="ga4-134745",
+                    dataset_id="ecom",
+                    model_id="gemma_open",
+                    model_type="OPEN_MODEL",
+                ),
+                SimpleNamespace(
+                    project="ga4-134745",
+                    dataset_id="ecom",
+                    model_id="seg_kmeans",
+                    model_type="KMEANS",
+                ),
+                SimpleNamespace(
+                    project="ga4-134745",
+                    dataset_id="ecom",
+                    model_id="img_vision",
+                    model_type="CLOUD_AI_VISION_V1",
+                    _properties={"remoteModelInfo": {"endpoint": "vision"}},
+                ),
+            ]
+
+    adapter = _StubWarehouseAdapter("bigquery", project="ga4-134745")
+    adapter.default_dataset = "ecom"
+    adapter.client = _VertexBQClient()
+    res = discover_warehouse_models(adapter)
+    assert res["source"] == "live"
+    assert res["models"] == [
+        "ga4-134745.ecom.gemini_flash",
+        "ga4-134745.ecom.gemma_open",
+    ]
+
+    # When client.list_models returns empty and default_dataset is set, dataset INFORMATION_SCHEMA is queried first
+    class _EmptyBQClient:
+        def list_datasets(self, project: str):
+            return []
+
+        def list_models(self, ds_ref: str):
+            return []
+
+    ds_fb = _StubWarehouseAdapter(
+        "bigquery",
+        project="ga4-134745",
+        rows=[{"model_fqn": "ga4-134745.ecom.gemini_flash"}],
+    )
+    ds_fb.default_dataset = "ecom"
+    ds_fb.client = _EmptyBQClient()
+    ds_res = discover_warehouse_models(ds_fb)
+    assert ds_res["models"] == ["ga4-134745.ecom.gemini_flash"]
+    assert "`ga4-134745.ecom.INFORMATION_SCHEMA.MODELS`" in ds_fb.executed_sqls[0]
+    assert "CLOUD_AI_LARGE_LANGUAGE_MODEL%" in ds_fb.executed_sqls[0]
+
+

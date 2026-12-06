@@ -491,8 +491,11 @@ export default function StepConnect({ onNext, isConnected = false, onCancel }: S
                                         value={params.dataset || params.schema || ''}
                                         placeholder="default"
                                         className={inputClass}
-                                        onChange={e => updateParam('dataset', e.target.value)}
+                                        onChange={e => setParams((prev: any) => ({ ...prev, dataset: e.target.value, schema: undefined }))}
                                     />
+                                    <p className="text-[11px] text-ink-muted mt-1">
+                                        Scopes discovery and isolates IDR tables into <code className="font-mono">&lt;dataset&gt;_idr_meta</code> / <code className="font-mono">_idr_work</code> / <code className="font-mono">_idr_out</code> (leave blank for shared <code className="font-mono">idr_*</code>).
+                                    </p>
                                 </div>
                             </div>
                             <div>

@@ -343,6 +343,7 @@ export const api = {
         connected: boolean
         configured: boolean
         platform: string | null
+        default_schema?: string | null
     }>('/setup/status'),
 
     getDiscoveredConnections: () => fetchJson<{

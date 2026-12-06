@@ -499,39 +499,102 @@ def _discover_snowflake_models(adapter: Any) -> Dict[str, Any]:
     }
 
 
+_NON_TEXT_CLOUD_AI_MARKERS = ("VISION", "SPEECH", "TRANSLATE", "NATURAL_LANGUAGE", "DOCUMENT")
+
+
+def _is_bigquery_generative_model(model_type: Any, remote_info: Any = None) -> bool:
+    """Return True if a BigQuery ML model_type / remoteModelInfo represents an LLM / generative model."""
+    t = str(model_type or "").strip().upper()
+    if (
+        t.startswith("REMOTE")
+        or t.startswith("CLOUD_AI_LARGE_LANGUAGE_MODEL")
+        or "LARGE_LANGUAGE_MODEL" in t
+        or t == "OPEN_MODEL"
+    ):
+        return True
+    if remote_info and not any(marker in t for marker in _NON_TEXT_CLOUD_AI_MARKERS):
+        return True
+    return False
+
+
 def _discover_bigquery_models(adapter: Any) -> Dict[str, Any]:
     discovered: List[str] = []
     project = getattr(adapter, "project", None) if adapter is not None else None
     client = getattr(adapter, "client", None) if adapter is not None else None
-    if client is not None and hasattr(client, "list_datasets") and hasattr(client, "list_models") and project:
-        try:
-            for ds in list(client.list_datasets(project=project))[:25]:
-                ds_id = getattr(ds, "dataset_id", None)
-                if not ds_id:
+    default_dataset = getattr(adapter, "default_dataset", None) if adapter is not None else None
+
+    if client is not None and hasattr(client, "list_models") and project:
+        dataset_ids: List[str] = []
+        if default_dataset:
+            dataset_ids.append(str(default_dataset))
+        if hasattr(client, "list_datasets"):
+            try:
+                for ds in list(client.list_datasets(project=project))[:25]:
+                    ds_id = getattr(ds, "dataset_id", None)
+                    if ds_id and ds_id not in dataset_ids:
+                        dataset_ids.append(str(ds_id))
+            except Exception:
+                pass
+        for ds_id in dataset_ids:
+            try:
+                models_iter = client.list_models(f"{project}.{ds_id}")
+            except Exception:
+                continue
+            for m in models_iter or []:
+                m_id = getattr(m, "model_id", None)
+                if not m_id:
                     continue
-                for m in client.list_models(f"{project}.{ds_id}"):
-                    if str(getattr(m, "model_type", "")).upper() == "REMOTE":
-                        m_proj = getattr(m, "project", project) or project
-                        m_ds = getattr(m, "dataset_id", ds_id) or ds_id
-                        m_id = getattr(m, "model_id", None)
-                        if m_id:
-                            discovered.append(f"{m_proj}.{m_ds}.{m_id}")
-        except Exception:
-            discovered = []
-    elif adapter is not None and hasattr(adapter, "query") and project:
+                m_type = str(getattr(m, "model_type", "") or "").upper()
+                props = getattr(m, "_properties", None) or {}
+                remote_info = props.get("remoteModelInfo") or getattr(m, "remote_model_info", None)
+                is_remote = _is_bigquery_generative_model(m_type, remote_info)
+                if (
+                    not is_remote
+                    and m_type in ("", "NONE", "MODEL_TYPE_UNSPECIFIED")
+                    and hasattr(client, "get_model")
+                ):
+                    try:
+                        ref = getattr(m, "reference", f"{project}.{ds_id}.{m_id}")
+                        full_m = client.get_model(ref)
+                        full_type = str(getattr(full_m, "model_type", "") or "").upper()
+                        full_props = getattr(full_m, "_properties", None) or {}
+                        full_remote = full_props.get("remoteModelInfo") or getattr(
+                            full_m, "remote_model_info", None
+                        )
+                        is_remote = _is_bigquery_generative_model(full_type, full_remote)
+                    except Exception:
+                        pass
+                if is_remote:
+                    m_proj = getattr(m, "project", project) or project
+                    m_ds = getattr(m, "dataset_id", ds_id) or ds_id
+                    discovered.append(f"{m_proj}.{m_ds}.{m_id}")
+
+    if not discovered and adapter is not None and hasattr(adapter, "query") and project:
         location = getattr(adapter, "location", "US") or "US"
-        try:
-            rows = adapter.query(
-                f"SELECT CONCAT(model_catalog, '.', model_schema, '.', model_name) AS model_fqn "
-                f"FROM `{project}.region-{location}.INFORMATION_SCHEMA.MODELS` "
-                "WHERE model_type = 'REMOTE' LIMIT 50"
-            )
-            for row in rows or []:
-                fqn = row.get("model_fqn") if isinstance(row, dict) else row[0]
-                if fqn:
-                    discovered.append(str(fqn).strip())
-        except Exception:
-            discovered = []
+        info_schemas = []
+        if default_dataset:
+            info_schemas.append(f"`{project}.{default_dataset}.INFORMATION_SCHEMA.MODELS`")
+        info_schemas.append(f"`{project}.region-{location}.INFORMATION_SCHEMA.MODELS`")
+        where_clause = (
+            "WHERE (UPPER(model_type) LIKE 'REMOTE%' "
+            "OR UPPER(model_type) LIKE 'CLOUD_AI_LARGE_LANGUAGE_MODEL%' "
+            "OR UPPER(model_type) = 'OPEN_MODEL') LIMIT 50"
+        )
+        for info_schema in info_schemas:
+            try:
+                rows = adapter.query(
+                    f"SELECT CONCAT(model_catalog, '.', model_schema, '.', model_name) AS model_fqn "
+                    f"FROM {info_schema} "
+                    f"{where_clause}"
+                )
+                for row in rows or []:
+                    fqn = row.get("model_fqn") if isinstance(row, dict) else row[0]
+                    if fqn:
+                        discovered.append(str(fqn).strip())
+                if discovered:
+                    break
+            except Exception:
+                continue
 
     unique = sorted(_dedupe_preserve(discovered))
     if unique:

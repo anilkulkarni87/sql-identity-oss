@@ -815,13 +815,13 @@ class OutputStage(BaseStage):
                 self.clusters_changed = int(
                     self.adapter.query_one("""
                     WITH changed AS (
-                        SELECT old.resolved_id AS old_id, new.resolved_id AS new_id
-                        FROM idr_work._backup_identity_resolved_membership_current old
-                        FULL OUTER JOIN idr_out.identity_resolved_membership_current new
-                          ON old.entity_key = new.entity_key
-                        WHERE old.resolved_id IS NULL OR new.resolved_id IS NULL
-                           OR old.resolved_id <> new.resolved_id
-                           OR COALESCE(old.super_cluster_id, old.resolved_id) <> COALESCE(new.super_cluster_id, new.resolved_id)
+                        SELECT prev_m.resolved_id AS old_id, curr_m.resolved_id AS new_id
+                        FROM idr_work._backup_identity_resolved_membership_current prev_m
+                        FULL OUTER JOIN idr_out.identity_resolved_membership_current curr_m
+                          ON prev_m.entity_key = curr_m.entity_key
+                        WHERE prev_m.resolved_id IS NULL OR curr_m.resolved_id IS NULL
+                           OR prev_m.resolved_id <> curr_m.resolved_id
+                           OR COALESCE(prev_m.super_cluster_id, prev_m.resolved_id) <> COALESCE(curr_m.super_cluster_id, curr_m.resolved_id)
                     ), ids AS (
                         SELECT old_id AS resolved_id FROM changed
                         UNION ALL SELECT new_id AS resolved_id FROM changed

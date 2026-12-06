@@ -140,6 +140,61 @@ class TestBigQueryAdapterUnit:
         client.get_table.side_effect = RuntimeError("404 Not found")
         assert adapter.table_exists("idr_out.missing") is False
 
+    def test_default_dataset_namespaces_idr_datasets_and_scopes_list_tables(self):
+        client = MagicMock()
+        client.list_tables.return_value = [
+            SimpleNamespace(dataset_id="ecom", table_id="customers"),
+            SimpleNamespace(dataset_id="ecom", table_id="orders"),
+        ]
+        adapter = BigQueryAdapter(client, project="ga4-134745", default_dataset="ecom")
+        assert adapter.default_dataset == "ecom"
+        assert adapter.dataset_mapping == {
+            "idr_meta": "ecom_idr_meta",
+            "idr_work": "ecom_idr_work",
+            "idr_out": "ecom_idr_out",
+        }
+        sql = adapter._prepare_sql_simple(
+            "CREATE SCHEMA IF NOT EXISTS idr_meta; SELECT * FROM idr_out.identity_clusters_current"
+        )
+        assert "`ga4-134745`.ecom_idr_meta" in sql
+        assert "`ga4-134745`.ecom_idr_out.identity_clusters_current" in sql
+
+        tables = adapter.list_tables()
+        assert tables == ["ecom.customers", "ecom.orders"]
+        client.list_datasets.assert_not_called()
+        client.list_tables.assert_called_with("ga4-134745.ecom")
+
+    def test_blank_default_dataset_keeps_shared_idr_and_excludes_namespaced_datasets(self):
+        client = MagicMock()
+        client.list_datasets.return_value = [
+            SimpleNamespace(dataset_id="ecom"),
+            SimpleNamespace(dataset_id="ecom_idr_meta"),
+            SimpleNamespace(dataset_id="ecom_idr_work"),
+            SimpleNamespace(dataset_id="ecom_idr_out"),
+            SimpleNamespace(dataset_id="idr_meta"),
+            SimpleNamespace(dataset_id="other_ds"),
+        ]
+        client.list_tables.side_effect = lambda ds: (
+            [SimpleNamespace(dataset_id="ecom", table_id="customers")]
+            if ds == "ga4-134745.ecom"
+            else [SimpleNamespace(dataset_id="other_ds", table_id="users")]
+        )
+        adapter = BigQueryAdapter(client, project="ga4-134745")
+        assert adapter.default_dataset is None
+        assert adapter.dataset_mapping == {}
+        assert adapter.list_tables() == ["ecom.customers", "other_ds.users"]
+
+    def test_explicit_dataset_mapping_precedence_and_project_dataset_normalization(self):
+        client = MagicMock()
+        adapter = BigQueryAdapter(
+            client,
+            project="ga4-134745",
+            default_dataset="`ga4-134745`.ecom",
+            dataset_mapping={"idr_out": "custom_out"},
+        )
+        assert adapter.default_dataset == "ecom"
+        assert adapter.dataset_mapping == {"idr_out": "custom_out"}
+
 
 # ============================================================
 # 2. SnowflakeAdapter Unit Tests (Snowpark + DB-API Modes)
@@ -363,3 +418,82 @@ class TestFourDialectStageSQL:
             assert ";" not in sql, f"Multi-statement SQL found for {dialect}: {sql}"
             if dialect == "bigquery":
                 assert "AS FLOAT)" not in sql
+
+
+def test_bigquery_prepare_sql_preserves_string_literals_and_runner_escapes_run_history():
+    from datetime import datetime, timezone
+
+    from idr_core.runner import IDRRunner, RunConfig
+
+    client = MagicMock()
+    adapter = BigQueryAdapter(client, project="ga4-134745", default_dataset="ecom")
+
+    sql = (
+        "UPDATE idr_out.run_history SET "
+        "warnings = '[\"No rule in idr_meta.rule\"]', "
+        "error_message = '400 Syntax error at [1:2]\\nDetail' "
+        "WHERE run_id = 'run_1'"
+    )
+    prepared = adapter._prepare_sql_simple(sql)
+    assert prepared.startswith("UPDATE `ga4-134745`.ecom_idr_out.run_history SET ")
+    assert 'warnings = \'["No rule in idr_meta.rule"]\'' in prepared
+
+    executed_sqls: list[str] = []
+
+    class _StubBQRunnerAdapter:
+        dialect = "bigquery"
+
+        def execute(self, q: str):
+            executed_sqls.append(q)
+
+        def query(self, q: str, params=None):
+            return []
+
+        def query_one(self, q: str, params=None):
+            return 0
+
+        def table_exists(self, t: str) -> bool:
+            return False
+
+    runner = IDRRunner(_StubBQRunnerAdapter())
+    runner.run_id = "run_bq_1"
+    runner._warnings = ["Identifier 'phone' missing in idr_meta.rule"]
+    runner._complete_run(
+        datetime.now(timezone.utc).replace(tzinfo=None),
+        RunConfig(run_mode="FULL"),
+        status="FAILED",
+        error="400 Syntax error: Unexpected '.'\nJob ID: abc",
+    )
+    update_sql = next(q for q in executed_sqls if "UPDATE idr_out.run_history" in q)
+    assert "\\'phone\\'" in update_sql
+    assert "''phone''" not in update_sql
+    assert "\\nJob ID: abc" in update_sql
+
+
+def test_output_stage_clusters_changed_avoids_bigquery_reserved_new_alias():
+    adapter = MagicMock()
+    adapter.dialect = "bigquery"
+    adapter.table_exists.side_effect = lambda t: t == "idr_out.identity_resolved_membership_current"
+    adapter.query.return_value = []
+    adapter.query_one.return_value = 0
+
+    ctx = StageContext(
+        adapter=adapter,
+        dialect=get_dialect_config("bigquery"),
+        run_id="run_bq_out",
+        logger=logging.getLogger("test-bq-out"),
+        warnings=[],
+    )
+    stage = OutputStage(ctx, config=RunConfig(run_mode="FULL"))
+    stage.generate_output()
+
+    clusters_changed_sqls = [
+        c.args[0]
+        for c in adapter.query_one.call_args_list
+        if "WITH changed AS" in str(c.args[0])
+    ]
+    assert len(clusters_changed_sqls) == 1
+    q = clusters_changed_sqls[0]
+    assert "curr_m.resolved_id" in q
+    assert "prev_m.resolved_id" in q
+    assert "new.resolved_id" not in q

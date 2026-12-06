@@ -113,9 +113,10 @@ export default function StepMap({
 
     // Inline Discovery Drawer State
     const [discoveryOpen, setDiscoveryOpen] = useState(tables.length === 0);
-    const [schemaInput, setSchemaInput] = useState<string>(
-        connectionData?.params?.schema || connectionData?.params?.dataset || ''
-    );
+    const defaultConnSchema = connectionData?.platform === 'bigquery'
+        ? (connectionData?.params?.dataset || connectionData?.params?.schema || '')
+        : (connectionData?.params?.schema || connectionData?.params?.dataset || '');
+    const [schemaInput, setSchemaInput] = useState<string>(defaultConnSchema);
     const [discoveredTables, setDiscoveredTables] = useState<string[]>([]);
     const [tableFilter, setTableFilter] = useState('');
     const [customTableFqn, setCustomTableFqn] = useState('');
@@ -159,6 +160,7 @@ export default function StepMap({
     latestConfigRef.current = config;
 
     const initialAutoScannedRef = useRef(false);
+    const lastAutoSchemaRef = useRef<string>('');
     const lastEmittedSourcesSigRef = useRef<string>('');
 
     const applyCandidateToDraft = (candidate: IDRConfig, fallbackTables?: string[]) => {
@@ -198,16 +200,20 @@ export default function StepMap({
         }
     }, [tables, activeTable]);
 
-    // Auto-scan initial schema once when no tables are selected yet
     useEffect(() => {
-        if (!initialAutoScannedRef.current && tables.length === 0) {
+        if (tables.length === 0 && defaultConnSchema) setSchemaInput(defaultConnSchema);
+    }, [defaultConnSchema, tables.length]);
+
+    // Auto-scan initial schema once (or when dataset changes) when no tables are selected yet
+    useEffect(() => {
+        if (tables.length === 0 && (!initialAutoScannedRef.current || lastAutoSchemaRef.current !== defaultConnSchema)) {
             initialAutoScannedRef.current = true;
-            const defaultSchema = connectionData?.params?.schema || connectionData?.params?.dataset || '';
-            if (defaultSchema || connectionData?.platform === 'duckdb' || !connectionData) {
-                runSchemaScan(defaultSchema || undefined);
+            lastAutoSchemaRef.current = defaultConnSchema;
+            if (defaultConnSchema || connectionData?.platform === 'duckdb' || !connectionData) {
+                runSchemaScan(defaultConnSchema || undefined);
             }
         }
-    }, [connectionData, tables.length]);
+    }, [connectionData, defaultConnSchema, tables.length]);
 
     const buildFinalConfig = (
         srcMap: Record<string, SourceConfig>,
@@ -525,17 +531,18 @@ export default function StepMap({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {tables.length > 0 && (
+                    {(tables.length > 0 || discoveredTables.length > 0) && (
                         <button
                             type="button"
                             disabled={aiSuggesting || loadingCols}
                             onClick={async () => {
+                                const targetTables = tables.length > 0 ? tables : discoveredTables.slice(0, 25);
                                 setAiSuggesting(true);
                                 setAiProgress({
                                     stage: 'profiling',
                                     step: 1,
                                     total_steps: 5,
-                                    message: `Connecting to warehouse to profile ${tables.length} table(s)…`,
+                                    message: `Connecting to warehouse to profile ${targetTables.length} table(s)…`,
                                 });
                                 setValidationError(null);
                                 setAiNotice(null);
@@ -545,7 +552,7 @@ export default function StepMap({
                                     const base = latestInitialConfigRef.current || { sources: [] };
                                     const context = generationContext;
                                     setProposalBase(JSON.stringify({config:base, context}));
-                                    const res = await api.suggestConfigAiStream(tables, '', (evt) => {
+                                    const res = await api.suggestConfigAiStream(targetTables, '', (evt) => {
                                         setAiProgress(evt);
                                     }, {mode: 'config', current_config: base, context});
                                     setAiReport(res);
@@ -576,10 +583,10 @@ export default function StepMap({
                                 }
                             }}
                             className="btn-secondary text-xs"
-                            title="Profiles selected tables with zero PII, discovers cross-table join keys & table roles, and drafts mappings, rules, survivorship, and lenses"
+                            title="Profiles selected tables (or all scanned tables if none are checked) with zero PII, excludes lookup tables, and drafts mappings, rules, survivorship, and lenses"
                         >
                             {aiSuggesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bot className="w-3.5 h-3.5 text-accent" />}
-                            {aiSuggesting ? 'AI Suggesting...' : 'AI Suggest Config'}
+                            {aiSuggesting ? 'AI Suggesting...' : (tables.length > 0 ? 'AI Suggest Config' : `AI Suggest Config (${Math.min(discoveredTables.length, 25)} scanned)`)}
                             {!aiSuggesting && (
                                 <span className="px-1.5 py-0.2 rounded bg-accent/15 text-accent border border-accent/30 text-[10px] font-semibold uppercase tracking-wide">
                                     Beta
@@ -599,7 +606,7 @@ export default function StepMap({
                 </div>
             </div>
 
-            {tables.length > 0 && (
+            {(tables.length > 0 || discoveredTables.length > 0) && (
                 <details className="surface-subtle px-3 py-2 text-xs">
                     <summary className="cursor-pointer select-none flex flex-wrap items-center justify-between gap-2 text-ink-secondary hover:text-ink">
                         <span className="inline-flex items-center gap-1.5 font-medium">
