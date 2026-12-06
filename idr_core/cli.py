@@ -797,7 +797,9 @@ def get_adapter(args):
             dbx_kwargs, resolved_catalog = build_databricks_connect_kwargs(discovered_params)
             print(f"Connecting to Databricks ({dbx_kwargs['server_hostname']})...")
             conn = sql.connect(**dbx_kwargs)
-            return DatabricksAdapter(conn, catalog=resolved_catalog)
+            adapter = DatabricksAdapter(conn, catalog=resolved_catalog)
+            adapter._conn_config = dict(discovered_params or {})
+            return adapter
 
         except ImportError:
             raise ImportError(
@@ -1493,10 +1495,22 @@ def handle_plugins_list() -> int:
 
 def _build_llm_client_from_args(args, adapter=None) -> "LLMClient":
     from idr_core.llm import LLMClient, LLMConfig
+    from idr_core.warehouse_ai import is_cloud_warehouse_dialect, validate_provider_for_dialect
 
+    dialect = getattr(adapter, "dialect", None) if adapter is not None else None
     cfg = LLMConfig.from_env()
-    if getattr(args, "provider", None):
-        cfg.provider = args.provider
+    explicit_prov = getattr(args, "provider", None)
+    if explicit_prov:
+        err = validate_provider_for_dialect(explicit_prov, dialect)
+        if err:
+            raise ValueError(err)
+        cfg.provider = explicit_prov
+    elif is_cloud_warehouse_dialect(dialect) and (
+        not cfg.is_enabled or cfg.provider.strip().lower() != "warehouse"
+    ):
+        cfg.provider = "warehouse"
+        cfg.api_key = None
+        cfg.base_url = None
     elif not cfg.is_enabled:
         cfg.provider = "ollama"
     if getattr(args, "model", None):
@@ -1562,8 +1576,8 @@ def handle_ai(args) -> int:
         finally:
             adapter.close()
 
-    client = _build_llm_client_from_args(args)
     if args.ai_cmd == "test":
+        client = _build_llm_client_from_args(args)
         res = test_llm_connection(client)
         print(
             f"✓ Connected to {res['provider']} ({res['model']}) in {res['latency_ms']}ms "
@@ -1573,6 +1587,7 @@ def handle_ai(args) -> int:
 
     if args.ai_cmd == "ask":
         adapter = get_adapter(args)
+        client = _build_llm_client_from_args(args, adapter=adapter)
         res = ask_identity_graph(adapter, args.question, client=client)
         print(f"[{res['provider']}:{res['model']} | pii_masked={res['pii_masked']}]\n")
         print(res["answer"])
@@ -1586,6 +1601,7 @@ def handle_ai(args) -> int:
         from idr_core.rule_generator import AIRuleGenerator, render_config_yaml_with_reasoning
 
         adapter = get_adapter(args)
+        client = _build_llm_client_from_args(args, adapter=adapter)
         current = load_config(args.current_config) if args.current_config else {}
         tables_arg = getattr(args, "tables", None)
         if args.rules_only and current:
@@ -1603,7 +1619,7 @@ def handle_ai(args) -> int:
         print("⚡ SQL Identity Resolution — AI Rule & Config Generator (Zero-PII · Beta)")
         print("=" * 72)
         print(f"Tables ({len(tables)}): {', '.join(tables)}")
-        print(f"Model:  {client.config.provider}:{client.config.resolved_model()}")
+        print(f"Model:  {client.config.provider}:{client.config.resolved_model(dialect=adapter.dialect)}")
 
         from idr_core.ai_config import AIConfigContext
         ctx = AIConfigContext.model_validate(current.get("ai_assistance") or {})
@@ -1686,7 +1702,7 @@ def handle_explain(args) -> int:
     from idr_core.ai_assistant import explain_cluster_with_ai
 
     adapter = get_adapter(args)
-    client = _build_llm_client_from_args(args)
+    client = _build_llm_client_from_args(args, adapter=adapter)
     res = explain_cluster_with_ai(
         adapter,
         args.resolved_id,

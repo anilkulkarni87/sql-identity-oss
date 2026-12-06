@@ -85,7 +85,7 @@ def test_llm_connection(client: Optional[LLMClient] = None) -> Dict[str, Any]:
     return {
         "status": "OK",
         "provider": client.config.provider,
-        "model": client.config.resolved_model(),
+        "model": client.config.resolved_model(dialect=getattr(client.adapter, "dialect", None)),
         "is_local": client.config.is_local,
         "mask_pii": client.config.effective_mask_pii,
         "latency_ms": latency_ms,
@@ -197,7 +197,7 @@ def explain_cluster_with_ai(
         "resolved_id": resolved_id,
         "pii_masked": client.config.effective_mask_pii,
         "provider": client.config.provider,
-        "model": client.config.resolved_model(),
+        "model": client.config.resolved_model(dialect=getattr(adapter, "dialect", None)),
         "explanation": explanation.strip(),
     }
 
@@ -597,7 +597,7 @@ def ask_identity_graph(
         "question": question,
         "pii_masked": client.config.effective_mask_pii,
         "provider": client.config.provider,
-        "model": client.config.resolved_model(),
+        "model": client.config.resolved_model(dialect=getattr(adapter, "dialect", None)),
         "answer": answer.strip(),
     }
 
@@ -1379,7 +1379,7 @@ def copilot_chat(
                 "metrics": res,
                 "pii_masked": client.config.effective_mask_pii,
                 "provider": client.config.provider,
-                "model": client.config.resolved_model(),
+                "model": client.config.resolved_model(dialect=getattr(adapter, "dialect", None)),
             }
         )
 
@@ -1404,7 +1404,7 @@ def copilot_chat(
                 "metrics": safe_res,
                 "pii_masked": client.config.effective_mask_pii,
                 "provider": client.config.provider,
-                "model": client.config.resolved_model(),
+                "model": client.config.resolved_model(dialect=getattr(adapter, "dialect", None)),
             }
         )
 
@@ -1424,7 +1424,7 @@ def copilot_chat(
             "metrics": safe_report,
             "pii_masked": client.config.effective_mask_pii,
             "provider": client.config.provider,
-            "model": client.config.resolved_model(),
+            "model": client.config.resolved_model(dialect=getattr(adapter, "dialect", None)),
         }
 
     if intent == "draft_lens":
@@ -1438,7 +1438,7 @@ def copilot_chat(
             "metrics": drafted,
             "pii_masked": client.config.effective_mask_pii,
             "provider": client.config.provider,
-            "model": client.config.resolved_model(),
+            "model": client.config.resolved_model(dialect=getattr(adapter, "dialect", None)),
         }
 
     if intent == "propose_run":
@@ -1463,7 +1463,7 @@ def copilot_chat(
             "metrics": None,
             "pii_masked": client.config.effective_mask_pii,
             "provider": client.config.provider,
-            "model": client.config.resolved_model(),
+            "model": client.config.resolved_model(dialect=getattr(adapter, "dialect", None)),
         }
 
     if intent == "get_runtime_trend":
@@ -1499,7 +1499,7 @@ def copilot_chat(
             "metrics": trend,
             "pii_masked": client.config.effective_mask_pii,
             "provider": client.config.provider,
-            "model": client.config.resolved_model(),
+            "model": client.config.resolved_model(dialect=getattr(adapter, "dialect", None)),
         }
 
     if intent == "diff_lenses":
@@ -1531,7 +1531,7 @@ def copilot_chat(
                     "metrics": diff,
                     "pii_masked": client.config.effective_mask_pii,
                     "provider": client.config.provider,
-                    "model": client.config.resolved_model(),
+                    "model": client.config.resolved_model(dialect=getattr(adapter, "dialect", None)),
                 }
             except Exception as exc:
                 return {
@@ -1541,7 +1541,7 @@ def copilot_chat(
                     "metrics": None,
                     "pii_masked": client.config.effective_mask_pii,
                     "provider": client.config.provider,
-                    "model": client.config.resolved_model(),
+                    "model": client.config.resolved_model(dialect=getattr(adapter, "dialect", None)),
                 }
 
     if intent == "run_doctor":
@@ -1560,7 +1560,7 @@ def copilot_chat(
                 "metrics": {"checks": checks},
                 "pii_masked": client.config.effective_mask_pii,
                 "provider": client.config.provider,
-                "model": client.config.resolved_model(),
+                "model": client.config.resolved_model(dialect=getattr(adapter, "dialect", None)),
             }
         except Exception as exc:
             return {
@@ -1570,7 +1570,7 @@ def copilot_chat(
                 "metrics": None,
                 "pii_masked": client.config.effective_mask_pii,
                 "provider": client.config.provider,
-                "model": client.config.resolved_model(),
+                "model": client.config.resolved_model(dialect=getattr(adapter, "dialect", None)),
             }
 
     # Fallback: general Q&A over identity graph & telemetry

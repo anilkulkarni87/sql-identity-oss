@@ -29,7 +29,6 @@ MAX_DOMAIN_TEST_LINES = 1050
 # Ratcheted line ceilings for existing source files currently > MAX_NEW_SOURCE_LINES.
 # Lower these ceilings when extracting submodules; do NOT raise them to cram in new features.
 LEGACY_SOURCE_CEILINGS: Dict[str, int] = {
-    "idr_core/config.py": 2200,
     "idr_core/cli.py": 1840,
     "idr_core/rule_generator.py": 1825,
     "idr_core/stages/graph.py": 1690,
@@ -41,7 +40,6 @@ LEGACY_SOURCE_CEILINGS: Dict[str, int] = {
     "idr_core/stages/extraction.py": 965,
     "idr_api/routers/setup.py": 855,
     "idr_mcp/server.py": 1700,
-    "idr_ui/src/pages/Explorer.tsx": 2040,
     "idr_ui/src/pages/Setup/StepReview.tsx": 1350,
     "idr_ui/src/pages/Setup/StepMap.tsx": 1295,
     "idr_ui/src/pages/Setup/StepRules.tsx": 1265,
@@ -55,9 +53,6 @@ FROZEN_LEGACY_TEST_FILES: Dict[str, Tuple[int, int]] = {
     "tests/test_enterprise_features.py": (26, 1630),
     "tests/test_production_readiness.py": (19, 1075),
     "tests/test_bugfixes_and_preflight.py": (13, 700),
-    "tests/test_tasks_1_2_3.py": (9, 350),
-    "tests/test_batched_save_and_gdpr_suppression.py": (4, 190),
-    "tests/test_sustainability_foundations.py": (4, 330),
 }
 
 # Banned sprint / PR / grab-bag naming patterns for any newly created test file.
@@ -159,11 +154,15 @@ def test_domain_aligned_test_file_naming_and_size():
 @pytest.mark.hygiene
 @pytest.mark.unit
 def test_idr_core_config_public_api_contract():
-    """Guard `idr_core.config` exports so future package decomposition stays 100% compatible."""
+    """Guard `idr_core.config` exports and modular submodules without circular imports."""
+    import importlib
+
     import idr_core.config as cfg
 
     expected_exports = [
         "DEFAULT_EXCLUSIONS",
+        "HAS_YAML",
+        "META_CONFIG_TABLES",
         "apply_config_to_warehouse",
         "build_where_clause",
         "compute_dry_run_summary",
@@ -188,6 +187,18 @@ def test_idr_core_config_public_api_contract():
     missing = [name for name in expected_exports if not hasattr(cfg, name)]
     assert not missing, f"idr_core.config is missing public exports: {missing}"
 
+    for submod in (
+        "idr_core.config.validators",
+        "idr_core.config.sql_helpers",
+        "idr_core.config.loader",
+        "idr_core.config.roundtrip_sql",
+        "idr_core.config.dbt_export",
+        "idr_core.config.warehouse_sync",
+        "idr_core.config.graph_diff",
+    ):
+        mod = importlib.import_module(submod)
+        assert mod is not None
+
 
 @pytest.mark.hygiene
 def test_shared_seeded_duckdb_fixture_smoke(seeded_duckdb_adapter):
@@ -204,3 +215,25 @@ def test_shared_seeded_duckdb_fixture_smoke(seeded_duckdb_adapter):
     assert len(rows) == 2
     assert (rows[0]["cluster_size"], rows[0]["subject_count"], rows[0]["child_count"]) == (3, 2, 1)
     assert (rows[1]["cluster_size"], rows[1]["subject_count"], rows[1]["child_count"]) == (2, 1, 1)
+
+
+@pytest.mark.hygiene
+@pytest.mark.unit
+def test_explorer_cluster_switch_state_reset_guards():
+    """Ensure switching `selectedCluster` clears destructive RTBF/override state and remounts AI forensics."""
+    explorer_src = (REPO_ROOT / "idr_ui/src/pages/Explorer.tsx").read_text(encoding="utf-8")
+
+    reset_match = re.search(
+        r"useEffect\(\(\)\s*=>\s*\{([^}]*)\},\s*\[selectedCluster\]\)",
+        explorer_src,
+        flags=re.DOTALL,
+    )
+    assert reset_match is not None, "Explorer.tsx must have a useEffect([selectedCluster]) reset hook"
+    reset_body = reset_match.group(1)
+    assert "setRtbfPreview(null)" in reset_body, "selectedCluster transition must clear stale rtbfPreview"
+    assert (
+        "setConfirmOverrideKey(null)" in reset_body
+    ), "selectedCluster transition must clear stale confirmOverrideKey"
+    assert (
+        "<AiClusterForensicsBar key={selectedCluster}" in explorer_src
+    ), "AiClusterForensicsBar must be keyed by selectedCluster to prevent in-flight race conditions"

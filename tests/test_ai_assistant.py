@@ -596,7 +596,7 @@ def test_warehouse_native_llm_provider_dialects():
     assert cfg.is_local is True
     assert cfg.effective_mask_pii is False
     assert cfg.resolved_model("snowflake") == "llama3.1-8b"
-    assert cfg.resolved_model("databricks") == "databricks-meta-llama-3-1-8b-instruct"
+    assert cfg.resolved_model("databricks") == "system.ai.meta-llama-3-3-70b-instruct"
     assert cfg.resolved_model("duckdb") == "llama3.2"
 
     class _StubAdapter:
@@ -621,7 +621,7 @@ def test_warehouse_native_llm_provider_dialects():
         [{"role": "user", "content": "Check cluster"}]
     )
     assert out_dbx == '{"ok": true}'
-    assert "ai_query('databricks-meta-llama-3-1-8b-instruct'" in dbx.last_sql
+    assert "ai_query('system.ai.meta-llama-3-3-70b-instruct'" in dbx.last_sql
 
     bq = _StubAdapter("bigquery")
     out_bq = LLMClient(
@@ -743,7 +743,7 @@ def test_warehouse_native_chat_structured_supports_cloud_and_duckdb_dialects():
 
     for dialect, expected_frag, model_override in [
         ("snowflake", "SNOWFLAKE.CORTEX.COMPLETE('llama3.1-8b'", ""),
-        ("databricks", "ai_query('databricks-meta-llama-3-1-8b-instruct'", ""),
+        ("databricks", "ai_query('system.ai.meta-llama-3-3-70b-instruct'", ""),
         ("bigquery", "ML.GENERATE_TEXT(MODEL `proj.ds.gemini_flash`", "proj.ds.gemini_flash"),
     ]:
         stub = _StubWarehouseAdapter(dialect)

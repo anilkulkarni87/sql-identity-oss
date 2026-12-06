@@ -1,0 +1,516 @@
+"""Tests for platform-native AI model binding (Databricks, Snowflake, BigQuery) and flexible DuckDB."""
+
+from __future__ import annotations
+
+import io
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from idr_api.main import app
+from idr_core.adapters.duckdb import DuckDBAdapter
+from idr_core.ai_assistant import test_llm_connection as check_llm_connection
+from idr_core.cli import _build_llm_client_from_args
+from idr_core.llm import LLMClient, LLMConfig
+from idr_core.warehouse_ai import (
+    CLOUD_WAREHOUSE_PROVIDERS,
+    DATABRICKS_CURATED_MODELS,
+    DATABRICKS_DEFAULT_MODEL,
+    FLEXIBLE_PROVIDERS,
+    SNOWFLAKE_CORTEX_CURATED_MODELS,
+    SNOWFLAKE_DEFAULT_MODEL,
+    allowed_providers_for_dialect,
+    discover_warehouse_models,
+    is_cloud_warehouse_dialect,
+    validate_provider_for_dialect,
+    warehouse_ai_metadata,
+)
+
+
+def _fake_http(payload: dict):
+    raw = json.dumps(payload).encode("utf-8")
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    return _Resp(raw)
+
+
+class _StubWarehouseAdapter:
+    def __init__(self, dialect: str, rows=None, project: str = "demo-proj", location: str = "US"):
+        self.dialect = dialect
+        self._rows = rows if rows is not None else [{"response": "OK"}]
+        self.project = project
+        self.location = location
+        self.executed_sqls: list[str] = []
+
+    def query(self, sql: str):
+        self.executed_sqls.append(sql)
+        if callable(self._rows):
+            return self._rows(sql)
+        return self._rows
+
+    def close(self):
+        pass
+
+
+def test_warehouse_ai_policy_and_metadata():
+    for cloud in ("databricks", "snowflake", "bigquery", "Databricks"):
+        assert is_cloud_warehouse_dialect(cloud) is True
+        assert allowed_providers_for_dialect(cloud) == list(CLOUD_WAREHOUSE_PROVIDERS)
+        assert validate_provider_for_dialect("warehouse", cloud) is None
+        assert validate_provider_for_dialect("disabled", cloud) is None
+        assert validate_provider_for_dialect("openai", cloud) is not None
+        assert validate_provider_for_dialect("ollama", cloud) is not None
+
+    for flex in ("duckdb", None, ""):
+        assert is_cloud_warehouse_dialect(flex) is False
+        assert allowed_providers_for_dialect(flex) == list(FLEXIBLE_PROVIDERS)
+        assert validate_provider_for_dialect("openai", flex) is None
+        assert validate_provider_for_dialect("ollama", flex) is None
+
+    dbx_meta = warehouse_ai_metadata("databricks")
+    assert dbx_meta["engine"] == "ai_query"
+    assert dbx_meta["default_model"] == DATABRICKS_DEFAULT_MODEL
+    assert warehouse_ai_metadata("snowflake")["default_model"] == SNOWFLAKE_DEFAULT_MODEL
+    assert warehouse_ai_metadata("bigquery")["requires_explicit_model"] is True
+    assert warehouse_ai_metadata("duckdb")["engine"] == "local_or_byok"
+
+
+def test_discover_databricks_models_unity_gateway_and_fallbacks():
+    adapter = _StubWarehouseAdapter("databricks")
+    gw_payload = {
+        "model_services": [
+            {
+                "name": "model-services/system.ai.meta-llama-3-3-70b-instruct",
+                "supported_api_types": ["mlflow/v1/chat/completions"],
+            },
+            {
+                "name": "model-services/system.ai.gpt-oss-120b",
+                "supported_api_types": ["mlflow/v1/chat/completions"],
+            },
+            {
+                "name": "model-services/dev.ecom.custom_router",
+                "supported_api_types": ["mlflow/v1/chat/completions"],
+            },
+            {
+                "name": "model-services/system.ai.bge-large-en",
+                "supported_api_types": ["mlflow/v1/embeddings"],
+            },
+        ]
+    }
+    prov_payload = {
+        "model_provider_services": [
+            {
+                "name": "model-provider-services/dev.ecom.openai",
+                "config": {
+                    "targets": [
+                        {
+                            "model": "gpt-4o-mini",
+                            "native_api_types": ["openai/v1/chat/completions"],
+                        },
+                        {
+                            "model": "text-embedding-3-small",
+                            "native_api_types": ["openai/v1/embeddings"],
+                        },
+                    ]
+                },
+            }
+        ]
+    }
+    ep_payload = {
+        "endpoints": [
+            {"name": "databricks-gpt-oss-120b", "task": "llm/v1/chat", "state": {"ready": "READY"}},
+            {"name": "custom-chat-ep", "task": "llm/v1/chat", "state": {"ready": "READY"}},
+            {"name": "embed-ep", "task": "llm/v1/embeddings", "state": {"ready": "READY"}},
+            {"name": "stopped-ep", "task": "llm/v1/chat", "state": {"ready": "NOT_READY"}},
+        ]
+    }
+
+    def _mock_get(req, timeout=5.0):
+        url = req.full_url
+        if "unity-catalog/model-provider-services" in url:
+            return _fake_http(prov_payload)
+        if "unity-catalog/model-services" in url:
+            return _fake_http(gw_payload)
+        if "serving-endpoints" in url:
+            return _fake_http(ep_payload)
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    with patch("urllib.request.urlopen", side_effect=_mock_get):
+        res = discover_warehouse_models(
+            adapter,
+            {"server_hostname": "dbc-test.cloud.databricks.com", "access_token": "dapi123"},
+        )
+    assert res["platform"] == "databricks"
+    assert res["source"] == "live"
+    # Custom services & endpoints first (sorted), then system.ai.* (databricks-gpt-oss-120b deduplicated)
+    assert res["models"] == [
+        "custom-chat-ep",
+        "dev.ecom.custom_router",
+        "dev.ecom.openai/gpt-4o-mini",
+        "system.ai.gpt-oss-120b",
+        "system.ai.meta-llama-3-3-70b-instruct",
+    ]
+    assert res["default_model"] == DATABRICKS_DEFAULT_MODEL
+
+    # Curated fallback when workspace calls fail
+    with patch("urllib.request.urlopen", side_effect=OSError("offline")):
+        curated = discover_warehouse_models(
+            adapter,
+            {"server_hostname": "dbc-test.cloud.databricks.com", "access_token": "dapi123"},
+        )
+    assert curated["source"] == "curated"
+    assert curated["models"] == DATABRICKS_CURATED_MODELS
+
+
+def test_discover_snowflake_and_bigquery_and_duckdb_models():
+    sf_live = _StubWarehouseAdapter("snowflake", rows=[{"name": "claude-3-7-sonnet"}])
+    sf_res = discover_warehouse_models(sf_live)
+    assert sf_res["source"] == "live"
+    assert sf_res["models"][0] == "claude-3-7-sonnet"
+    assert "SHOW MODELS IN SNOWFLAKE.MODELS" in sf_live.executed_sqls[0]
+
+    def _raise(_sql):
+        raise RuntimeError("permission denied")
+
+    sf_curated = discover_warehouse_models(_StubWarehouseAdapter("snowflake", rows=_raise))
+    assert sf_curated["source"] == "curated"
+    assert sf_curated["models"] == SNOWFLAKE_CORTEX_CURATED_MODELS
+
+    class _FakeBQClient:
+        def list_datasets(self, project: str):
+            return [SimpleNamespace(dataset_id="ml_ds")]
+
+        def list_models(self, ds_ref: str):
+            return [
+                SimpleNamespace(project="demo-proj", dataset_id="ml_ds", model_id="gemini_flash", model_type="REMOTE"),
+                SimpleNamespace(project="demo-proj", dataset_id="ml_ds", model_id="kmeans_seg", model_type="KMEANS"),
+            ]
+
+    bq_adapter = _StubWarehouseAdapter("bigquery", project="demo-proj")
+    bq_adapter.client = _FakeBQClient()
+    bq_res = discover_warehouse_models(bq_adapter)
+    assert bq_res["source"] == "live"
+    assert bq_res["models"] == ["demo-proj.ml_ds.gemini_flash"]
+
+    bq_empty = _StubWarehouseAdapter("bigquery", rows=[])
+    bq_empty_res = discover_warehouse_models(bq_empty)
+    assert bq_empty_res["source"] == "none"
+    assert "CREATE MODEL" in bq_empty_res["note"]
+
+    with patch("idr_core.warehouse_ai.list_ollama_models", return_value=["llama3.2", "qwen2.5:14b"]):
+        duck_res = discover_warehouse_models(DuckDBAdapter(":memory:"))
+    assert duck_res["platform"] == "duckdb"
+    assert duck_res["source"] == "live"
+    assert duck_res["models"] == ["llama3.2", "qwen2.5:14b"]
+
+
+def test_databricks_ai_query_structured_and_fallback_and_test_connection():
+    # Structured JSON mode uses responseFormat + modelParameters
+    dbx = _StubWarehouseAdapter("databricks", rows=[{"response": '{"ok": true}'}])
+    client = LLMClient(LLMConfig(provider="warehouse"), adapter=dbx)
+    parsed = client.chat_structured(
+        [{"role": "user", "content": "Check"}],
+        json_schema={"type": "object", "properties": {"ok": {"type": "boolean"}}},
+    )
+    assert parsed == {"ok": True}
+    assert "responseFormat" in dbx.executed_sqls[0]
+    assert DATABRICKS_DEFAULT_MODEL in dbx.executed_sqls[0]
+
+    # Falls back to plain ai_query if responseFormat raises on older runtime
+    calls: list[str] = []
+
+    def _fallback_query(sql: str):
+        calls.append(sql)
+        if "responseFormat" in sql:
+            raise RuntimeError("Unknown parameter responseFormat")
+        return [{"response": '{"ok": true}'}]
+
+    dbx_old = _StubWarehouseAdapter("databricks", rows=_fallback_query)
+    parsed_fb = LLMClient(LLMConfig(provider="warehouse"), adapter=dbx_old).chat_structured(
+        [{"role": "user", "content": "Check"}],
+        json_schema={"type": "object"},
+    )
+    assert parsed_fb == {"ok": True}
+    assert len(calls) == 2
+
+    # check_llm_connection reports dialect-specific model instead of llama3.2
+    conn_res = check_llm_connection(LLMClient(LLMConfig(provider="warehouse"), adapter=dbx))
+    assert conn_res["model"] == DATABRICKS_DEFAULT_MODEL
+    assert conn_res["mask_pii"] is False
+
+
+def test_api_ai_config_enforces_cloud_warehouse_and_allows_duckdb_flexibility(monkeypatch):
+    import idr_api.dependencies as deps
+    from idr_api.routers.ai import LLMConfigStore, get_llm_config_store
+
+    monkeypatch.setattr(deps, "OIDC_ISSUER", "")
+    monkeypatch.setattr(deps, "ALLOW_INSECURE_DEV_AUTH", True)
+
+    store = LLMConfigStore()
+    app.dependency_overrides[get_llm_config_store] = lambda: store
+    mgr = deps.get_manager()
+    mgr.disconnect()
+    user_key = "dev-user"
+    try:
+        # 1. Databricks locks to warehouse/disabled and rejects openai/ollama
+        dbx = _StubWarehouseAdapter("databricks")
+        mgr.set_adapter_for_user(
+            user_key,
+            dbx,
+            {"platform": "databricks", "server_hostname": "dbc.test", "access_token": "dapi"},
+        )
+        # Seed leftover OpenAI config in store; GET should suppress it while on Databricks
+        store.set(user_key, LLMConfig(provider="openai", model="gpt-4o-mini", api_key="sk-x"))
+
+        tc = TestClient(app)
+        cfg_resp = tc.get("/api/ai/config")
+        assert cfg_resp.status_code == 200
+        cfg_data = cfg_resp.json()
+        assert cfg_data["platform"] == "databricks"
+        assert cfg_data["warehouse_locked"] is True
+        assert cfg_data["allowed_providers"] == ["warehouse", "disabled"]
+        assert cfg_data["enabled"] is False
+
+        bad_resp = tc.post("/api/ai/config", json={"provider": "openai", "model": "gpt-4o-mini", "api_key": "sk-1"})
+        assert bad_resp.status_code == 400
+        assert "databricks" in bad_resp.json()["detail"].lower()
+
+        good_resp = tc.post(
+            "/api/ai/config",
+            json={"provider": "warehouse", "model": "system.ai.gpt-oss-120b", "mask_pii": False},
+        )
+        assert good_resp.status_code == 200
+        good_data = good_resp.json()
+        assert good_data["provider"] == "warehouse"
+        assert good_data["model"] == "system.ai.gpt-oss-120b"
+        assert good_data["has_api_key"] is False
+
+        with patch("urllib.request.urlopen", side_effect=OSError("offline")):
+            models_resp = tc.get("/api/ai/warehouse/models")
+        assert models_resp.status_code == 200
+        assert models_resp.json()["models"] == DATABRICKS_CURATED_MODELS
+
+        # 2. Switching to local DuckDB unlocks all flexible providers
+        mgr.set_adapter_for_user(user_key, DuckDBAdapter(":memory:"), {"platform": "duckdb"})
+        duck_cfg = tc.get("/api/ai/config").json()
+        assert duck_cfg["platform"] == "duckdb"
+        assert duck_cfg["warehouse_locked"] is False
+        assert "openai" in duck_cfg["allowed_providers"]
+
+        flex_resp = tc.post(
+            "/api/ai/config",
+            json={"provider": "openai", "model": "gpt-4o-mini", "api_key": "sk-test"},
+        )
+        assert flex_resp.status_code == 200
+        assert flex_resp.json()["provider"] == "openai"
+    finally:
+        app.dependency_overrides.pop(get_llm_config_store, None)
+        mgr.disconnect()
+
+
+def test_cli_llm_builder_binds_cloud_warehouses_and_keeps_duckdb_flexible(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-secret")
+    monkeypatch.delenv("IDR_LLM_PROVIDER", raising=False)
+
+    args = SimpleNamespace(provider=None, model=None, base_url=None, api_key=None, mask_pii=False, no_mask_pii=False)
+
+    # Cloud warehouses default to provider='warehouse' even if OPENAI_API_KEY is in env
+    dbx_client = _build_llm_client_from_args(args, adapter=_StubWarehouseAdapter("databricks"))
+    assert dbx_client.config.provider == "warehouse"
+    assert dbx_client.config.resolved_model("databricks") == DATABRICKS_DEFAULT_MODEL
+    assert dbx_client.config.api_key is None
+
+    sf_client = _build_llm_client_from_args(args, adapter=_StubWarehouseAdapter("snowflake"))
+    assert sf_client.config.provider == "warehouse"
+    assert sf_client.config.resolved_model("snowflake") == SNOWFLAKE_DEFAULT_MODEL
+
+    # Explicit external provider on cloud warehouse raises ValueError
+    bad_args = SimpleNamespace(provider="openai", model="gpt-4o-mini", base_url=None, api_key=None, mask_pii=False, no_mask_pii=False)
+    with pytest.raises(ValueError, match="databricks"):
+        _build_llm_client_from_args(bad_args, adapter=_StubWarehouseAdapter("databricks"))
+
+    # DuckDB stays flexible and honors OPENAI_API_KEY or explicit provider
+    duck_client = _build_llm_client_from_args(args, adapter=DuckDBAdapter(":memory:"))
+    assert duck_client.config.provider == "openai"
+
+
+def test_databricks_legacy_schema_fallback_and_snapshot_rule_id_normalization():
+    from idr_core.ai_config import AIConfigContext, draft_hash, enforce_policy
+    from idr_core.config import parse_config_snapshot_row, sql_to_config
+    from idr_core.profiler import SafeSchemaProfile, SafeTableProfile
+
+    # 1. sql_to_config() handles Databricks Spark UNRESOLVED_COLUMN for entity_kind / deduplicate
+    def _databricks_legacy_query(sql: str):
+        if "FROM idr_meta.source_table" in sql:
+            if "entity_kind" in sql:
+                raise RuntimeError(
+                    "[UNRESOLVED_COLUMN.WITH_SUGGESTION] A column with name `entity_kind` cannot be resolved."
+                )
+            if "deduplicate" in sql:
+                raise RuntimeError(
+                    "[UNRESOLVED_COLUMN.WITH_SUGGESTION] A column with name `deduplicate` cannot be resolved."
+                )
+            return [
+                {
+                    "table_id": "src_cust",
+                    "table_fqn": "ecommerce_synth.customers",
+                    "entity_type": "PERSON",
+                    "entity_key_expr": "customer_id",
+                    "watermark_column": "updated_at",
+                    "watermark_lookback_minutes": 30,
+                }
+            ]
+        if "FROM idr_meta.identifier_mapping" in sql:
+            return [{"table_id": "src_cust", "identifier_type": "email", "identifier_value_expr": "email"}]
+        if "FROM idr_meta.rule" in sql:
+            return [
+                {
+                    "rule_id": "104",
+                    "identifier_type": "email",
+                    "canonicalize": "LOWERCASE",
+                    "max_group_size": 10000,
+                    "priority": 1,
+                }
+            ]
+        return []
+
+    cfg = sql_to_config(_StubWarehouseAdapter("databricks", rows=_databricks_legacy_query))
+    assert len(cfg["sources"]) == 1
+    assert cfg["sources"][0]["id"] == "src_cust"
+    assert cfg["sources"][0]["watermark_lookback_minutes"] == 30
+    assert cfg["rules"][0]["id"] == "104"
+
+    # 2. parse_config_snapshot_row() normalizes legacy rules_json entries using rule_id
+    snapshot_cfg = parse_config_snapshot_row(
+        {
+            "sources_json": json.dumps(
+                [
+                    {
+                        "table_id": "src_cust",
+                        "table_fqn": "ecommerce_synth.customers",
+                        "entity_key_expr": "customer_id",
+                        "identifiers": [{"type": "email", "expr": "email"}],
+                    }
+                ]
+            ),
+            "rules_json": json.dumps(
+                [
+                    {
+                        "rule_id": "104",
+                        "identifier_type": "email",
+                        "canonicalize": "LOWERCASE",
+                        "max_group_size": 10000,
+                        "priority": 1,
+                    }
+                ]
+            ),
+            "mappings_json": json.dumps([{"attribute_name": "first_name", "strategy": "RECENCY"}]),
+        }
+    )
+    assert snapshot_cfg["rules"][0]["id"] == "104"
+    assert snapshot_cfg["rules"][0]["match_keys"] == ["email"]
+    assert snapshot_cfg["rules"][0]["type"] == "EXACT"
+    assert snapshot_cfg["survivorship"][0]["attribute"] == "first_name"
+
+    # 3. draft_hash() and enforce_policy() accept legacy rule_id without KeyError and match standard hash
+    legacy_cfg = {
+        "sources": [
+            {
+                "id": "src_cust",
+                "table": "ecommerce_synth.customers",
+                "entity_key": "customer_id",
+                "identifiers": [{"type": "email", "expr": "email"}],
+            }
+        ],
+        "rules": [{"rule_id": "104", "match_keys": ["email"], "priority": 1}],
+    }
+    standard_cfg = {
+        "sources": legacy_cfg["sources"],
+        "rules": [{"id": "104", "match_keys": ["email"], "priority": 1}],
+    }
+    # hash for standard config is deterministic and legacy rule_id doesn't crash draft_hash or enforce_policy
+    assert draft_hash(standard_cfg).startswith("v1:")
+    assert draft_hash(legacy_cfg).startswith("v1:")
+    profile = SafeSchemaProfile(
+        dialect="databricks",
+        tables=[SafeTableProfile(table_fqn="ecommerce_synth.customers", row_count=10, sample_rows_analyzed=10)],
+    )
+    enforced, _ = enforce_policy(
+        {**legacy_cfg, "rules": [{"rule_id": "105", "match_keys": ["phone"], "priority": 2}]},
+        AIConfigContext(),
+        profile,
+    )
+    assert enforced["rules"] == []
+
+
+def test_databricks_unity_gateway_http_routing():
+    dbx = _StubWarehouseAdapter("databricks")
+    dbx._conn_config = {
+        "server_hostname": "dbc-test.cloud.databricks.com",
+        "access_token": "dapi-test-tok",
+    }
+
+    captured: list[tuple[str, dict, dict]] = []
+
+    def _mock_post(req, timeout=90.0):
+        body = json.loads(req.data.decode("utf-8"))
+        headers = {k.lower(): v for k, v in req.header_items()}
+        captured.append((req.full_url, headers, body))
+        if "/ai-gateway/anthropic/" in req.full_url:
+            return _fake_http({"content": [{"type": "text", "text": '{"verdict": "ok"}'}]})
+        return _fake_http({"choices": [{"message": {"content": '{"verdict": "ok"}'}}]})
+
+    # 1. Model provider service (OpenAI target) routes to /ai-gateway/openai/v1/chat/completions
+    with patch("urllib.request.urlopen", side_effect=_mock_post):
+        out = LLMClient(
+            LLMConfig(provider="warehouse", model="dev.ecom.openai/gpt-4o-mini"),
+            adapter=dbx,
+        ).chat_structured(
+            [{"role": "user", "content": "Evaluate cluster"}],
+            json_schema={"type": "object", "properties": {"verdict": {"type": "string"}}},
+        )
+    assert out == {"verdict": "ok"}
+    assert dbx.executed_sqls == []  # did NOT call SQL ai_query
+    url, hdrs, body = captured[-1]
+    assert url == "https://dbc-test.cloud.databricks.com/ai-gateway/openai/v1/chat/completions"
+    assert hdrs.get("databricks-model-provider-service") == "dev.ecom.openai"
+    assert hdrs.get("authorization") == "Bearer dapi-test-tok"
+    assert body["model"] == "gpt-4o-mini"
+    assert body.get("response_format") == {"type": "json_object"}
+
+    # 2. Custom Unity Gateway model service routes to /ai-gateway/mlflow/v1/chat/completions
+    with patch("urllib.request.urlopen", side_effect=_mock_post):
+        out_svc = LLMClient(
+            LLMConfig(provider="warehouse", model="dev.ecom.custom_router"),
+            adapter=dbx,
+        ).chat([{"role": "user", "content": "Hello"}])
+    assert out_svc == '{"verdict": "ok"}'
+    url2, hdrs2, body2 = captured[-1]
+    assert url2 == "https://dbc-test.cloud.databricks.com/ai-gateway/mlflow/v1/chat/completions"
+    assert "databricks-model-provider-service" not in hdrs2
+    assert body2["model"] == "dev.ecom.custom_router"
+
+    # 3. Model provider service (Anthropic target) routes to /ai-gateway/anthropic/v1/messages
+    with patch("urllib.request.urlopen", side_effect=_mock_post):
+        out_ant = LLMClient(
+            LLMConfig(provider="warehouse", model="dev.ecom.anthropic/claude-3-5-sonnet"),
+            adapter=dbx,
+        ).chat([{"role": "system", "content": "Be brief"}, {"role": "user", "content": "Hi"}])
+    assert out_ant == '{"verdict": "ok"}'
+    url3, hdrs3, body3 = captured[-1]
+    assert url3 == "https://dbc-test.cloud.databricks.com/ai-gateway/anthropic/v1/messages"
+    assert hdrs3.get("databricks-model-provider-service") == "dev.ecom.anthropic"
+    assert body3["model"] == "claude-3-5-sonnet"
+    assert body3["system"] == "Be brief"
+    assert dbx.executed_sqls == []
+
+

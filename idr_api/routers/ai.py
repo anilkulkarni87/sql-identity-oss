@@ -13,7 +13,13 @@ from typing import Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from idr_api.dependencies import get_adapter, get_current_user, get_user_key, require_write_access
+from idr_api.dependencies import (
+    get_adapter,
+    get_current_user,
+    get_manager,
+    get_user_key,
+    require_write_access,
+)
 from idr_core.ai_assistant import (
     ask_identity_graph,
     copilot_chat,
@@ -25,6 +31,14 @@ from idr_core.ai_assistant import (
 from idr_core.ai_config import AIConfigContext, draft_hash
 from idr_core.ai_review import AIReviewService, StaleReview
 from idr_core.llm import LLMClient, LLMConfig, list_ollama_models
+from idr_core.warehouse_ai import (
+    allowed_providers_for_dialect,
+    discover_warehouse_models,
+    is_cloud_warehouse_dialect,
+    normalize_dialect,
+    validate_provider_for_dialect,
+    warehouse_ai_metadata,
+)
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
@@ -90,12 +104,41 @@ class AISuggestConfigRequest(BaseModel):
     verify_sql: bool = True
 
 
+def _active_warehouse_context(user_key: str) -> tuple[object | None, dict, Optional[str]]:
+    manager = get_manager()
+    adapter = manager.get_adapter_for_user(user_key)
+    conn_config = manager.get_config_for_user(user_key) or {}
+    dialect = normalize_dialect(
+        getattr(adapter, "dialect", None) if adapter is not None else conn_config.get("platform")
+    )
+    return adapter, conn_config, dialect
+
+
+def _effective_llm_config(store: LLMConfigStore, user_key: str, dialect: Optional[str]) -> LLMConfig:
+    cfg = store.get(user_key)
+    if is_cloud_warehouse_dialect(dialect) and cfg.is_enabled and cfg.provider.strip().lower() != "warehouse":
+        return LLMConfig(provider="disabled")
+    return cfg
+
+
+def _public_ai_config(cfg: LLMConfig, dialect: Optional[str]) -> dict:
+    payload = cfg.to_public_dict(dialect=dialect)
+    payload["platform"] = dialect
+    payload["warehouse_locked"] = is_cloud_warehouse_dialect(dialect)
+    payload["allowed_providers"] = allowed_providers_for_dialect(dialect)
+    payload["warehouse_meta"] = warehouse_ai_metadata(dialect)
+    return payload
+
+
 @router.get("/config")
 def get_ai_config(
     current_user: dict = Depends(get_current_user),
     store: LLMConfigStore = Depends(get_llm_config_store),
 ):
-    return store.get(get_user_key(current_user)).to_public_dict()
+    user_key = get_user_key(current_user)
+    _, _, dialect = _active_warehouse_context(user_key)
+    cfg = _effective_llm_config(store, user_key, dialect)
+    return _public_ai_config(cfg, dialect)
 
 
 @router.post("/config")
@@ -105,19 +148,36 @@ def update_ai_config(
     store: LLMConfigStore = Depends(get_llm_config_store),
 ):
     user_key = get_user_key(current_user)
+    _, _, dialect = _active_warehouse_context(user_key)
+    prov = payload.provider.strip().lower()
+    err = validate_provider_for_dialect(prov, dialect)
+    if err:
+        raise HTTPException(status_code=400, detail=err)
+
     existing = store.get(user_key)
     new_key = payload.api_key if payload.api_key not in (None, "") else existing.api_key
-    if payload.provider.strip().lower() in ("disabled", "none", ""):
+    new_base_url = payload.base_url.strip() if payload.base_url else None
+    if prov in ("disabled", "none", ""):
         new_key = None
+    elif prov == "warehouse":
+        new_key = None
+        new_base_url = None
     updated = LLMConfig(
-        provider=payload.provider.strip().lower(),
+        provider=prov,
         model=payload.model.strip(),
-        base_url=payload.base_url.strip() if payload.base_url else None,
+        base_url=new_base_url,
         api_key=new_key,
         mask_pii=payload.mask_pii,
     )
     store.set(user_key, updated)
-    return updated.to_public_dict()
+    return _public_ai_config(updated, dialect)
+
+
+@router.get("/warehouse/models")
+def get_warehouse_models(current_user: dict = Depends(get_current_user)):
+    user_key = get_user_key(current_user)
+    adapter, conn_config, _ = _active_warehouse_context(user_key)
+    return discover_warehouse_models(adapter, conn_config)
 
 
 @router.get("/ollama/models")
@@ -137,13 +197,9 @@ def test_ai_connection(
     store: LLMConfigStore = Depends(get_llm_config_store),
 ):
     try:
-        cfg = store.get(get_user_key(current_user))
-        adapter = None
-        if cfg.provider.strip().lower() == "warehouse":
-            try:
-                adapter = get_adapter()
-            except Exception:
-                adapter = None
+        user_key = get_user_key(current_user)
+        adapter, _, dialect = _active_warehouse_context(user_key)
+        cfg = _effective_llm_config(store, user_key, dialect)
         return test_llm_connection(LLMClient(cfg, adapter=adapter))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -157,7 +213,7 @@ def explain_cluster(
     store: LLMConfigStore = Depends(get_llm_config_store),
 ):
     try:
-        cfg = store.get(get_user_key(current_user))
+        cfg = _effective_llm_config(store, get_user_key(current_user), getattr(adapter, "dialect", None))
         return explain_cluster_with_ai(
             adapter,
             payload.resolved_id,
@@ -178,7 +234,7 @@ def run_ai_triage(
     store: LLMConfigStore = Depends(get_llm_config_store),
 ):
     try:
-        cfg = store.get(get_user_key(current_user))
+        cfg = _effective_llm_config(store, get_user_key(current_user), getattr(adapter, "dialect", None))
         return triage_with_ai(
             adapter,
             client=LLMClient(cfg, adapter=adapter),
@@ -201,7 +257,7 @@ def ask_ai(
     store: LLMConfigStore = Depends(get_llm_config_store),
 ):
     try:
-        cfg = store.get(get_user_key(current_user))
+        cfg = _effective_llm_config(store, get_user_key(current_user), getattr(adapter, "dialect", None))
         return ask_identity_graph(
             adapter,
             payload.question,
@@ -224,7 +280,7 @@ def copilot(
     store: LLMConfigStore = Depends(get_llm_config_store),
 ):
     try:
-        cfg = store.get(get_user_key(current_user))
+        cfg = _effective_llm_config(store, get_user_key(current_user), getattr(adapter, "dialect", None))
         return copilot_chat(
             adapter,
             payload.message,
@@ -271,7 +327,7 @@ def suggest_config(
         tables = [t for t in (payload.tables or []) if t and not is_system_table(t)]
         if not tables and hasattr(adapter, "list_tables"):
             tables = [t for t in adapter.list_tables() if not is_system_table(t)][:15]
-        cfg = store.get(get_user_key(current_user))
+        cfg = _effective_llm_config(store, get_user_key(current_user), getattr(adapter, "dialect", None))
         goal_text = (payload.goal or payload.prompt or "").strip()
         if tables:
             return suggest_config_with_ai(
@@ -311,7 +367,7 @@ def suggest_config_stream(
     tables = [t for t in (payload.tables or []) if t and not is_system_table(t)]
     if not tables and hasattr(adapter, "list_tables"):
         tables = [t for t in adapter.list_tables() if not is_system_table(t)][:15]
-    cfg = store.get(get_user_key(current_user))
+    cfg = _effective_llm_config(store, get_user_key(current_user), getattr(adapter, "dialect", None))
     goal_text = (payload.goal or payload.prompt or "").strip()
 
     ev_queue: queue.Queue = queue.Queue()
@@ -383,7 +439,7 @@ def critique_dry_run(
 ):
     """Analyze zero-PII Dry Run graph telemetry and return actionable one-click refinement patches."""
     try:
-        cfg = store.get(get_user_key(current_user))
+        cfg = _effective_llm_config(store, get_user_key(current_user), getattr(adapter, "dialect", None))
         if payload.draft_hash != draft_hash(payload.config):
             raise StaleReview("Draft changed; run a fresh preview")
         return AIReviewService(adapter, get_user_key(current_user)).explain(

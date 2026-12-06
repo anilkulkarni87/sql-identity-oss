@@ -1,14 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-    RefreshCw, ArrowRight, Loader2, SlidersHorizontal, Bot, Shield
+    RefreshCw, ArrowRight, Loader2, SlidersHorizontal
 } from 'lucide-react'
 import { api } from '../api/client'
 import { formatSourceName } from '../utils/colors'
 import { useIDRAuth } from '../auth/IDRAuthProvider'
 import { useToast } from '../components/Toast'
-import { CustomSelect } from '../components/CustomSelect'
+import { AIAssistantCard } from '../components/AIAssistantCard'
 
 export default function Settings() {
     const navigate = useNavigate()
@@ -18,58 +18,6 @@ export default function Settings() {
 
     const [testing, setTesting] = useState(false)
     const [connectingId, setConnectingId] = useState<string | null>(null)
-
-    // AI Assistant (Local Ollama / Warehouse Native / BYOK) state
-    const [aiProvider, setAiProvider] = useState('disabled')
-    const [aiModel, setAiModel] = useState('')
-    const [aiBaseUrl, setAiBaseUrl] = useState('')
-    const [aiApiKey, setAiApiKey] = useState('')
-    const [aiMaskPii, setAiMaskPii] = useState<boolean>(true)
-    const [aiStatusMsg, setAiStatusMsg] = useState<string | null>(null)
-    const [aiTesting, setAiTesting] = useState(false)
-    const [ollamaModels, setOllamaModels] = useState<string[]>([])
-
-    const { data: aiConfig } = useQuery({
-        queryKey: ['aiConfig'],
-        queryFn: () => api.getAiConfig(),
-    })
-
-    useEffect(() => {
-        if (!aiConfig) return
-        if (aiConfig.enabled) {
-            setAiProvider(aiConfig.provider || 'ollama')
-            setAiModel(aiConfig.model || '')
-            setAiBaseUrl(aiConfig.base_url || '')
-            setAiMaskPii(Boolean(aiConfig.mask_pii))
-        } else {
-            setAiProvider('disabled')
-            setAiModel('')
-            setAiBaseUrl('')
-            setAiMaskPii(true)
-        }
-    }, [aiConfig])
-
-    useEffect(() => {
-        if (aiProvider !== 'ollama') return
-        let cancelled = false
-        api.getOllamaModels(aiBaseUrl || 'http://localhost:11434/v1')
-            .then((res) => {
-                if (cancelled) return
-                const models = res.models || []
-                setOllamaModels(models)
-                if (models.length > 0) {
-                    setAiModel((prev) => {
-                        if (models.includes(prev)) return prev
-                        const match = models.find((m) => m.startsWith(prev))
-                        return match || models[0]
-                    })
-                }
-            })
-            .catch(() => {})
-        return () => {
-            cancelled = true
-        }
-    }, [aiProvider, aiBaseUrl])
 
     const { data: status, isLoading: statusLoading } = useQuery({
         queryKey: ['setupStatus'],
@@ -95,6 +43,8 @@ export default function Settings() {
             await api.setupConnect(conn.platform, conn.params || {})
             await queryClient.invalidateQueries({ queryKey: ['setupStatus'] })
             await queryClient.invalidateQueries({ queryKey: ['health'] })
+            await queryClient.invalidateQueries({ queryKey: ['aiConfig'] })
+            await queryClient.invalidateQueries({ queryKey: ['warehouseModels'] })
             toast('success', `Connected to ${conn.name}`)
         } catch (err: any) {
             toast('error', 'Connection failed', err?.message || String(err))
@@ -108,6 +58,8 @@ export default function Settings() {
         try {
             await queryClient.invalidateQueries({ queryKey: ['setupStatus'] })
             await queryClient.invalidateQueries({ queryKey: ['health'] })
+            await queryClient.invalidateQueries({ queryKey: ['aiConfig'] })
+            await queryClient.invalidateQueries({ queryKey: ['warehouseModels'] })
             const freshStatus = await api.getSetupStatus()
             if (freshStatus.connected) {
                 toast('success', 'Warehouse connection verified', `Active platform: ${freshStatus.platform || 'warehouse'}`)
@@ -249,289 +201,8 @@ export default function Settings() {
                 )}
             </section>
 
-            {/* 2. AI Assistant (Local Ollama / BYOK) */}
-            <section className="surface-panel overflow-hidden">
-                <div className="px-4 py-3 bg-subtle border-b border-line flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                        <h2 className="text-[13px] font-semibold text-ink flex items-center gap-1.5">
-                            <Bot className="w-4 h-4 text-accent" />
-                            AI Assistant (Local Ollama &amp; BYOK)
-                        </h2>
-                        <p className="text-xs text-ink-muted">
-                            Run locally with Ollama for zero data movement, or bring any model key with automatic PII masking
-                        </p>
-                    </div>
-                    <span
-                        className={
-                            aiProvider === 'ollama' || aiProvider === 'warehouse'
-                                ? 'badge-success'
-                                : aiProvider === 'disabled'
-                                ? 'badge-neutral'
-                                : 'badge-warning'
-                        }
-                    >
-                        <Shield className="w-3 h-3" />
-                        {aiProvider === 'warehouse'
-                            ? aiMaskPii
-                                ? 'Warehouse Native + PII Masked'
-                                : 'Warehouse Native (Zero Egress)'
-                            : aiProvider === 'ollama'
-                            ? aiMaskPii
-                                ? 'Local + PII Masked'
-                                : 'Local Mode (Zero Egress)'
-                            : aiProvider === 'disabled'
-                            ? 'Disabled'
-                            : 'Cloud + Auto PII Masking'}
-                    </span>
-                </div>
-
-                <div className="p-4 space-y-4 text-xs">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                        <div className="space-y-1">
-                            <label className="text-ink-secondary font-medium block">AI Provider</label>
-                            <CustomSelect
-                                value={aiProvider}
-                                onChange={(val) => {
-                                    setAiProvider(val)
-                                    if (val === 'warehouse') {
-                                        setAiBaseUrl('')
-                                        setAiModel('')
-                                        setAiMaskPii(false)
-                                    } else if (val === 'ollama') {
-                                        setAiBaseUrl('http://localhost:11434/v1')
-                                        setAiModel('llama3.2')
-                                        setAiMaskPii(false)
-                                    } else if (val === 'openai') {
-                                        setAiBaseUrl('https://api.openai.com/v1')
-                                        setAiModel('gpt-4o-mini')
-                                        setAiMaskPii(true)
-                                    } else if (val === 'anthropic') {
-                                        setAiBaseUrl('https://api.anthropic.com/v1')
-                                        setAiModel('claude-3-5-sonnet-latest')
-                                        setAiMaskPii(true)
-                                    } else if (val === 'gemini') {
-                                        setAiBaseUrl('https://generativelanguage.googleapis.com/v1beta')
-                                        setAiModel('gemini-2.0-flash')
-                                        setAiMaskPii(true)
-                                    } else if (val === 'openai_compatible') {
-                                        setAiBaseUrl('')
-                                        setAiMaskPii(true)
-                                    }
-                                }}
-                                options={[
-                                    { value: 'warehouse', label: 'Warehouse Native (Cortex / BigQuery ML / Databricks ai_query / Local Ollama)' },
-                                    { value: 'ollama', label: 'Ollama (Local / MacBook)' },
-                                    { value: 'openai', label: 'OpenAI' },
-                                    { value: 'anthropic', label: 'Anthropic Claude' },
-                                    { value: 'gemini', label: 'Google Gemini' },
-                                    { value: 'openai_compatible', label: 'Custom OpenAI-Compatible' },
-                                    { value: 'disabled', label: 'Disabled' },
-                                ]}
-                                className="w-full"
-                                buttonClassName="py-1.5"
-                                menuClassName="left-0 right-auto w-full"
-                            />
-                        </div>
-
-                        <div className="space-y-1">
-                            <div className="flex items-center justify-between">
-                                <label htmlFor="ai-model-input" className="text-ink-secondary font-medium">
-                                    Model
-                                </label>
-                                {aiProvider === 'ollama' && (
-                                    <button
-                                        type="button"
-                                        onClick={async () => {
-                                            try {
-                                                const res = await api.getOllamaModels(aiBaseUrl)
-                                                setOllamaModels(res.models || [])
-                                                if (res.models?.length) {
-                                                    setAiModel(res.models[0])
-                                                    setAiStatusMsg(`Found ${res.models.length} local Ollama model(s).`)
-                                                } else {
-                                                    setAiStatusMsg('No Ollama models found. Run `ollama pull llama3.2`.')
-                                                }
-                                            } catch (err: any) {
-                                                setAiStatusMsg(`Ollama lookup failed: ${err.message}`)
-                                            }
-                                        }}
-                                        className="text-[11px] font-medium text-accent hover:underline"
-                                    >
-                                        Refresh Local Models
-                                    </button>
-                                )}
-                            </div>
-                            {aiProvider === 'ollama' && ollamaModels.length > 0 ? (
-                                <CustomSelect
-                                    value={aiModel}
-                                    onChange={setAiModel}
-                                    options={ollamaModels.map((m) => ({ value: m, label: m }))}
-                                    className="w-full"
-                                    buttonClassName="py-1.5"
-                                />
-                            ) : (
-                                <input
-                                    id="ai-model-input"
-                                    type="text"
-                                    value={aiModel}
-                                    onChange={(e) => setAiModel(e.target.value)}
-                                    placeholder={
-                                        aiProvider === 'warehouse'
-                                            ? 'Auto (or Cortex / ai_query / BQ model FQN)'
-                                            : 'e.g. llama3.2, gpt-4o-mini'
-                                    }
-                                    disabled={aiProvider === 'disabled'}
-                                    className="input-field font-mono text-xs"
-                                />
-                            )}
-                        </div>
-
-                        {aiProvider !== 'warehouse' && (
-                            <div className="space-y-1">
-                                <label htmlFor="ai-base-url-input" className="text-ink-secondary font-medium block">
-                                    Base URL
-                                </label>
-                                <input
-                                    id="ai-base-url-input"
-                                    type="text"
-                                    value={aiBaseUrl}
-                                    onChange={(e) => setAiBaseUrl(e.target.value)}
-                                    placeholder="http://localhost:11434/v1"
-                                    disabled={aiProvider === 'disabled'}
-                                    className="input-field font-mono text-xs"
-                                />
-                            </div>
-                        )}
-
-                        {aiProvider !== 'ollama' && aiProvider !== 'warehouse' && aiProvider !== 'disabled' && (
-                        <div className="space-y-1">
-                            <div className="flex items-center justify-between">
-                                <label htmlFor="ai-api-key-input" className="text-ink-secondary font-medium block">
-                                    API Key
-                                </label>
-                                {aiConfig?.has_api_key && aiConfig.provider === aiProvider && (
-                                    <span className="text-[11px] font-medium text-status-success">
-                                        Key configured
-                                    </span>
-                                )}
-                            </div>
-                            <input
-                                id="ai-api-key-input"
-                                type="password"
-                                autoComplete="off"
-                                value={aiApiKey}
-                                onChange={(e) => setAiApiKey(e.target.value)}
-                                placeholder={
-                                    aiConfig?.has_api_key && aiConfig.provider === aiProvider
-                                        ? 'Configured (leave blank to keep existing key)'
-                                        : 'sk-... (stored in memory only)'
-                                }
-                                className="input-field font-mono text-xs"
-                            />
-                        </div>
-                        )}
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-line">
-                        <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={aiProvider !== 'ollama' && aiProvider !== 'warehouse' && aiProvider !== 'disabled' ? true : aiMaskPii}
-                                onChange={(e) => setAiMaskPii(e.target.checked)}
-                                disabled={aiProvider !== 'ollama' && aiProvider !== 'warehouse'}
-                                className="rounded border-line-strong text-accent focus:ring-accent"
-                            />
-                            <span>
-                                Mask PII before sending to AI
-                                {aiProvider !== 'ollama' && aiProvider !== 'warehouse' && aiProvider !== 'disabled' && (
-                                    <span className="text-status-warning ml-1">
-                                        (enforced for non-local models)
-                                    </span>
-                                )}
-                            </span>
-                        </label>
-
-                        <div className="flex items-center gap-2">
-                            {aiConfig?.enabled && (
-                                <button
-                                    type="button"
-                                    disabled={aiTesting}
-                                    onClick={async () => {
-                                        setAiTesting(true)
-                                        setAiStatusMsg(null)
-                                        try {
-                                            const res = await api.testAiConnection()
-                                            const msg = `Connected to ${res.provider} (${res.model}) in ${res.latency_ms}ms — PII masking: ${
-                                                res.mask_pii ? 'ON' : 'OFF (local)'
-                                            }`
-                                            setAiStatusMsg(msg)
-                                            toast('success', 'AI Assistant ready', msg)
-                                        } catch (err: any) {
-                                            const errMsg = `AI test failed: ${err.message || String(err)}`
-                                            setAiStatusMsg(errMsg)
-                                            toast('error', 'AI test failed', err.message || String(err))
-                                        } finally {
-                                            setAiTesting(false)
-                                        }
-                                    }}
-                                    className="btn-secondary text-xs"
-                                >
-                                    Test Current
-                                </button>
-                            )}
-                            <button
-                                type="button"
-                                disabled={aiTesting}
-                                onClick={async () => {
-                                    setAiTesting(true)
-                                    setAiStatusMsg(null)
-                                    try {
-                                        await api.updateAiConfig({
-                                            provider: aiProvider,
-                                            model: aiModel.trim(),
-                                            base_url: aiBaseUrl.trim(),
-                                            api_key: aiApiKey.trim() || undefined,
-                                            mask_pii: aiProvider === 'ollama' || aiProvider === 'warehouse' ? aiMaskPii : true,
-                                        })
-                                        await queryClient.invalidateQueries({ queryKey: ['aiConfig'] })
-                                        if (aiProvider === 'disabled') {
-                                            setAiStatusMsg('AI Assistant disabled.')
-                                            toast('info', 'AI Assistant disabled')
-                                        } else {
-                                            const res = await api.testAiConnection()
-                                            const msg = `Connected to ${res.provider} (${res.model}) in ${res.latency_ms}ms — PII masking: ${
-                                                res.mask_pii ? 'ON' : 'OFF (local)'
-                                            }`
-                                            setAiStatusMsg(msg)
-                                            toast('success', 'AI Assistant ready', msg)
-                                        }
-                                    } catch (err: any) {
-                                        const errMsg = `AI test failed: ${err.message || String(err)}`
-                                        setAiStatusMsg(errMsg)
-                                        toast('error', 'AI test failed', err.message || String(err))
-                                    } finally {
-                                        setAiTesting(false)
-                                    }
-                                }}
-                                className="btn-primary text-xs"
-                            >
-                            {aiTesting ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                                <Bot className="w-3.5 h-3.5" />
-                            )}
-                            <span>Save &amp; Test AI</span>
-                            </button>
-                        </div>
-                    </div>
-
-                    {aiStatusMsg && (
-                        <div className="p-2.5 rounded-md bg-subtle border border-line text-xs font-mono text-ink-secondary">
-                            {aiStatusMsg}
-                        </div>
-                    )}
-                </div>
-            </section>
+            {/* 2. AI Assistant (Platform-Native / Local Ollama / BYOK) */}
+            <AIAssistantCard platform={status?.platform} connected={status?.connected} />
 
             {/* 3. Active Pipeline Definition */}
             <section className="surface-panel overflow-hidden">

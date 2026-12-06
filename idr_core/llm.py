@@ -247,7 +247,7 @@ class LLMConfig:
             d = (dialect or "duckdb").strip().lower()
             wh_defaults = {
                 "snowflake": "llama3.1-8b",
-                "databricks": "databricks-meta-llama-3-1-8b-instruct",
+                "databricks": "system.ai.meta-llama-3-3-70b-instruct",
                 "bigquery": "",
                 "duckdb": "llama3.2",
             }
@@ -308,12 +308,12 @@ class LLMConfig:
             mask_pii=mask_pii,
         )
 
-    def to_public_dict(self) -> Dict[str, Any]:
+    def to_public_dict(self, dialect: Optional[str] = None) -> Dict[str, Any]:
         """Return safe config representation without exposing the raw API key."""
         return {
             "provider": self.provider,
             "enabled": self.is_enabled,
-            "model": self.resolved_model() if self.is_enabled else "",
+            "model": self.resolved_model(dialect=dialect) if self.is_enabled else "",
             "base_url": self.resolved_base_url() if self.is_enabled else "",
             "has_api_key": bool(self.api_key),
             "is_local": self.is_local,
@@ -393,6 +393,38 @@ class LLMClient:
         if dialect == "snowflake":
             sql = f"SELECT SNOWFLAKE.CORTEX.COMPLETE('{escaped_model}', '{escaped_prompt}') AS response"
         elif dialect == "databricks":
+            from idr_core.warehouse_ai import (
+                call_databricks_unity_gateway,
+                is_databricks_gateway_model,
+            )
+
+            raw_model = (model or "").strip()
+            if is_databricks_gateway_model(raw_model):
+                return call_databricks_unity_gateway(
+                    raw_model,
+                    messages,
+                    temperature=temperature,
+                    json_mode=json_mode,
+                    conn_config=getattr(self.adapter, "_conn_config", None),
+                    timeout=self.config.timeout,
+                )
+            if json_mode:
+                structured_sql = (
+                    f"SELECT ai_query('{escaped_model}', '{escaped_prompt}', "
+                    f"responseFormat => '{{\"type\":\"json_object\"}}', "
+                    f"modelParameters => named_struct('temperature', CAST({float(temperature)} AS DOUBLE))) AS response"
+                )
+                try:
+                    rows = self.adapter.query(structured_sql)
+                except Exception:
+                    rows = self.adapter.query(
+                        f"SELECT ai_query('{escaped_model}', '{escaped_prompt}') AS response"
+                    )
+                if not rows:
+                    return ""
+                first = rows[0]
+                val = first.get("response") if isinstance(first, dict) else first[0]
+                return str(val or "").strip()
             sql = f"SELECT ai_query('{escaped_model}', '{escaped_prompt}') AS response"
         elif dialect == "bigquery":
             if not escaped_model:

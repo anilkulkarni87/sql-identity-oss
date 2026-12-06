@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .config import validate_config, validate_identifier
+from .config import normalize_config_lists, validate_config, validate_identifier
 from .profile_builder import ProfileBuilder
 
 
@@ -29,14 +29,15 @@ class ProfilePreviewOptions(BaseModel):
 
 
 def validate_profiles(config):
+    config = normalize_config_lists(config)
     validate_config(config)
-    sources = config.get("sources", [])
+    sources = config.get("sources") or []
     fields = []
-    for rule in config.get("survivorship", []):
+    for rule in config.get("survivorship") or []:
         contributing = [
             s
             for s in sources
-            if any(a["name"] == rule["attribute"] for a in s.get("attributes", []))
+            if any(a["name"] == rule["attribute"] for a in (s.get("attributes") or []))
         ]
         if not contributing:
             raise ValueError(
@@ -57,7 +58,7 @@ def validate_profiles(config):
         "attributes": fields,
         "grouped_outputs": [
             {"id": d["id"], "dimensions": d["dimensions"], "fields": d["fields"]}
-            for d in config.get("grouped_outputs", [])
+            for d in (config.get("grouped_outputs") or [])
         ],
         "source_scan_cost": "unknown",
         "limitations": [
@@ -106,6 +107,7 @@ def _json(value):
 
 
 def preview_profiles(service, config, run_id, fingerprint, lens, options):
+    config = normalize_config_lists(config)
     validation = validate_profiles(config)
     if options.mode == "validate":
         return validation
@@ -135,7 +137,9 @@ def preview_profiles(service, config, run_id, fingerprint, lens, options):
         raise StaleReview("Preview inputs expired; run a fresh graph preview")
     scoped = PreviewAdapter(service.adapter, row["scratch_token"])
     requested = set(options.attributes)
-    if not set(options.grouped_outputs) <= {d["id"] for d in config.get("grouped_outputs", [])}:
+    if not set(options.grouped_outputs) <= {
+        d["id"] for d in (config.get("grouped_outputs") or [])
+    }:
         raise ValueError("Requested grouped outputs are not configured")
     rules = scoped.query(
         "SELECT * FROM idr_meta.survivorship_rule WHERE is_active=TRUE ORDER BY attribute_name"

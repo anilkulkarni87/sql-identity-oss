@@ -18,10 +18,20 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .adapters.base import IDRAdapter, get_dialect_config
-from .ai_config import AIConfigContext, candidate_errors, draft_hash, policy_errors, safe_name
+from .ai_config import AIConfigContext, candidate_errors, draft_hash, policy_errors
+from .ai_review_diagnostics import (
+    _mapped_sources_by_type,
+    build_coverage_gap_findings,
+    build_large_cluster_findings,
+    build_llm_explain_payload,
+    build_zero_edge_findings,
+    collect_identifier_fanout_stats,
+    collect_role_aware_cluster_stats,
+)
 from .config import (
     apply_config_to_warehouse,
     compute_dry_run_summary,
+    normalize_config_lists,
     validate_config,
     validate_identifier,
 )
@@ -165,7 +175,7 @@ class AIReviewService:
         return report
 
     @staticmethod
-    def _decorate_recommendations(report):
+    def _decorate_recommendations(report, preserve_rank: bool = False):
         """Keep numbers, units and next steps authoritative, including old reports."""
         telemetry = report["telemetry"]
         clusters, entities = telemetry["total_clusters"], telemetry["total_entities"]
@@ -173,9 +183,14 @@ class AIReviewService:
         telemetry["singleton_cluster_pct"] = telemetry["singleton_pct"]
         telemetry["singleton_entity_pct"] = round(100 * singles / max(1, entities), 2)
         priority = {"high": 0, "medium": 1, "info": 2}
-        report["findings"].sort(key=lambda finding: priority.get(finding["severity"], 3))
+        if preserve_rank:
+            indexed = list(enumerate(report["findings"]))
+            indexed.sort(key=lambda pair: (priority.get(pair[1]["severity"], 3), pair[0]))
+            report["findings"] = [item for _, item in indexed]
+        else:
+            report["findings"].sort(key=lambda finding: priority.get(finding["severity"], 3))
         for index, finding in enumerate(report["findings"]):
-            finding["id"] = f"finding_{index + 1}"
+            finding.setdefault("id", f"finding_{index + 1}")
             patch = finding.get("patch")
             finding.setdefault(
                 "recommendation",
@@ -204,8 +219,15 @@ class AIReviewService:
                 else "Keep this draft for review; use labeled evaluation to assess identity accuracy before deciding it is ready."
             )
         )
+        if telemetry.get("total_children", 0) > 0:
+            pop_desc = (
+                f"{entities:,} entities ({telemetry.get('total_subjects', 0):,} subjects + "
+                f"{telemetry['total_children']:,} child records)"
+            )
+        else:
+            pop_desc = f"{entities:,} entities"
         report["headline"] = (
-            f"{entities:,} entities resolve into {clusters:,} clusters. "
+            f"{pop_desc} resolve into {clusters:,} clusters. "
             f"{singles:,} singleton clusters are {telemetry['singleton_pct']}% of clusters "
             f"and {telemetry['singleton_entity_pct']}% of entities. Next step: {next_step}"
         )
@@ -357,6 +379,7 @@ class AIReviewService:
             )
 
     def preview(self, config, options=None, progress=None, ground_truth=None):
+        config = normalize_config_lists(config)
         try:
             validate_config(config)
         except ValueError as exc:
@@ -404,7 +427,7 @@ class AIReviewService:
                 )
                 scoped.execute(f"CREATE TABLE idr_work.lp_edges_lens (src {string}, dst {string})")
                 scoped.execute(
-                    f"CREATE TABLE idr_work.edges_new (left_entity_key {string}, right_entity_key {string}, identifier_type {string})"
+                    f"CREATE TABLE idr_work.edges_new (left_entity_key {string}, right_entity_key {string}, identifier_type {string}, identifier_value_norm {string})"
                 )
                 ctx = StageContext(
                     scoped,
@@ -520,20 +543,9 @@ class AIReviewService:
             scoped.execute(
                 "CREATE OR REPLACE TABLE idr_work.ai_review_membership AS SELECT * FROM idr_work.lp_labels"
             )
-        sizes = scoped.query("""WITH c AS (SELECT label, COUNT(*) n FROM idr_work.ai_review_membership GROUP BY label)
-            SELECT COUNT(*) total_clusters, COALESCE(SUM(n),0) total_entities,
-            COALESCE(MAX(n),0) max_cluster_size, COALESCE(SUM(CASE WHEN n=1 THEN 1 ELSE 0 END),0) singletons,
-            COALESCE(SUM(CASE WHEN n>100 THEN 1 ELSE 0 END),0) large_clusters FROM c""")[0]
-        tel = {k: int(v or 0) for k, v in sizes.items()}
-        tel["singleton_pct"] = round(100 * tel["singletons"] / max(1, tel["total_clusters"]), 2)
-        if 0 < tel["singletons"] < tel["total_clusters"] and tel["singleton_pct"] >= 100:
-            tel["singleton_pct"] = 99.99
-        tel["edges_by_type"] = {
-            r["identifier_type"].lower(): int(r["n"])
-            for r in scoped.query(
-                "SELECT identifier_type, COUNT(*) n FROM idr_work.edges_new GROUP BY identifier_type"
-            )
-        }
+        tel, source_coverage, has_child_sources = collect_role_aware_cluster_stats(
+            scoped, config, scoped.dialect
+        )
         # Named lens telemetry must count the actual filtered edges, not superset.
         evaluated_types = None
         if options.get("lens", "default") != "default":
@@ -548,38 +560,45 @@ class AIReviewService:
                 for k in r["match_keys"]
                 if (not include or k.lower() in include) and k.lower() not in exclude
             }
-            selected_types = evaluated_types | {"manual_override"}
-            type_list = ",".join(_literal(k, scoped.dialect) for k in selected_types)
-            tel["edges_by_type"] = {
-                r["identifier_type"].lower(): int(r["n"])
-                for r in scoped.query(f"""
-                SELECT e.identifier_type, COUNT(*) n FROM idr_work.edges_new e
-                JOIN idr_work.lp_edges_lens l ON l.src=e.left_entity_key AND l.dst=e.right_entity_key
-                WHERE LOWER(e.identifier_type) IN ({type_list}) GROUP BY e.identifier_type""")
-            }
-        source_expr = (
-            "SPLIT(entity_key, ':')[OFFSET(0)]"
-            if scoped.dialect == "bigquery"
-            else "SPLIT_PART(entity_key, ':', 1)"
+        fanout_by_type, extraction_stats = collect_identifier_fanout_stats(
+            scoped,
+            config,
+            evaluated_types,
+            has_child_sources,
+            scoped.dialect,
+            large_clusters=tel["large_clusters"],
         )
-        tel["source_coverage"] = (
-            scoped.query(f"""WITH sizes AS (SELECT label, COUNT(*) n FROM idr_work.ai_review_membership GROUP BY label)
-            SELECT {source_expr} source_id, COUNT(*) total_entities,
-            SUM(CASE WHEN s.n=1 THEN 1 ELSE 0 END) singleton_entities
-            FROM idr_work.ai_review_membership m JOIN sizes s ON m.label=s.label GROUP BY 1""")
-        )
-        tel["rule_contributions"] = [
-            {
-                "rule_id": str(rule["id"]),
-                "edge_count": sum(
-                    tel["edges_by_type"].get(key.lower(), 0) for key in rule["match_keys"]
-                ),
-                "causal_effect_measured": False,
-            }
-            for rule in config.get("rules", [])
-            if evaluated_types is None
-            or any(key.lower() in evaluated_types for key in rule["match_keys"])
-        ]
+        tel["edges_by_type"] = {
+            kind: int(stats["edge_count"]) for kind, stats in fanout_by_type.items()
+        }
+        tel["source_coverage"] = source_coverage
+        mapped_sources = _mapped_sources_by_type(config)
+        tel["rule_contributions"] = []
+        for rule in config.get("rules", []):
+            keys = [k.lower() for k in rule["match_keys"]]
+            if evaluated_types is not None and not any(k in evaluated_types for k in keys):
+                continue
+            tel["rule_contributions"].append(
+                {
+                    "rule_id": str(rule["id"]),
+                    "edge_count": sum(tel["edges_by_type"].get(k, 0) for k in keys),
+                    "max_value_fanout": max(
+                        (int(fanout_by_type.get(k, {}).get("max_value_fanout") or 0) for k in keys),
+                        default=0,
+                    ),
+                    "max_subject_value_fanout": max(
+                        (
+                            int(fanout_by_type.get(k, {}).get("max_subject_value_fanout") or 0)
+                            for k in keys
+                        ),
+                        default=0,
+                    ),
+                    "mapped_source_count": len(
+                        {sid for k in keys for sid in mapped_sources.get(k, [])}
+                    ),
+                    "causal_effect_measured": False,
+                }
+            )
         tel["zero_edge_rules"] = [
             {"rule_id": str(rule["id"]), "identifier_type": key.lower()}
             for rule in config.get("rules", [])
@@ -602,70 +621,26 @@ class AIReviewService:
                         "patch": self._patch(config, "raise_fuzzy_threshold", str(rule["id"]), 0.9),
                     }
                 )
-        for r in config.get("rules", []):
-            if evaluated_types is not None and not any(
-                k.lower() in evaluated_types for k in r["match_keys"]
-            ):
-                continue
-            n = sum(tel["edges_by_type"].get(k.lower(), 0) for k in r.get("match_keys", []))
-            if n == 0:
-                findings.append(
-                    {
-                        "severity": "info",
-                        "title": f"Rule {r['id']} added no edges in this view",
-                        "detail": "This may be correct for the evaluated population or lens. Compare before removing it.",
-                        "metric": "0 edges",
-                        "patch": self._patch(config, "remove_rule", str(r["id"]), None),
-                    }
-                )
-        tel["mega_cluster_contributors"] = []
-        if tel["large_clusters"]:
-            counts = scoped.query("""WITH large AS (SELECT label FROM idr_work.ai_review_membership GROUP BY label HAVING COUNT(*)>100)
-                SELECT e.identifier_type, COUNT(*) edge_count FROM idr_work.edges_new e
-                JOIN idr_work.ai_review_membership m ON e.left_entity_key=m.entity_key
-                JOIN large l ON m.label=l.label GROUP BY e.identifier_type ORDER BY edge_count DESC""")
-            for count in counts:
-                kind = count["identifier_type"].lower()
-                if evaluated_types is not None and kind not in evaluated_types:
-                    continue
-                tel["mega_cluster_contributors"].append(
-                    {"identifier_type": kind, "edge_count": int(count["edge_count"])}
-                )
-                rules = [
-                    rule
-                    for rule in config.get("rules", [])
-                    if kind in [k.lower() for k in rule["match_keys"]]
-                ]
-                patch = None
-                if len(rules) == 1:
-                    if len(config.get("rules", [])) > 1:
-                        patch = self._patch(config, "remove_rule", str(rules[0]["id"]), None)
-                    elif int(rules[0].get("max_group_size", 10000)) > 2:
-                        patch = self._patch(
-                            config,
-                            "set_group_limit",
-                            str(rules[0]["id"]),
-                            max(2, min(100, int(rules[0].get("max_group_size", 10000)) // 2)),
-                        )
-                findings.append(
-                    {
-                        "severity": "high",
-                        "title": f"Large clusters contain {kind} links",
-                        "detail": f"{count['edge_count']} {kind} edges occur inside components above 100 records. Edge volume is an association, not a proven cause. Compare one change to measure its effect.",
-                        "metric": str(count["edge_count"]),
-                        "patch": patch,
-                    }
-                )
-            if not counts:
-                findings.append(
-                    {
-                        "severity": "high",
-                        "title": "Large clusters need review",
-                        "detail": "Graph size alone does not prove identity errors.",
-                        "metric": str(tel["max_cluster_size"]),
-                        "patch": None,
-                    }
-                )
+        findings.extend(
+            build_large_cluster_findings(
+                config,
+                tel,
+                fanout_by_type,
+                self._patch,
+                evaluated_types,
+                has_child_sources,
+            )
+        )
+        findings.extend(
+            build_zero_edge_findings(
+                config,
+                tel,
+                extraction_stats,
+                self._patch,
+                evaluated_types,
+            )
+        )
+        findings.extend(build_coverage_gap_findings(config, tel, evaluated_types))
         skipped = scoped.query(
             "SELECT identifier_type, COUNT(*) n, MIN(group_size) min_group, MAX(group_size) max_group FROM idr_out.skipped_identifier_groups WHERE run_id = ? GROUP BY identifier_type",
             params=[run_id],
@@ -761,6 +736,7 @@ class AIReviewService:
         }
 
     def patch(self, config, patch):
+        config = normalize_config_lists(config)
         if patch.get("base_draft_hash") != draft_hash(config):
             raise StaleReview("Patch is stale; review the current draft")
         candidate = copy.deepcopy(config)
@@ -817,6 +793,7 @@ class AIReviewService:
         return candidate
 
     def compare(self, run_id, config, patch, lens="default", progress=None):
+        config = normalize_config_lists(config)
         baseline = self.get(run_id, draft_hash(config), lens)
         row = self._row(run_id)
         if row["input_expires_at"] <= datetime.now(timezone.utc).isoformat():
@@ -965,6 +942,7 @@ class AIReviewService:
         report = self.get(run_id, fingerprint, lens)
         # Upgrade older aggregate reports without re-running extraction or graph work.
         if draft_config is not None:
+            draft_config = normalize_config_lists(draft_config)
             if draft_hash(draft_config) != fingerprint:
                 raise StaleReview("Draft changed; run a fresh preview")
             generic = "Some shared identifiers exceeded group limits"
@@ -979,33 +957,9 @@ class AIReviewService:
                 )
                 self._decorate_recommendations(report)
         if client and client.config.is_enabled and report["findings"]:
-            tel = report["telemetry"]
-            # AI may prioritize validated actions, but cannot invent metrics or changes.
-            # Never send config, SQL, record values, hashes, or free-text prose.
-            payload = {
-                k: tel[k]
-                for k in (
-                    "total_entities",
-                    "total_clusters",
-                    "max_cluster_size",
-                    "singletons",
-                    "singleton_cluster_pct",
-                    "singleton_entity_pct",
-                    "large_clusters",
-                )
-            }
-            payload["candidates"] = [
-                {
-                    "id": f["id"],
-                    "severity": f["severity"],
-                    "action": f["patch"]["action"] if f.get("patch") else "inspect_locally",
-                    "target": safe_name(f["patch"]["target"]) if f.get("patch") else None,
-                    "value": f["patch"]["value"]
-                    if f.get("patch") and isinstance(f["patch"]["value"], (int, float))
-                    else None,
-                }
-                for f in report["findings"]
-            ]
+            # AI may prioritize validated actions and synthesize a grounded summary,
+            # but cannot invent metrics or changes. Never send config, SQL, record values, hashes, or prose.
+            payload = build_llm_explain_payload(report, draft_config or {})
             ids = [f["id"] for f in report["findings"]]
             schema = {
                 "type": "object",
@@ -1014,7 +968,11 @@ class AIReviewService:
                         "type": "array",
                         "items": {"type": "string", "enum": ids},
                         "maxItems": len(ids),
-                    }
+                    },
+                    "analysis_note": {
+                        "type": "string",
+                        "maxLength": 400,
+                    },
                 },
                 "required": ["recommendation_ids"],
                 "additionalProperties": False,
@@ -1024,7 +982,12 @@ class AIReviewService:
                     [
                         {
                             "role": "system",
-                            "content": "Prioritize the supplied diagnostic actions for human review. Return only their IDs, highest priority first. Graph metrics do not prove identity accuracy.",
+                            "content": (
+                                "Prioritize the supplied diagnostic actions for human review by real over-merge "
+                                "and coverage impact. Return their IDs highest priority first, and optionally "
+                                "a concise 1-2 sentence zero-PII analysis_note citing only the supplied counts. "
+                                "Never invent numbers or actions. Graph metrics do not prove identity accuracy."
+                            ),
                         },
                         {"role": "user", "content": json.dumps(payload)},
                     ],
@@ -1043,12 +1006,17 @@ class AIReviewService:
                     )
                 }
                 report["findings"].sort(key=lambda f: rank.get(f["id"], len(rank)))
+                note = result.get("analysis_note")
+                if isinstance(note, str):
+                    clean_note = re.sub(r"\s+", " ", note).strip()[:400]
+                    if clean_note:
+                        report["ai_summary"] = clean_note
                 report["provider"] = client.config.provider
                 report["model"] = client.config.resolved_model(
                     dialect=getattr(self.adapter, "dialect", None)
                 )
-                # Preserve severity ordering and authoritative summary wording.
-                self._decorate_recommendations(report)
+                # Preserve severity ordering and LLM rank within each severity tier.
+                self._decorate_recommendations(report, preserve_rank=True)
             except Exception:
                 pass
         return report

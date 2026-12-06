@@ -1,4 +1,5 @@
 import type { AIConfigContext, AIReview, IDRConfig, ReviewPatch, EvaluationOptions, ProfileValidation, ProfilePreviewResult, ActivationDeltaConfig, ActivationDeltaRow } from "../types";
+import type { AIConfigResponse, WarehouseModelsResponse } from "../types/ai";
 
 /**
  * API Client for IDR Backend
@@ -482,16 +483,8 @@ export const api = {
         }>
     }>>('/schema'),
 
-    // AI Assistant (Ollama-first + BYOK)
-    getAiConfig: () => fetchJson<{
-        provider: string
-        enabled: boolean
-        model: string
-        base_url: string
-        has_api_key: boolean
-        is_local: boolean
-        mask_pii: boolean
-    }>('/ai/config'),
+    // AI Assistant (Platform-Native Warehouse AI + Local Ollama / BYOK)
+    getAiConfig: () => fetchJson<AIConfigResponse>('/ai/config'),
 
     updateAiConfig: (payload: {
         provider: string
@@ -499,18 +492,12 @@ export const api = {
         base_url?: string
         api_key?: string
         mask_pii?: boolean | null
-    }) => fetchJson<{
-        provider: string
-        enabled: boolean
-        model: string
-        base_url: string
-        has_api_key: boolean
-        is_local: boolean
-        mask_pii: boolean
-    }>('/ai/config', {
+    }) => fetchJson<AIConfigResponse>('/ai/config', {
         method: 'POST',
         body: JSON.stringify(payload)
     }),
+
+    getWarehouseModels: () => fetchJson<WarehouseModelsResponse>('/ai/warehouse/models'),
 
     getOllamaModels: (baseUrl?: string) =>
         fetchJson<{ models: string[] }>(
