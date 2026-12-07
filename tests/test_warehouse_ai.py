@@ -624,3 +624,68 @@ def test_discover_bigquery_models_includes_cloud_ai_llm_and_open_model_and_datas
     assert "CLOUD_AI_LARGE_LANGUAGE_MODEL%" in ds_fb.executed_sqls[0]
 
 
+def test_snowflake_ai_complete_legacy_fallback_and_non_missing_error_reraise():
+    class _SnowflakeStub:
+        dialect = "snowflake"
+
+        def __init__(self, fail_first_msg: str | None = None):
+            self.fail_first_msg = fail_first_msg
+            self.sqls: list[str] = []
+
+        def query(self, sql: str):
+            self.sqls.append(sql)
+            if len(self.sqls) == 1 and self.fail_first_msg:
+                raise RuntimeError(self.fail_first_msg)
+            return [{"RESPONSE": "OK"}]
+
+    ok_stub = _SnowflakeStub()
+    res = LLMClient(LLMConfig(provider="warehouse", model="qwen3.8-27b"), adapter=ok_stub).chat(
+        [{"role": "user", "content": "Path C:\\tmp and 'quote'"}]
+    )
+    assert res == "OK"
+    assert len(ok_stub.sqls) == 1
+    assert ok_stub.sqls[0].startswith("SELECT AI_COMPLETE('qwen3.8-27b', ")
+    assert "C:\\\\tmp" in ok_stub.sqls[0]
+    assert "''quote''" in ok_stub.sqls[0]
+
+    fallback_stub = _SnowflakeStub(fail_first_msg="002140 (42601): SQL compilation error: Unknown function AI_COMPLETE")
+    fb_res = LLMClient(LLMConfig(provider="warehouse", model="llama3.1-8b"), adapter=fallback_stub).chat(
+        [{"role": "user", "content": "ping"}]
+    )
+    assert fb_res == "OK"
+    assert len(fallback_stub.sqls) == 2
+    assert "AI_COMPLETE('llama3.1-8b'" in fallback_stub.sqls[0]
+    assert "SNOWFLAKE.CORTEX.COMPLETE('llama3.1-8b'" in fallback_stub.sqls[1]
+
+    blocked_stub = _SnowflakeStub(fail_first_msg="399270 (0A000): AI_COMPLETE model unavailable")
+    with pytest.raises(RuntimeError, match="399270"):
+        LLMClient(LLMConfig(provider="warehouse", model="llama3.1-8b"), adapter=blocked_stub).chat(
+            [{"role": "user", "content": "ping"}]
+        )
+    assert len(blocked_stub.sqls) == 1
+
+
+def test_discover_snowflake_models_normalizes_case_and_filters_non_completion():
+    sf_live = _StubWarehouseAdapter(
+        "snowflake",
+        rows=[
+            {"name": "LLAMA3.1-8B"},
+            {"name": "QWEN3.8-27B"},
+            {"name": "SNOWFLAKE-ARCTIC-EMBED-M"},
+            {"name": "VOYAGE-RERANK-2"},
+            {"name": "WHISPER-LARGE"},
+        ],
+    )
+    res = discover_warehouse_models(sf_live)
+    assert res["source"] == "live"
+    assert res["models"][:2] == ["llama3.1-8b", "qwen3.8-27b"]
+    assert res["models"].count("llama3.1-8b") == 1
+    assert not any("embed" in m or "rerank" in m or "whisper" in m for m in res["models"])
+
+    sf_curated = _StubWarehouseAdapter("snowflake", rows=[])
+    curated_res = discover_warehouse_models(sf_curated)
+    assert curated_res["source"] == "curated"
+    assert "AI_COMPLETE()" in curated_res["note"]
+
+
+

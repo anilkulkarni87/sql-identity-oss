@@ -62,11 +62,11 @@ _WAREHOUSE_META: Dict[str, Dict[str, Any]] = {
     },
     "snowflake": {
         "platform": "snowflake",
-        "provider_label": "Snowflake Cortex (COMPLETE)",
+        "provider_label": "Snowflake Cortex (AI_COMPLETE)",
         "title": "AI Assistant — Snowflake Cortex",
-        "subtitle": "Executes inside Snowflake via SNOWFLAKE.CORTEX.COMPLETE() with zero external data egress",
+        "subtitle": "Executes inside Snowflake via AI_COMPLETE() with zero external data egress",
         "badge": "Snowflake Cortex (Zero Egress)",
-        "engine": "SNOWFLAKE.CORTEX.COMPLETE",
+        "engine": "AI_COMPLETE",
         "default_model": SNOWFLAKE_DEFAULT_MODEL,
         "placeholder": "llama3.1-8b",
         "hint": "Select a Snowflake Cortex model available in your account region.",
@@ -465,6 +465,17 @@ def _discover_databricks_models(conn_config: Optional[Dict[str, Any]], timeout: 
     }
 
 
+_SNOWFLAKE_NON_COMPLETION_MARKERS = (
+    "embed",
+    "rerank",
+    "whisper",
+    "transcribe",
+    "arctic-extract",
+    "translate",
+    "sentiment",
+)
+
+
 def _discover_snowflake_models(adapter: Any) -> Dict[str, Any]:
     live: List[str] = []
     if adapter is not None and hasattr(adapter, "query"):
@@ -478,24 +489,27 @@ def _discover_snowflake_models(adapter: Any) -> Dict[str, Any]:
                 else:
                     val = None
                 if val:
-                    live.append(str(val).strip())
+                    name = str(val).strip().lower()
+                    if name and not any(marker in name for marker in _SNOWFLAKE_NON_COMPLETION_MARKERS):
+                        live.append(name)
         except Exception:
             live = []
     if live:
-        merged = _dedupe_preserve(live + SNOWFLAKE_CORTEX_CURATED_MODELS)
+        deduped_live = _dedupe_preserve(live)
+        merged = _dedupe_preserve(deduped_live + SNOWFLAKE_CORTEX_CURATED_MODELS)
         return {
             "platform": "snowflake",
             "models": merged,
             "source": "live",
             "default_model": SNOWFLAKE_DEFAULT_MODEL if SNOWFLAKE_DEFAULT_MODEL in merged else merged[0],
-            "note": f"Discovered {len(_dedupe_preserve(live))} Cortex model(s) from SNOWFLAKE.MODELS.",
+            "note": f"Discovered {len(deduped_live)} Cortex completion model(s) from SNOWFLAKE.MODELS.",
         }
     return {
         "platform": "snowflake",
         "models": list(SNOWFLAKE_CORTEX_CURATED_MODELS),
         "source": "curated",
         "default_model": SNOWFLAKE_DEFAULT_MODEL,
-        "note": "Showing standard Snowflake Cortex models available for SNOWFLAKE.CORTEX.COMPLETE().",
+        "note": "Showing standard Snowflake Cortex models available for AI_COMPLETE().",
     }
 
 

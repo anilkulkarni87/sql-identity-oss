@@ -402,7 +402,27 @@ class LLMClient:
         escaped_model = (model or "").strip().replace("'", "''")
 
         if dialect == "snowflake":
-            sql = f"SELECT SNOWFLAKE.CORTEX.COMPLETE('{escaped_model}', '{escaped_prompt}') AS response"
+            sf_prompt = full_prompt.replace("\\", "\\\\").replace("'", "''")
+            try:
+                rows = self.adapter.query(
+                    f"SELECT AI_COMPLETE('{escaped_model}', '{sf_prompt}') AS response"
+                )
+            except Exception as exc:
+                err_msg = str(exc).lower()
+                if "unknown function" in err_msg or "does not exist" in err_msg:
+                    rows = self.adapter.query(
+                        f"SELECT SNOWFLAKE.CORTEX.COMPLETE('{escaped_model}', '{sf_prompt}') AS response"
+                    )
+                else:
+                    raise
+            if not rows:
+                return ""
+            first = rows[0]
+            if isinstance(first, dict):
+                val = first.get("response") if "response" in first else first.get("RESPONSE")
+            else:
+                val = first[0]
+            return str(val or "").strip()
         elif dialect == "databricks":
             from idr_core.warehouse_ai import (
                 call_databricks_unity_gateway,

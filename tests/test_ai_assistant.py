@@ -614,7 +614,7 @@ def test_warehouse_native_llm_provider_dialects():
         [{"role": "user", "content": "Hello's test"}], json_mode=True
     )
     assert out_sf == '{"ok": true}'
-    assert "SNOWFLAKE.CORTEX.COMPLETE('llama3.1-8b'" in sf.last_sql
+    assert "AI_COMPLETE('llama3.1-8b'" in sf.last_sql
     assert "Hello''s test" in sf.last_sql
 
     dbx = _StubAdapter("databricks")
@@ -743,7 +743,7 @@ def test_warehouse_native_chat_structured_supports_cloud_and_duckdb_dialects():
             return [{"response": '```json\n{"recommendation_ids": ["finding_1"]}\n```'}]
 
     for dialect, expected_frag, model_override in [
-        ("snowflake", "SNOWFLAKE.CORTEX.COMPLETE('llama3.1-8b'", ""),
+        ("snowflake", "AI_COMPLETE('llama3.1-8b'", ""),
         ("databricks", "ai_query('system.ai.meta-llama-3-3-70b-instruct'", ""),
         ("bigquery", "ML.GENERATE_TEXT(MODEL `proj.ds.gemini_flash`", "proj.ds.gemini_flash"),
     ]:
