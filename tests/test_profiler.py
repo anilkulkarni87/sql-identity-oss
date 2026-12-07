@@ -266,5 +266,68 @@ def test_profiler_flags_duplicate_entity_keys(duckdb_adapter):
     assert res["profiling_diagnostics"]["raw.dup_tbl"]["duplicate_entity_keys_detected"] is True
 
 
+@pytest.mark.integration
+def test_profiler_blocks_surrogate_pk_collision_and_uses_canonical_pk_type(duckdb_adapter):
+    duckdb_adapter.execute("CREATE SCHEMA raw")
+    duckdb_adapter.execute(
+        "CREATE TABLE raw.customers (customer_id INT, email VARCHAR, created_at TIMESTAMP)"
+    )
+    duckdb_adapter.execute(
+        "CREATE TABLE raw.ad_spend_daily (spend_id INT, campaign VARCHAR, cost DOUBLE)"
+    )
+    duckdb_adapter.execute(
+        "CREATE TABLE raw.returns (return_id INT, customer_id INT, refund_amount DOUBLE)"
+    )
+    duckdb_adapter.execute(
+        "CREATE TABLE raw.fraud_flags (flag_id INT, customer_id INT, risk_score INT)"
+    )
+    duckdb_adapter.execute(
+        "CREATE TABLE raw.orders_online (order_id INT, customer_id INT, order_date TIMESTAMP)"
+    )
+    duckdb_adapter.execute(
+        "CREATE TABLE raw.loyalty_transactions (loyalty_txn_id INT, loyalty_id VARCHAR, source_order_id INT)"
+    )
+    for cid in range(1, 11):
+        duckdb_adapter.execute(
+            f"INSERT INTO raw.customers VALUES ({cid}, 'u{cid}@example.com', TIMESTAMP '2026-01-01 00:00:00')"
+        )
+    for i in range(1, 21):
+        cid = ((i - 1) % 10) + 1
+        duckdb_adapter.execute(f"INSERT INTO raw.ad_spend_daily VALUES ({i}, 'camp_{i}', 12.5)")
+        duckdb_adapter.execute(f"INSERT INTO raw.returns VALUES ({i}, {cid}, 5.0)")
+        duckdb_adapter.execute(f"INSERT INTO raw.fraud_flags VALUES ({i}, {cid}, 10)")
+        duckdb_adapter.execute(
+            f"INSERT INTO raw.orders_online VALUES ({100 + i}, {cid}, TIMESTAMP '2026-01-02 00:00:00')"
+        )
+        duckdb_adapter.execute(
+            f"INSERT INTO raw.loyalty_transactions VALUES ({500 + i}, 'LOY_{cid}', {100 + i})"
+        )
+
+    sp = IDRDataProfiler(duckdb_adapter).profile_tables_safe(
+        [
+            "raw.customers",
+            "raw.ad_spend_daily",
+            "raw.returns",
+            "raw.fraud_flags",
+            "raw.orders_online",
+            "raw.loyalty_transactions",
+        ]
+    )
+    assert all(
+        "spend_id" not in (ov.identifier_type, ov.column_a, ov.column_b)
+        for ov in sp.overlaps
+    )
+    order_overlaps = [
+        ov
+        for ov in sp.overlaps
+        if {ov.table_a, ov.table_b} == {"raw.orders_online", "raw.loyalty_transactions"}
+    ]
+    assert len(order_overlaps) == 1
+    assert order_overlaps[0].identifier_type == "order_id"
+    loy_cols = {c.name: c for c in sp.table_map()["raw.loyalty_transactions"].columns}
+    assert loy_cols["source_order_id"].hint_identifier_type == "order_id"
+
+
+
 
 

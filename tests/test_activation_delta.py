@@ -412,3 +412,47 @@ def test_api_and_mcp_activation_delta_surfaces(delta_env, monkeypatch):
     assert len(top_clusters) >= 1
     assert top_clusters[0]["cluster_size"] >= top_clusters[-1]["cluster_size"]
 
+
+@pytest.mark.parametrize("dialect", ["duckdb", "snowflake", "bigquery", "databricks"])
+def test_activation_delta_sql_handles_profile_schema_drift_across_dialects(dialect):
+    sql = build_activation_delta_insert_sql(
+        dialect=dialect,
+        run_id="run_drift",
+        profile_attr_cols=("city", "address_type"),
+        backup_profile_attr_cols=("city", "tier"),
+    )
+    assert "old_gp.city" in sql and "new_gp.city" in sql
+    assert "(new_gp.address_type IS NOT NULL)" in sql
+    assert "old_gp.address_type" not in sql
+    assert "(old_gp.tier IS NOT NULL)" in sql
+    assert "new_gp.tier" not in sql
+
+
+def test_activation_delta_succeeds_when_source_and_profile_columns_are_removed_or_added(delta_env):
+    adapter, cfg = delta_env
+    # Add l_shared sharing email with c1 so c1 loses a non-null 'tier' when loyalty source is removed,
+    # while c2 has null phone vs c1 having non-null phone when 'phone' attribute is added.
+    adapter.execute("INSERT INTO raw.loyalty VALUES ('l_shared', 'alice@acme.io', 'PLATINUM')")
+    adapter.execute("UPDATE raw.customers SET phone = NULL WHERE customer_id = 'c2'")
+
+    cfg1 = copy.deepcopy(cfg)
+    cfg1["activation_delta"] = {"enabled": True, "seed_initial_full": True}
+    apply_config_to_warehouse(adapter, cfg1)
+    r1 = IDRRunner(adapter).run(RunConfig(run_mode="FULL", strict=True))
+    assert r1.status == "SUCCESS"
+
+    # Remove loyalty source (dropping 'tier') and add 'phone' attribute on crm
+    cfg2 = copy.deepcopy(cfg1)
+    cfg2["sources"] = [copy.deepcopy(cfg1["sources"][0])]
+    cfg2["sources"][0]["attributes"].append({"name": "phone", "expr": "phone"})
+    cfg2["survivorship"] = [
+        {"attribute": "city", "strategy": "RECENCY"},
+        {"attribute": "phone", "strategy": "RECENCY"},
+    ]
+    apply_config_to_warehouse(adapter, cfg2)
+    r2 = IDRRunner(adapter).run(RunConfig(run_mode="FULL", strict=True))
+    assert r2.status == "SUCCESS"
+    assert r2.activation_delta_summary.get("RETIRED_DELETED", 0) >= 1
+    assert r2.activation_delta_summary.get("PROFILE_CHANGED", 0) >= 1
+
+

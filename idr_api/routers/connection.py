@@ -62,13 +62,35 @@ def connect(request: ConnectionRequest, current_user: dict = Depends(get_current
             _manager.set_adapter_for_user(user_key, DuckDBAdapter(conn), request.model_dump())
 
         elif request.platform == "bigquery":
+            import json
+
             from google.cloud import bigquery
+            from google.oauth2 import service_account
 
             project = request.project_id or _get_env("IDR_PROJECT")
-            client = bigquery.Client(project=project)
+            if request.credentials_json:
+                creds = service_account.Credentials.from_service_account_info(
+                    json.loads(request.credentials_json)
+                )
+                client = bigquery.Client(project=project, credentials=creds)
+            else:
+                client = bigquery.Client(project=project)
             from idr_core.adapters.bigquery import BigQueryAdapter
 
-            _manager.set_adapter_for_user(user_key, BigQueryAdapter(client, project), request.model_dump())
+            explicit_schema = (
+                request.schema_name if "schema_name" in request.model_fields_set else None
+            )
+            default_dataset = request.dataset or explicit_schema
+            _manager.set_adapter_for_user(
+                user_key,
+                BigQueryAdapter(
+                    client,
+                    project,
+                    location=request.location or "US",
+                    default_dataset=default_dataset,
+                ),
+                request.model_dump(),
+            )
 
         elif request.platform == "snowflake":
             import snowflake.connector

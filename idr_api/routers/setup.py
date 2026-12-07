@@ -80,29 +80,9 @@ def connect_database(request: ConnectRequest, current_user: Dict[str, Any] = Dep
 
         elif request.platform == "bigquery":
             try:
-                import json
+                from idr_core.adapters.bigquery import build_bigquery_adapter_from_params
 
-                from google.cloud import bigquery
-                from google.oauth2 import service_account
-
-                from idr_core.adapters.bigquery import BigQueryAdapter
-
-                project = params.get("project") or None
-                credentials_json = params.get("credentials_json") or params.get("credentials")
-
-                if credentials_json:
-                    info = json.loads(credentials_json)
-                    creds = service_account.Credentials.from_service_account_info(info)
-                    client = bigquery.Client(project=project, credentials=creds)
-                else:
-                    # Try default auth
-                    client = bigquery.Client(project=project)
-
-                adapter = BigQueryAdapter(
-                    client,
-                    project=project or getattr(client, "project", None),
-                    location=params.get("location", "US"),
-                )
+                adapter = build_bigquery_adapter_from_params(params)
             except ImportError:
                 raise HTTPException(400, "BigQuery client not installed")
 
@@ -128,7 +108,13 @@ def connect_database(request: ConnectRequest, current_user: Dict[str, Any] = Dep
             manager.set_adapter_for_user(
                 uk, adapter, {"platform": request.platform, **params}
             )
-            return {"status": "connected", "platform": request.platform}
+            default_schema = getattr(adapter, "default_dataset", None) or (
+                (params.get("schema") or params.get("dataset") or "").strip() or None
+            )
+            resp = {"status": "connected", "platform": request.platform}
+            if default_schema:
+                resp["default_schema"] = default_schema
+            return resp
 
     except Exception as e:
         raise HTTPException(400, f"Connection failed: {str(e)}")
@@ -141,6 +127,7 @@ def get_status(current_user: Dict[str, Any] = Depends(get_current_user)):
     connected = manager.is_connected(user_key)
     configured = False
     platform = None
+    default_schema = None
     has_runs = False
     state = "DISCONNECTED"
     suggested_action = "connect_warehouse"
@@ -151,7 +138,16 @@ def get_status(current_user: Dict[str, Any] = Depends(get_current_user)):
             return cached[1]
 
         adapter = manager.get_adapter_for_user(user_key)
-        platform = manager.get_config_for_user(user_key).get("platform")
+        user_cfg = manager.get_config_for_user(user_key) or {}
+        platform = user_cfg.get("platform")
+        if platform == "bigquery":
+            from idr_core.adapters.bigquery import normalize_bigquery_dataset
+
+            default_schema = normalize_bigquery_dataset(
+                user_cfg.get("dataset") or user_cfg.get("schema")
+            ) or getattr(adapter, "default_dataset", None)
+        else:
+            default_schema = (user_cfg.get("schema") or user_cfg.get("dataset") or "").strip() or None
 
         try:
             src_row = adapter.query("SELECT 1 AS ok FROM idr_meta.source_table LIMIT 1")
@@ -186,6 +182,7 @@ def get_status(current_user: Dict[str, Any] = Depends(get_current_user)):
         "connected": connected,
         "configured": configured,
         "platform": platform,
+        "default_schema": default_schema,
         "state": state,
         "has_runs": has_runs,
         "suggested_action": suggested_action,

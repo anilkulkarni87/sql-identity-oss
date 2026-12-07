@@ -1,7 +1,7 @@
 import GroupedOutputEditor from '../../components/GroupedOutputEditor'
 import ActivationDeltaEditor from '../../components/ActivationDeltaEditor'
 import { useState, useEffect, useRef } from 'react';
-import { Layers, ArrowUp, ArrowDown, Zap, Clock, Hash, Search } from "lucide-react";
+import { Layers, ArrowUp, ArrowDown, Zap, Clock, Hash, Search, AlertTriangle, X } from "lucide-react";
 import { IDRConfig, SurvivorshipRule, TableColumn } from '../../types';
 import { CustomSelect } from '../../components/CustomSelect';
 import { api } from '../../api/client';
@@ -14,6 +14,21 @@ interface StepSurvivorshipProps {
 }
 
 type AttrCategory = 'boolean' | 'numeric' | 'datetime' | 'string' | 'unknown';
+
+const ROW_GROUP_STRATEGIES = new Set([
+    'RECENCY',
+    'EARLIEST',
+    'PRIORITY',
+    'PRIORITY_RECENCY',
+    'LATEST_FROM_SOURCE',
+]);
+const ROW_GROUP_STRATEGY_ORDER = [
+    'LATEST_FROM_SOURCE',
+    'PRIORITY_RECENCY',
+    'RECENCY',
+    'PRIORITY',
+    'EARLIEST',
+];
 
 const classifySqlType = (sqlType?: string): AttrCategory => {
     if (!sqlType) return 'unknown';
@@ -174,13 +189,94 @@ export default function StepSurvivorship({ config, onChange, onNext, onBack }: S
     };
 
     const updateRule = (attr: string, field: keyof SurvivorshipRule, value: any) => {
+        const nextRule: SurvivorshipRule = {
+            ...rules[attr],
+            [field]: value,
+        };
+        if (field === 'strategy' && !ROW_GROUP_STRATEGIES.has(String(value || '').toUpperCase())) {
+            delete nextRule.row_group;
+        }
+        if (field === 'row_group' && !String(value || '').trim()) {
+            delete nextRule.row_group;
+        }
         commitRules({
             ...rules,
-            [attr]: {
-                ...rules[attr],
-                [field]: value,
-            },
+            [attr]: nextRule,
         });
+    };
+
+    const rowGroupIssues = (() => {
+        const groups = new Map<string, SurvivorshipRule[]>();
+        const invalidAttrs: string[] = [];
+        const mismatchedGroups: string[] = [];
+        for (const r of Object.values(rules)) {
+            const rg = (r.row_group || '').trim();
+            if (!rg) continue;
+            if (!ROW_GROUP_STRATEGIES.has((r.strategy || '').toUpperCase())) {
+                invalidAttrs.push(r.attribute);
+                continue;
+            }
+            const list = groups.get(rg) || [];
+            list.push(r);
+            groups.set(rg, list);
+        }
+        groups.forEach((members, rg) => {
+            const sigs = new Set(
+                members.map(m =>
+                    JSON.stringify([
+                        (m.strategy || '').toUpperCase(),
+                        m.source_priority || [],
+                        m.recency_field || null,
+                    ])
+                )
+            );
+            if (sigs.size > 1) mismatchedGroups.push(rg);
+        });
+        return { invalidAttrs, mismatchedGroups };
+    })();
+
+    const autoFixRowGroups = () => {
+        const next: Record<string, SurvivorshipRule> = { ...rules };
+        const groups = new Map<string, string[]>();
+        for (const attr of Object.keys(next)) {
+            const r = { ...next[attr] };
+            const rg = (r.row_group || '').trim();
+            if (!rg || !ROW_GROUP_STRATEGIES.has((r.strategy || '').toUpperCase())) {
+                delete r.row_group;
+                next[attr] = r;
+                continue;
+            }
+            r.row_group = rg;
+            next[attr] = r;
+            groups.set(rg, [...(groups.get(rg) || []), attr]);
+        }
+        groups.forEach(attrs => {
+            if (attrs.length < 2) {
+                attrs.forEach(a => {
+                    next[a] = { ...next[a] };
+                    delete next[a].row_group;
+                });
+                return;
+            }
+            const sigs = new Set(
+                attrs.map(a =>
+                    JSON.stringify([next[a].source_priority || [], next[a].recency_field || null])
+                )
+            );
+            if (sigs.size > 1) {
+                attrs.forEach(a => {
+                    next[a] = { ...next[a] };
+                    delete next[a].row_group;
+                });
+                return;
+            }
+            const present = new Set(attrs.map(a => (next[a].strategy || '').toUpperCase()));
+            const winner = ROW_GROUP_STRATEGY_ORDER.find(s => present.has(s)) || next[attrs[0]].strategy;
+            attrs.forEach(a => {
+                next[a] = { ...next[a], strategy: winner };
+            });
+        });
+        commitRules(next);
     };
 
     const applyBulkStrategy = (strategy: 'RECENCY' | 'PRIORITY' | 'FREQUENCY') => {
@@ -289,6 +385,34 @@ export default function StepSurvivorship({ config, onChange, onNext, onBack }: S
                 </div>
             )}
 
+            {(rowGroupIssues.invalidAttrs.length > 0 || rowGroupIssues.mismatchedGroups.length > 0) && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs">
+                    <div className="flex items-start gap-2 text-amber-200">
+                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                        <span>
+                            Row group policy mismatch:{' '}
+                            {rowGroupIssues.mismatchedGroups.length > 0 && (
+                                <span>
+                                    group(s) <strong className="font-mono">{rowGroupIssues.mismatchedGroups.join(', ')}</strong> must share the same strategy, source priority, and recency field.{' '}
+                                </span>
+                            )}
+                            {rowGroupIssues.invalidAttrs.length > 0 && (
+                                <span>
+                                    attribute(s) <strong className="font-mono">{rowGroupIssues.invalidAttrs.join(', ')}</strong> use an aggregate strategy incompatible with <code className="font-mono">row_group</code>.
+                                </span>
+                            )}
+                        </span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={autoFixRowGroups}
+                        className="btn-secondary text-xs py-1 px-2.5 shrink-0"
+                    >
+                        Auto-Fix Row Groups
+                    </button>
+                </div>
+            )}
+
             <div className="space-y-2.5">
                 {attributes.length === 0 && (
                     <div className="text-center p-10 text-xs text-ink-muted border border-dashed border-line-strong rounded-md">
@@ -337,6 +461,11 @@ export default function StepSurvivorship({ config, onChange, onNext, onBack }: S
                                             {sqlType && (
                                                 <span className="badge-neutral font-mono uppercase">
                                                     {sqlType}
+                                                </span>
+                                            )}
+                                            {rule.row_group && (
+                                                <span className="badge-neutral font-mono text-amber-300 border-amber-500/40">
+                                                    Row Group: {rule.row_group}
                                                 </span>
                                             )}
                                         </div>
@@ -398,6 +527,30 @@ export default function StepSurvivorship({ config, onChange, onNext, onBack }: S
                             {currentStrategy === 'RECENCY' && validSources.length > 1 && (
                                 <div className="text-xs text-ink-muted">
                                     Resolves conflicting values using each source table&apos;s configured <strong className="text-ink-secondary">Watermark Column</strong>.
+                                </div>
+                            )}
+
+                            {(ROW_GROUP_STRATEGIES.has(currentStrategy.toUpperCase()) || Boolean(rule.row_group)) && (
+                                <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                                    <label className="text-ink-muted">Row group (optional):</label>
+                                    <input
+                                        type="text"
+                                        value={rule.row_group || ''}
+                                        onChange={(e) => updateRule(attr, 'row_group', e.target.value)}
+                                        placeholder="e.g. address_group"
+                                        aria-label={`Row group for ${attr}`}
+                                        className="input-field py-1 px-2 text-xs font-mono w-48"
+                                    />
+                                    {rule.row_group && (
+                                        <button
+                                            type="button"
+                                            onClick={() => updateRule(attr, 'row_group', '')}
+                                            title="Clear row group"
+                                            className="p-1 rounded hover:bg-hover text-ink-muted hover:text-ink"
+                                        >
+                                            <X className="w-3.5 h-3.5" />
+                                        </button>
+                                    )}
                                 </div>
                             )}
                         </div>

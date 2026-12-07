@@ -321,6 +321,17 @@ class LLMConfig:
         }
 
 
+def _escape_bigquery_string(text: str) -> str:
+    """Escape a Python string for BigQuery Standard SQL single-quoted literals."""
+    return (
+        text.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+    )
+
+
 class LLMClient:
     """Thin multi-provider chat client with automatic PII masking and warehouse-native AI."""
 
@@ -391,7 +402,35 @@ class LLMClient:
         escaped_model = (model or "").strip().replace("'", "''")
 
         if dialect == "snowflake":
-            sql = f"SELECT SNOWFLAKE.CORTEX.COMPLETE('{escaped_model}', '{escaped_prompt}') AS response"
+            from idr_core.warehouse_ai import (
+                format_snowflake_ai_error,
+                unwrap_snowflake_ai_response,
+            )
+
+            sf_prompt = full_prompt.replace("\\", "\\\\").replace("'", "''")
+            try:
+                try:
+                    rows = self.adapter.query(
+                        f"SELECT AI_COMPLETE('{escaped_model}', '{sf_prompt}')::VARCHAR AS response"
+                    )
+                except Exception as exc:
+                    err_msg = str(exc).lower()
+                    if "unknown function" in err_msg or "does not exist" in err_msg:
+                        rows = self.adapter.query(
+                            f"SELECT SNOWFLAKE.CORTEX.COMPLETE('{escaped_model}', '{sf_prompt}') AS response"
+                        )
+                    else:
+                        raise
+            except Exception as exc:
+                raise RuntimeError(format_snowflake_ai_error(exc)) from exc
+            if not rows:
+                return ""
+            first = rows[0]
+            if isinstance(first, dict):
+                val = first.get("response") if "response" in first else first.get("RESPONSE")
+            else:
+                val = first[0]
+            return unwrap_snowflake_ai_response(val)
         elif dialect == "databricks":
             from idr_core.warehouse_ai import (
                 call_databricks_unity_gateway,
@@ -427,18 +466,46 @@ class LLMClient:
                 return str(val or "").strip()
             sql = f"SELECT ai_query('{escaped_model}', '{escaped_prompt}') AS response"
         elif dialect == "bigquery":
-            if not escaped_model:
+            safe_bq_model = (model or "").strip().strip("`").strip()
+            if not safe_bq_model:
                 raise RuntimeError(
                     "BigQuery warehouse-native AI requires a remote model FQN in 'model' "
                     "(e.g. `my_project.my_dataset.gemini_flash`)."
                 )
-            safe_bq_model = escaped_model.strip("`")
-            sql = (
-                f"SELECT ml_generate_text_llm_result AS response "
+            if "`" in safe_bq_model or ";" in safe_bq_model:
+                raise RuntimeError("Invalid BigQuery model identifier.")
+            bq_prompt = _escape_bigquery_string(full_prompt)
+            base_sql = (
+                f"SELECT ml_generate_text_llm_result AS response, ml_generate_text_status AS status "
                 f"FROM ML.GENERATE_TEXT(MODEL `{safe_bq_model}`, "
-                f"(SELECT '{escaped_prompt}' AS prompt), "
+                f"(SELECT '{bq_prompt}' AS prompt), "
                 f"STRUCT({float(temperature)} AS temperature, TRUE AS flatten_json_output))"
             )
+            if json_mode:
+                structured_sql = (
+                    f"SELECT ml_generate_text_llm_result AS response, ml_generate_text_status AS status "
+                    f"FROM ML.GENERATE_TEXT(MODEL `{safe_bq_model}`, "
+                    f"(SELECT '{bq_prompt}' AS prompt), "
+                    f"STRUCT({float(temperature)} AS temperature, TRUE AS flatten_json_output, 4096 AS max_output_tokens))"
+                )
+                try:
+                    rows = self.adapter.query(structured_sql)
+                except Exception:
+                    rows = self.adapter.query(base_sql)
+            else:
+                rows = self.adapter.query(base_sql)
+            if not rows:
+                return ""
+            first = rows[0]
+            if isinstance(first, dict):
+                val = first.get("response")
+                bq_status = str(first.get("status") or "").strip()
+            else:
+                val = first[0]
+                bq_status = str(first[1] or "").strip() if len(first) > 1 else ""
+            if (val is None or not str(val).strip()) and bq_status:
+                raise RuntimeError(f"BigQuery ML.GENERATE_TEXT error: {bq_status}")
+            return str(val or "").strip()
         else:
             raise RuntimeError(f"Warehouse-native AI is not supported for dialect '{dialect}'.")
 
@@ -555,9 +622,12 @@ class LLMClient:
         text = (raw or "").strip()
         if not text:
             raise ValueError("LLM returned empty response")
-        # Direct parse
+        # Direct parse (unwrapping double-encoded JSON strings from e.g. Snowflake VARIANT)
         try:
             parsed = json.loads(text)
+            if isinstance(parsed, str):
+                text = parsed.strip()
+                parsed = json.loads(text)
             if isinstance(parsed, dict):
                 return parsed
         except json.JSONDecodeError:

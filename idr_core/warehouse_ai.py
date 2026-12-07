@@ -62,11 +62,11 @@ _WAREHOUSE_META: Dict[str, Dict[str, Any]] = {
     },
     "snowflake": {
         "platform": "snowflake",
-        "provider_label": "Snowflake Cortex (COMPLETE)",
+        "provider_label": "Snowflake Cortex (AI_COMPLETE)",
         "title": "AI Assistant — Snowflake Cortex",
-        "subtitle": "Executes inside Snowflake via SNOWFLAKE.CORTEX.COMPLETE() with zero external data egress",
+        "subtitle": "Executes inside Snowflake via AI_COMPLETE() with zero external data egress",
         "badge": "Snowflake Cortex (Zero Egress)",
-        "engine": "SNOWFLAKE.CORTEX.COMPLETE",
+        "engine": "AI_COMPLETE",
         "default_model": SNOWFLAKE_DEFAULT_MODEL,
         "placeholder": "llama3.1-8b",
         "hint": "Select a Snowflake Cortex model available in your account region.",
@@ -465,73 +465,270 @@ def _discover_databricks_models(conn_config: Optional[Dict[str, Any]], timeout: 
     }
 
 
+_SNOWFLAKE_NON_COMPLETION_MARKERS = (
+    "embed", "rerank", "whisper", "transcribe", "arctic-extract", "translate", "sentiment", "guard",
+)
+_SNOWFLAKE_ALLOWED_MODEL_TYPES = frozenset({"CORTEX_BASE", "CORTEX_FINETUNED"})
+_SNOWFLAKE_RETIRED_LIFECYCLE = frozenset({"EOL", "END_OF_LIFE", "RETIRED", "DEPRECATED"})
+_SNOWFLAKE_ERROR_TIPS = (
+    (("399269", "user_model"), "(Tip: this model requires SPCS; click Refresh Models to load Cortex-hosted models only.)"),
+    (("unknown model", "512513"), "(Tip: model may not be hosted in your Snowflake region; pick an in-region model via Refresh Models or run: ALTER ACCOUNT SET CORTEX_ENABLED_CROSS_REGION = 'ANY_REGION';)"),
+    (("399258", "not available for trial accounts"), "(Tip: add a payment method in Snowsight Admin > Billing & Terms to unlock Cortex AI while keeping trial credits.)"),
+)
+
+
+def _parse_snowflake_str_list(val: Any) -> Optional[List[str]]:
+    if val is None:
+        return None
+    if isinstance(val, (list, tuple, set)):
+        return [str(v).strip().upper() for v in val if str(v).strip()]
+    if not isinstance(val, str) or not val.strip():
+        return None
+    raw = val.strip()
+    if raw.startswith("["):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(v).strip().upper() for v in parsed if str(v).strip()]
+        except Exception:
+            pass
+    return [part.strip().upper() for part in raw.split(",") if part.strip()]
+
+
+def _query_snowflake_region_context(adapter: Any) -> tuple[str, set[str]]:
+    current_region, cross_tokens = "", set()
+    try:
+        reg_rows = adapter.query("SELECT CURRENT_REGION() AS region") or []
+        first = reg_rows[0] if reg_rows else None
+        raw_reg = (
+            (first.get("region") or first.get("REGION") or next((v for v in first.values() if isinstance(v, str) and v.strip()), ""))
+            if isinstance(first, dict)
+            else (first[0] if isinstance(first, (list, tuple)) and first else "")
+        )
+        current_region = str(raw_reg or "").split(".")[-1].strip().upper()
+    except Exception:
+        current_region = ""
+    try:
+        param_rows = adapter.query("SHOW PARAMETERS LIKE 'CORTEX_ENABLED_CROSS_REGION' IN ACCOUNT") or []
+        first = param_rows[0] if param_rows else None
+        raw_val = (
+            {str(k).lower(): v for k, v in first.items()}.get("value", "")
+            if isinstance(first, dict)
+            else (first[1] if isinstance(first, (list, tuple)) and len(first) > 1 else "")
+        )
+        cross_tokens = {t.strip().upper() for t in str(raw_val).split(",")} - {"", "DISABLED", "NONE"}
+    except Exception:
+        cross_tokens = set()
+    return current_region, cross_tokens
+
+
+def format_snowflake_ai_error(exc: Exception) -> str:
+    msg = str(exc)
+    lower = msg.lower()
+    for keys, tip in _SNOWFLAKE_ERROR_TIPS:
+        if any(k in lower for k in keys):
+            return f"{msg} {tip}"
+    return msg
+
+
+def unwrap_snowflake_ai_response(val: Any) -> str:
+    """Unwrap Snowflake AI_COMPLETE VARIANT strings (e.g. JSON-encoded string literals or dicts)."""
+    if isinstance(val, (dict, list)):
+        return json.dumps(val)
+    text = str(val or "").strip()
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        try:
+            unwrapped = json.loads(text)
+            if isinstance(unwrapped, str):
+                text = unwrapped.strip()
+        except Exception:
+            pass
+    return text
+
+
 def _discover_snowflake_models(adapter: Any) -> Dict[str, Any]:
-    live: List[str] = []
+    rows: Any = []
+    used_cortex_base = False
     if adapter is not None and hasattr(adapter, "query"):
         try:
-            rows = adapter.query("SHOW MODELS IN SNOWFLAKE.MODELS")
-            for row in rows or []:
-                if isinstance(row, dict):
-                    val = row.get("name") or next((v for v in row.values() if isinstance(v, str) and v.strip()), None)
-                elif isinstance(row, (list, tuple)) and row:
-                    val = row[0]
-                else:
-                    val = None
-                if val:
-                    live.append(str(val).strip())
+            rows = adapter.query("SHOW CORTEX BASE MODELS IN SCHEMA SNOWFLAKE.MODELS") or []
+            used_cortex_base = bool(rows)
         except Exception:
-            live = []
+            rows = []
+        if not rows:
+            try:
+                rows = adapter.query("SHOW MODELS IN SNOWFLAKE.MODELS") or []
+            except Exception:
+                rows = []
+
+    has_region_cols = used_cortex_base and any(
+        isinstance(r, dict) and ({"in_region_availability", "cross_region_availability"} & {str(k).lower() for k in r})
+        for r in rows
+    )
+    current_region, cross_tokens = _query_snowflake_region_context(adapter) if has_region_cols else ("", set())
+    all_candidates: List[tuple[int, str]] = []
+    region_candidates: List[tuple[int, int, str]] = []
+
+    for row in rows or []:
+        lower_row = {str(k).lower(): v for k, v in row.items()} if isinstance(row, dict) else {}
+        val = (
+            (lower_row.get("name") or next((v for v in row.values() if isinstance(v, str) and v.strip()), None))
+            if isinstance(row, dict)
+            else (row[0] if isinstance(row, (list, tuple)) and row else None)
+        )
+        name = str(val or "").strip().lower()
+        if not name or any(marker in name for marker in _SNOWFLAKE_NON_COMPLETION_MARKERS):
+            continue
+        lifecycle, in_regions, cross_regions = "", None, None
+        if lower_row:
+            model_type = str(lower_row.get("model_type") or "").strip().upper()
+            if model_type and model_type not in _SNOWFLAKE_ALLOWED_MODEL_TYPES:
+                continue
+            lifecycle = str(lower_row.get("lifecycle_status") or "").strip().upper()
+            if lifecycle in _SNOWFLAKE_RETIRED_LIFECYCLE:
+                continue
+            in_regions = _parse_snowflake_str_list(lower_row.get("in_region_availability"))
+            cross_regions = _parse_snowflake_str_list(lower_row.get("cross_region_availability"))
+            if in_regions is not None and len(in_regions) == 0 and not cross_regions:
+                continue
+
+        lc_rank = 0 if (not lifecycle or lifecycle == "GA") else (1 if lifecycle in ("PUPR", "PRPR") else 2)
+        all_candidates.append((lc_rank, name))
+        if current_region and (in_regions is not None or cross_regions is not None):
+            is_in_region = bool(in_regions and current_region in in_regions)
+            is_cross_region = bool(cross_tokens and cross_regions and (bool(cross_tokens & set(cross_regions)) or "ANY_REGION" in cross_tokens))
+            if is_in_region or is_cross_region:
+                region_candidates.append((0 if is_in_region else 1, lc_rank, name))
+
+    region_filtered = bool(region_candidates)
+    if region_filtered:
+        region_candidates.sort(key=lambda item: (item[0], item[1]))
+        live = _dedupe_preserve([item[2] for item in region_candidates])
+    else:
+        all_candidates.sort(key=lambda item: item[0])
+        live = _dedupe_preserve([item[1] for item in all_candidates])
+
     if live:
-        merged = _dedupe_preserve(live + SNOWFLAKE_CORTEX_CURATED_MODELS)
+        preferred = (SNOWFLAKE_DEFAULT_MODEL, "llama3.3-70b", "llama3.1-70b", "claude-sonnet-4-5", "claude-3-7-sonnet")
+        default_model = next((m for m in preferred if m in live), live[0])
+        cross_note = ", ".join(sorted(cross_tokens)) if cross_tokens else "DISABLED"
+        note = (
+            f"Discovered {len(live)} Cortex completion model(s) available in {current_region} (cross-region: {cross_note})."
+            if region_filtered
+            else f"Discovered {len(live)} Cortex completion model(s) from SNOWFLAKE.MODELS."
+        )
         return {
             "platform": "snowflake",
-            "models": merged,
+            "models": live,
             "source": "live",
-            "default_model": SNOWFLAKE_DEFAULT_MODEL if SNOWFLAKE_DEFAULT_MODEL in merged else merged[0],
-            "note": f"Discovered {len(_dedupe_preserve(live))} Cortex model(s) from SNOWFLAKE.MODELS.",
+            "default_model": default_model,
+            "note": note,
         }
     return {
         "platform": "snowflake",
         "models": list(SNOWFLAKE_CORTEX_CURATED_MODELS),
         "source": "curated",
         "default_model": SNOWFLAKE_DEFAULT_MODEL,
-        "note": "Showing standard Snowflake Cortex models available for SNOWFLAKE.CORTEX.COMPLETE().",
+        "note": "Showing standard Snowflake Cortex models available for AI_COMPLETE().",
     }
+
+
+_NON_TEXT_CLOUD_AI_MARKERS = ("VISION", "SPEECH", "TRANSLATE", "NATURAL_LANGUAGE", "DOCUMENT")
+
+
+def _is_bigquery_generative_model(model_type: Any, remote_info: Any = None) -> bool:
+    """Return True if a BigQuery ML model_type / remoteModelInfo represents an LLM / generative model."""
+    t = str(model_type or "").strip().upper()
+    if (
+        t.startswith("REMOTE")
+        or t.startswith("CLOUD_AI_LARGE_LANGUAGE_MODEL")
+        or "LARGE_LANGUAGE_MODEL" in t
+        or t == "OPEN_MODEL"
+    ):
+        return True
+    if remote_info and not any(marker in t for marker in _NON_TEXT_CLOUD_AI_MARKERS):
+        return True
+    return False
 
 
 def _discover_bigquery_models(adapter: Any) -> Dict[str, Any]:
     discovered: List[str] = []
     project = getattr(adapter, "project", None) if adapter is not None else None
     client = getattr(adapter, "client", None) if adapter is not None else None
-    if client is not None and hasattr(client, "list_datasets") and hasattr(client, "list_models") and project:
-        try:
-            for ds in list(client.list_datasets(project=project))[:25]:
-                ds_id = getattr(ds, "dataset_id", None)
-                if not ds_id:
+    default_dataset = getattr(adapter, "default_dataset", None) if adapter is not None else None
+
+    if client is not None and hasattr(client, "list_models") and project:
+        dataset_ids: List[str] = []
+        if default_dataset:
+            dataset_ids.append(str(default_dataset))
+        if hasattr(client, "list_datasets"):
+            try:
+                for ds in list(client.list_datasets(project=project))[:25]:
+                    ds_id = getattr(ds, "dataset_id", None)
+                    if ds_id and ds_id not in dataset_ids:
+                        dataset_ids.append(str(ds_id))
+            except Exception:
+                pass
+        for ds_id in dataset_ids:
+            try:
+                models_iter = client.list_models(f"{project}.{ds_id}")
+            except Exception:
+                continue
+            for m in models_iter or []:
+                m_id = getattr(m, "model_id", None)
+                if not m_id:
                     continue
-                for m in client.list_models(f"{project}.{ds_id}"):
-                    if str(getattr(m, "model_type", "")).upper() == "REMOTE":
-                        m_proj = getattr(m, "project", project) or project
-                        m_ds = getattr(m, "dataset_id", ds_id) or ds_id
-                        m_id = getattr(m, "model_id", None)
-                        if m_id:
-                            discovered.append(f"{m_proj}.{m_ds}.{m_id}")
-        except Exception:
-            discovered = []
-    elif adapter is not None and hasattr(adapter, "query") and project:
+                m_type = str(getattr(m, "model_type", "") or "").upper()
+                props = getattr(m, "_properties", None) or {}
+                remote_info = props.get("remoteModelInfo") or getattr(m, "remote_model_info", None)
+                is_remote = _is_bigquery_generative_model(m_type, remote_info)
+                if (
+                    not is_remote
+                    and m_type in ("", "NONE", "MODEL_TYPE_UNSPECIFIED")
+                    and hasattr(client, "get_model")
+                ):
+                    try:
+                        ref = getattr(m, "reference", f"{project}.{ds_id}.{m_id}")
+                        full_m = client.get_model(ref)
+                        full_type = str(getattr(full_m, "model_type", "") or "").upper()
+                        full_props = getattr(full_m, "_properties", None) or {}
+                        full_remote = full_props.get("remoteModelInfo") or getattr(
+                            full_m, "remote_model_info", None
+                        )
+                        is_remote = _is_bigquery_generative_model(full_type, full_remote)
+                    except Exception:
+                        pass
+                if is_remote:
+                    m_proj = getattr(m, "project", project) or project
+                    m_ds = getattr(m, "dataset_id", ds_id) or ds_id
+                    discovered.append(f"{m_proj}.{m_ds}.{m_id}")
+
+    if not discovered and adapter is not None and hasattr(adapter, "query") and project:
         location = getattr(adapter, "location", "US") or "US"
-        try:
-            rows = adapter.query(
-                f"SELECT CONCAT(model_catalog, '.', model_schema, '.', model_name) AS model_fqn "
-                f"FROM `{project}.region-{location}.INFORMATION_SCHEMA.MODELS` "
-                "WHERE model_type = 'REMOTE' LIMIT 50"
-            )
-            for row in rows or []:
-                fqn = row.get("model_fqn") if isinstance(row, dict) else row[0]
-                if fqn:
-                    discovered.append(str(fqn).strip())
-        except Exception:
-            discovered = []
+        info_schemas = []
+        if default_dataset:
+            info_schemas.append(f"`{project}.{default_dataset}.INFORMATION_SCHEMA.MODELS`")
+        info_schemas.append(f"`{project}.region-{location}.INFORMATION_SCHEMA.MODELS`")
+        where_clause = (
+            "WHERE (UPPER(model_type) LIKE 'REMOTE%' "
+            "OR UPPER(model_type) LIKE 'CLOUD_AI_LARGE_LANGUAGE_MODEL%' "
+            "OR UPPER(model_type) = 'OPEN_MODEL') LIMIT 50"
+        )
+        for info_schema in info_schemas:
+            try:
+                rows = adapter.query(
+                    f"SELECT CONCAT(model_catalog, '.', model_schema, '.', model_name) AS model_fqn "
+                    f"FROM {info_schema} "
+                    f"{where_clause}"
+                )
+                for row in rows or []:
+                    fqn = row.get("model_fqn") if isinstance(row, dict) else row[0]
+                    if fqn:
+                        discovered.append(str(fqn).strip())
+                if discovered:
+                    break
+            except Exception:
+                continue
 
     unique = sorted(_dedupe_preserve(discovered))
     if unique:

@@ -65,7 +65,12 @@ export default function SetupWizard() {
             }
             machine.setIsConnected(true);
             if (!connOverride && !machine.connectionData && status.platform) {
-                machine.setConnectionData({ platform: status.platform });
+                machine.setConnectionData({
+                    platform: status.platform,
+                    ...(status.default_schema
+                        ? { params: { dataset: status.default_schema, schema: status.default_schema } }
+                        : {}),
+                });
             }
 
             if (status.configured) {
@@ -625,6 +630,7 @@ export default function SetupWizard() {
                         onNext={async (data: any) => {
                             machine.handleConnectionSuccess(data);
                             queryClient.invalidateQueries({ queryKey: ['setupStatus'] });
+                            queryClient.invalidateQueries({ queryKey: ['setupConfig'] });
                             queryClient.invalidateQueries({ queryKey: ['health'] });
                             await checkConfigAndNavigate('map', data);
                         }}

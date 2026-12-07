@@ -534,3 +534,82 @@ def test_sanitize_host_edge_cases():
     assert _sanitize_host('"https://dbc-quotes.cloud.databricks.com"') == "dbc-quotes.cloud.databricks.com"
     assert _sanitize_host("   'https://dbc-spaces.cloud.databricks.com/?o=123'  ") == "dbc-spaces.cloud.databricks.com"
     assert _sanitize_host(None) == ""
+
+
+def test_setup_connect_bigquery_namespaces_dataset_and_status_returns_default_schema(monkeypatch):
+    import sys
+    import types
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from idr_api.dependencies import get_current_user
+    from idr_api.main import app
+
+    mgr = get_manager()
+    mgr.disconnect()
+
+    class FakeBQClient:
+        def __init__(self, project=None, credentials=None):
+            self.project = project
+
+        def get_dataset(self, ref):
+            assert ref == "ga4-134745.ecom"
+            return SimpleNamespace(location="EU")
+
+        def get_table(self, ref):
+            raise RuntimeError("404 Not found")
+
+        def query(self, sql, location=None, job_config=None):
+            return SimpleNamespace(result=lambda timeout=None: [(1,)])
+
+    fake_bq = types.ModuleType("google.cloud.bigquery")
+    fake_bq.Client = FakeBQClient
+    fake_cloud = types.ModuleType("google.cloud")
+    fake_cloud.bigquery = fake_bq
+    fake_sa = types.ModuleType("google.oauth2.service_account")
+    fake_oauth2 = types.ModuleType("google.oauth2")
+    fake_oauth2.service_account = fake_sa
+    fake_google = types.ModuleType("google")
+    fake_google.cloud = fake_cloud
+    fake_google.oauth2 = fake_oauth2
+
+    for name, mod in {
+        "google": fake_google,
+        "google.cloud": fake_cloud,
+        "google.cloud.bigquery": fake_bq,
+        "google.oauth2": fake_oauth2,
+        "google.oauth2.service_account": fake_sa,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+
+    user = {"sub": "bq-test-user", "roles": ["admin"]}
+    app.dependency_overrides[get_current_user] = lambda: user
+    try:
+        client = TestClient(app)
+        resp = client.post(
+            "/api/setup/connect",
+            json={
+                "platform": "bigquery",
+                "params": {"project": "ga4-134745", "dataset": "ecom"},
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["default_schema"] == "ecom"
+
+        adapter = mgr.get_adapter_for_user("bq-test-user")
+        assert adapter.default_dataset == "ecom"
+        assert adapter.location == "EU"
+        assert adapter.dataset_mapping == {
+            "idr_meta": "ecom_idr_meta",
+            "idr_work": "ecom_idr_work",
+            "idr_out": "ecom_idr_out",
+        }
+
+        status = client.get("/api/setup/status")
+        assert status.status_code == 200, status.text
+        assert status.json()["platform"] == "bigquery"
+        assert status.json()["default_schema"] == "ecom"
+    finally:
+        app.dependency_overrides.clear()
+        mgr.disconnect()

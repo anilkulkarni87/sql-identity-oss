@@ -1362,7 +1362,20 @@ class IDRDataProfiler:
                         )
                     )
 
-        # Domain-agnostic PK-to-FK & unlabeled join-key discovery via zero-PII hash overlap
+        # Guard 3 & domain-agnostic PK-to-FK discovery via zero-PII hash overlap
+        _GENERIC_KEY_TOKENS = frozenset({"id", "key", "no", "num", "number", "code", "uuid", "pk", "fk", "ref", "src", "source", "orig", "original", "primary", "external", "ext"})
+
+        def _share_key_stem(a: str, b: str) -> bool:
+            if a == b:
+                return True
+            ta = {t for t in a.split("_") if t and t not in _GENERIC_KEY_TOKENS}
+            tb = {t for t in b.split("_") if t and t not in _GENERIC_KEY_TOKENS}
+            return bool(ta & tb) or any(len(x) >= 3 and len(y) >= 3 and (x.startswith(y) or y.startswith(x)) for x in ta for y in tb)
+
+        def _is_numeric_col(sp: SafeColumnProfile) -> bool:
+            dt = sp.declared_type.lower()
+            return any(k in dt for k in ("int", "number", "numeric", "decimal", "float", "double")) or (bool(sp.top_shapes) and all(s.isdigit() for s in sp.top_shapes))
+
         if compute_overlap and len(join_hashed_sets) >= 2:
             col_lookup: Dict[Tuple[str, str], SafeColumnProfile] = {
                 (tp.table_fqn, c.name.lower()): c for tp in safe_tables for c in tp.columns
@@ -1412,6 +1425,11 @@ class IDRDataProfiler:
                         if sp_b.hint_role == "entity_key" and tbl_b not in anchored_tables:
                             if sp_a.max_frequency_count >= 5 and sp_a.uniqueness_ratio < 0.5:
                                 continue
+                    # Guard 3: Block unrelated surrogate PK collisions (e.g., sequential 1..N IDs across spend_id & return_id)
+                    if sp_a.hint_role == "entity_key" and sp_b.hint_role == "entity_key" and not _share_key_stem(col_a, col_b):
+                        continue
+                    if is_pk_pair and _is_numeric_col(sp_a) and _is_numeric_col(sp_b) and not _share_key_stem(col_a, col_b):
+                        continue
                     same_name = col_a == col_b
                     key_like = any(col_a.endswith(sfx) for sfx in _KEY_LIKE_SUFFIXES) or any(
                         col_b.endswith(sfx) for sfx in _KEY_LIKE_SUFFIXES
@@ -1431,12 +1449,13 @@ class IDRDataProfiler:
                     if not promote:
                         continue
 
-                    # Choose a consistent semantic identifier_type
-                    chosen_type = (
-                        sp_a.hint_identifier_type
-                        or sp_b.hint_identifier_type
-                        or (col_a if sp_a.hint_role == "entity_key" else (col_b if sp_b.hint_role == "entity_key" else (col_a if len(col_a) <= len(col_b) else col_b)))
-                    )
+                    # Choose canonical PK semantic identifier_type when linking PK -> FK
+                    if sp_a.hint_role == "entity_key" and sp_b.hint_role != "entity_key":
+                        chosen_type = sp_a.hint_identifier_type or col_a
+                    elif sp_b.hint_role == "entity_key" and sp_a.hint_role != "entity_key":
+                        chosen_type = sp_b.hint_identifier_type or col_b
+                    else:
+                        chosen_type = sp_a.hint_identifier_type or sp_b.hint_identifier_type or (col_a if len(col_a) <= len(col_b) else col_b)
                     conf = round(max(0.85, min(0.99, max_ov)), 2)
 
                     for tbl_x, sp_x in ((tbl_a, sp_a), (tbl_b, sp_b)):

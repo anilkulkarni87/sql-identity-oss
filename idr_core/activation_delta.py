@@ -93,6 +93,7 @@ def build_activation_delta_insert_sql(
     lens_id: str = "default",
     run_mode: str = "FULL",
     profile_attr_cols: Sequence[str] = (),
+    backup_profile_attr_cols: Optional[Sequence[str]] = None,
     has_backup_membership: bool = True,
     has_backup_profiles: bool = True,
     has_clusters_table: bool = True,
@@ -126,20 +127,35 @@ def build_activation_delta_insert_sql(
         else:
             old_m_sql = f"SELECT CAST(NULL AS {str_type}) AS entity_key, CAST(NULL AS {str_type}) AS resolved_id WHERE 1=0"
 
-    safe_attrs = [validate_identifier(c, "profile attribute") for c in profile_attr_cols]
+    new_attrs = [validate_identifier(c, "profile attribute") for c in profile_attr_cols]
+    old_attrs = (
+        list(new_attrs)
+        if backup_profile_attr_cols is None
+        else [validate_identifier(c, "profile attribute") for c in backup_profile_attr_cols]
+    )
     if safe_lens == "default" and has_backup_profiles:
         gp_scope = (
             " WHERE new_gp.resolved_id IN (SELECT resolved_id FROM idr_work.output_affected_profile_ids)"
             if (run_mode == "INCR" and scope_to_affected)
             else ""
         )
-        if safe_attrs:
-            diffs = [
-                f"((old_gp.{col} IS NULL AND new_gp.{col} IS NOT NULL) "
-                f"OR (old_gp.{col} IS NOT NULL AND new_gp.{col} IS NULL) "
-                f"OR CAST(old_gp.{col} AS {str_type}) <> CAST(new_gp.{col} AS {str_type}))"
-                for col in safe_attrs
-            ]
+        new_by_lower = {c.lower(): c for c in new_attrs}
+        old_by_lower = {c.lower(): c for c in old_attrs}
+        diffs: List[str] = []
+        for col in new_attrs:
+            old_col = old_by_lower.get(col.lower())
+            if old_col:
+                diffs.append(
+                    f"((old_gp.{old_col} IS NULL AND new_gp.{col} IS NOT NULL) "
+                    f"OR (old_gp.{old_col} IS NOT NULL AND new_gp.{col} IS NULL) "
+                    f"OR CAST(old_gp.{old_col} AS {str_type}) <> CAST(new_gp.{col} AS {str_type}))"
+                )
+            else:
+                diffs.append(f"(new_gp.{col} IS NOT NULL)")
+        for old_col in old_attrs:
+            if old_col.lower() not in new_by_lower:
+                diffs.append(f"(old_gp.{old_col} IS NOT NULL)")
+        if diffs:
             diff_cond = " OR ".join(diffs)
             profile_diff_sql = f"""
                 SELECT
@@ -296,11 +312,11 @@ SELECT {cols_csv} FROM retired_rows
 """.strip()
 
 
-def _profile_attribute_columns(adapter) -> List[str]:
-    if not adapter.table_exists("idr_out.golden_profiles"):
+def _profile_attribute_columns(adapter, table_fqn: str = "idr_out.golden_profiles") -> List[str]:
+    if not adapter.table_exists(table_fqn):
         return []
     reserved = {"resolved_id", "run_id", "updated_at"}
-    cols = adapter.get_table_columns("idr_out.golden_profiles") or []
+    cols = adapter.get_table_columns(table_fqn) or []
     return [c["name"] for c in cols if c.get("name") and c["name"].lower() not in reserved]
 
 
@@ -353,7 +369,12 @@ def materialize_activation_delta(
     scope_affected = bool(
         run_mode == "INCR" and adapter.table_exists("idr_work.output_affected_profile_ids")
     )
-    attr_cols = _profile_attribute_columns(adapter)
+    new_attr_cols = _profile_attribute_columns(adapter, "idr_out.golden_profiles")
+    old_attr_cols = (
+        _profile_attribute_columns(adapter, "idr_work._backup_golden_profiles")
+        if has_backup_gp
+        else ()
+    )
 
     # Ensure idempotency if retried on the same run_id
     safe_run_id = str(run_id).replace("'", "''")
@@ -366,7 +387,8 @@ def materialize_activation_delta(
         run_id=run_id,
         lens_id="default",
         run_mode=run_mode,
-        profile_attr_cols=attr_cols,
+        profile_attr_cols=new_attr_cols,
+        backup_profile_attr_cols=old_attr_cols,
         has_backup_membership=(has_backup_m and prev_count > 0),
         has_backup_profiles=has_backup_gp,
         has_clusters_table=has_clusters,

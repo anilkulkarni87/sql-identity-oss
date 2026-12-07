@@ -59,6 +59,8 @@ from .config_schema import (
     SurvivorshipSpec,
     ValidationReport,
     expand_fuzzy_template,
+    harmonize_survivorship_row_groups,
+    validate_survivorship_row_groups,
 )
 from .llm import LLMClient
 from .profiler import IDRDataProfiler, SafeSchemaProfile, SafeTableProfile
@@ -705,11 +707,15 @@ class AIRuleGenerator:
                     if cl not in (ek_l, wm_l) and cl not in id_exprs_l and col.non_null_count > 0:
                         uniq_attrs.append(AttributeMappingSpec(name=col.name, expr=col.name))
 
+            role_etype = "EVENT" if (tprof and tprof.table_role == "EVENT_FACT") else ("CHILD" if (tprof and tprof.table_role == "SUB_ENTITY") else "PERSON")
+            raw_etype = (dec.entity_type or "").strip().upper()
+            resolved_etype = role_etype if raw_etype in ("", "PERSON") else raw_etype
+
             sources.append(
                 SourceSpec(
                     id=src_id,
                     table=dec.table,
-                    entity_type=(dec.entity_type or "PERSON").upper(),
+                    entity_type=resolved_etype,
                     entity_key=(
                         dec.entity_key or (tprof.hint_entity_key if tprof else "AUTO") or "AUTO"
                     ),
@@ -774,7 +780,7 @@ class AIRuleGenerator:
                 SourceSpec(
                     id=src_id,
                     table=tprof.table_fqn,
-                    entity_type="PERSON",
+                    entity_type="EVENT" if tprof.table_role == "EVENT_FACT" else ("CHILD" if tprof.table_role == "SUB_ENTITY" else "PERSON"),
                     entity_key=ek,
                     watermark_column=wm,
                     deduplicate=tprof.duplicate_entity_keys_detected,
@@ -973,7 +979,7 @@ class AIRuleGenerator:
             "2. Use ONLY canonicalizers from `allowed_canonicalizers` (e.g., EMAIL_STRIP_PLUS if plus_tag_rate >= 0.02 else EMAIL_STANDARD; PHONE_US_10 for US 10-digit phones; ALPHANUMERIC_UPPER for loyalty IDs).\n"
             "3. Set priority=1 for highest-precision personal identifiers (email, customer_id), lower priority (higher number) for shared ones (phone, device_id).\n"
             "4. `max_group_size` is an anti-supernode circuit breaker (maximum records across ALL mapped sources allowed to share one identifier value before skipping that hub), NOT row uniqueness! Never set `max_group_size` <= 5; use 25-200 for personal identifiers (email, customer_id, phone) and 200-5000 for broader identifiers.\n"
-            "5. Use ONLY strategies from `allowed_survivorship_strategies` and ONLY real attribute names from `mapped_attributes_and_sources`.\n"
+            "5. Use ONLY strategies from `allowed_survivorship_strategies` and ONLY real attribute names from `mapped_attributes_and_sources`. Any attributes sharing a `row_group` must use the exact same row-selection strategy (`RECENCY`, `EARLIEST`, `PRIORITY`, `PRIORITY_RECENCY`, `LATEST_FROM_SOURCE`), `source_priority`, and `recency_field`.\n"
             "6. For `lenses`, `include_types` and `exclude_types` MUST be UPPERCASE identifier types from `identifier_type_stats` (e.g., EMAIL, PHONE, CUSTOMER_ID, LOYALTY) — NEVER table `entity_type`s (like CUSTOMER, ORDER, ADDRESS).\n"
             "7. Only propose `fuzzy_templates` if name/email attributes exist across sources and the user goal benefits from probabilistic matching; leave empty if strict/deterministic.\n"
             "8. Provide concise plain-English reasoning, cited evidence metrics, risks, confidence, and needs_review for every item.\n"
@@ -1089,6 +1095,8 @@ class AIRuleGenerator:
                         f"Survivorship '{sv.attribute}': source_priority '{sp}' not in valid source IDs {sorted(valid_source_ids)}"
                     )
 
+        errors.extend(validate_survivorship_row_groups([sv.rule for sv in out.survivorship]))
+
         valid_id_types_upper = {t.upper() for t in valid_id_types}
         for ln_item in out.lenses:
             try:
@@ -1162,6 +1170,7 @@ class AIRuleGenerator:
                 sp for sp in sv_item.rule.source_priority if sp in valid_source_ids
             ]
             clean_surv.append(sv_item)
+        harmonize_survivorship_row_groups([sv.rule for sv in clean_surv])
         out.survivorship = clean_surv
 
         valid_id_types_upper = {t.upper() for t in valid_id_types}

@@ -176,7 +176,7 @@ def test_discover_snowflake_and_bigquery_and_duckdb_models():
     sf_res = discover_warehouse_models(sf_live)
     assert sf_res["source"] == "live"
     assert sf_res["models"][0] == "claude-3-7-sonnet"
-    assert "SHOW MODELS IN SNOWFLAKE.MODELS" in sf_live.executed_sqls[0]
+    assert "SHOW CORTEX BASE MODELS IN SCHEMA SNOWFLAKE.MODELS" in sf_live.executed_sqls[0]
 
     def _raise(_sql):
         raise RuntimeError("permission denied")
@@ -512,5 +512,307 @@ def test_databricks_unity_gateway_http_routing():
     assert body3["model"] == "claude-3-5-sonnet"
     assert body3["system"] == "Be brief"
     assert dbx.executed_sqls == []
+
+
+def test_discover_bigquery_models_prioritizes_default_dataset_handles_errors_and_falls_back():
+    class _ResilientBQClient:
+        def list_datasets(self, project: str):
+            return [SimpleNamespace(dataset_id="restricted_ds")]
+
+        def list_models(self, ds_ref: str):
+            if ds_ref.endswith(".restricted_ds"):
+                raise RuntimeError("403 Access Denied")
+            assert ds_ref == "ga4-134745.ecom"
+            return [
+                SimpleNamespace(
+                    project="ga4-134745",
+                    dataset_id="ecom",
+                    model_id="gemini-flash",
+                    model_type="REMOTE_MODEL",
+                )
+            ]
+
+    adapter = _StubWarehouseAdapter("bigquery", project="ga4-134745")
+    adapter.default_dataset = "ecom"
+    adapter.client = _ResilientBQClient()
+    res = discover_warehouse_models(adapter)
+    assert res["source"] == "live"
+    assert res["models"] == ["ga4-134745.ecom.gemini-flash"]
+
+    # Falls back to INFORMATION_SCHEMA.MODELS when client.list_models finds nothing
+    class _EmptyListClient:
+        def list_datasets(self, project: str):
+            return []
+
+        def list_models(self, ds_ref: str):
+            return []
+
+    fallback_adapter = _StubWarehouseAdapter(
+        "bigquery",
+        project="ga4-134745",
+        rows=[{"model_fqn": "ga4-134745.ecom.gemini-flash"}],
+    )
+    fallback_adapter.client = _EmptyListClient()
+    fb_res = discover_warehouse_models(fallback_adapter)
+    assert fb_res["source"] == "live"
+    assert fb_res["models"] == ["ga4-134745.ecom.gemini-flash"]
+    assert "UPPER(model_type) LIKE 'REMOTE%'" in fallback_adapter.executed_sqls[0]
+
+
+def test_discover_bigquery_models_includes_cloud_ai_llm_and_open_model_and_dataset_info_schema():
+    class _VertexBQClient:
+        def list_datasets(self, project: str):
+            return [SimpleNamespace(dataset_id="ecom")]
+
+        def list_models(self, ds_ref: str):
+            return [
+                SimpleNamespace(
+                    project="ga4-134745",
+                    dataset_id="ecom",
+                    model_id="gemini_flash",
+                    model_type="CLOUD_AI_LARGE_LANGUAGE_MODEL_V1",
+                ),
+                SimpleNamespace(
+                    project="ga4-134745",
+                    dataset_id="ecom",
+                    model_id="gemma_open",
+                    model_type="OPEN_MODEL",
+                ),
+                SimpleNamespace(
+                    project="ga4-134745",
+                    dataset_id="ecom",
+                    model_id="seg_kmeans",
+                    model_type="KMEANS",
+                ),
+                SimpleNamespace(
+                    project="ga4-134745",
+                    dataset_id="ecom",
+                    model_id="img_vision",
+                    model_type="CLOUD_AI_VISION_V1",
+                    _properties={"remoteModelInfo": {"endpoint": "vision"}},
+                ),
+            ]
+
+    adapter = _StubWarehouseAdapter("bigquery", project="ga4-134745")
+    adapter.default_dataset = "ecom"
+    adapter.client = _VertexBQClient()
+    res = discover_warehouse_models(adapter)
+    assert res["source"] == "live"
+    assert res["models"] == [
+        "ga4-134745.ecom.gemini_flash",
+        "ga4-134745.ecom.gemma_open",
+    ]
+
+    # When client.list_models returns empty and default_dataset is set, dataset INFORMATION_SCHEMA is queried first
+    class _EmptyBQClient:
+        def list_datasets(self, project: str):
+            return []
+
+        def list_models(self, ds_ref: str):
+            return []
+
+    ds_fb = _StubWarehouseAdapter(
+        "bigquery",
+        project="ga4-134745",
+        rows=[{"model_fqn": "ga4-134745.ecom.gemini_flash"}],
+    )
+    ds_fb.default_dataset = "ecom"
+    ds_fb.client = _EmptyBQClient()
+    ds_res = discover_warehouse_models(ds_fb)
+    assert ds_res["models"] == ["ga4-134745.ecom.gemini_flash"]
+    assert "`ga4-134745.ecom.INFORMATION_SCHEMA.MODELS`" in ds_fb.executed_sqls[0]
+    assert "CLOUD_AI_LARGE_LANGUAGE_MODEL%" in ds_fb.executed_sqls[0]
+
+
+def test_snowflake_ai_complete_legacy_fallback_and_non_missing_error_reraise():
+    class _SnowflakeStub:
+        dialect = "snowflake"
+
+        def __init__(self, fail_first_msg: str | None = None):
+            self.fail_first_msg = fail_first_msg
+            self.sqls: list[str] = []
+
+        def query(self, sql: str):
+            self.sqls.append(sql)
+            if len(self.sqls) == 1 and self.fail_first_msg:
+                raise RuntimeError(self.fail_first_msg)
+            return [{"RESPONSE": "OK"}]
+
+    ok_stub = _SnowflakeStub()
+    res = LLMClient(LLMConfig(provider="warehouse", model="qwen3.8-27b"), adapter=ok_stub).chat(
+        [{"role": "user", "content": "Path C:\\tmp and 'quote'"}]
+    )
+    assert res == "OK"
+    assert len(ok_stub.sqls) == 1
+    assert ok_stub.sqls[0].startswith("SELECT AI_COMPLETE('qwen3.8-27b', ")
+    assert "C:\\\\tmp" in ok_stub.sqls[0]
+    assert "''quote''" in ok_stub.sqls[0]
+
+    fallback_stub = _SnowflakeStub(fail_first_msg="002140 (42601): SQL compilation error: Unknown function AI_COMPLETE")
+    fb_res = LLMClient(LLMConfig(provider="warehouse", model="llama3.1-8b"), adapter=fallback_stub).chat(
+        [{"role": "user", "content": "ping"}]
+    )
+    assert fb_res == "OK"
+    assert len(fallback_stub.sqls) == 2
+    assert "AI_COMPLETE('llama3.1-8b'" in fallback_stub.sqls[0]
+    assert "SNOWFLAKE.CORTEX.COMPLETE('llama3.1-8b'" in fallback_stub.sqls[1]
+
+    blocked_stub = _SnowflakeStub(fail_first_msg="399270 (0A000): AI_COMPLETE model unavailable")
+    with pytest.raises(RuntimeError, match="399270"):
+        LLMClient(LLMConfig(provider="warehouse", model="llama3.1-8b"), adapter=blocked_stub).chat(
+            [{"role": "user", "content": "ping"}]
+        )
+    assert len(blocked_stub.sqls) == 1
+
+
+def test_discover_snowflake_models_normalizes_case_and_filters_non_completion():
+    sf_live = _StubWarehouseAdapter(
+        "snowflake",
+        rows=[
+            {"name": "LLAMA3.1-8B", "model_type": "CORTEX_BASE", "lifecycle_status": "GA"},
+            {"name": "QWEN3.8-27B", "model_type": "USER_MODEL"},
+            {"name": "OLD-MODEL", "model_type": "CORTEX_BASE", "lifecycle_status": "EOL"},
+            {"name": "EMPTY-MODEL", "model_type": "CORTEX_BASE", "in_region_availability": "[]"},
+            {"name": "SNOWFLAKE-ARCTIC-EMBED-M", "model_type": "CORTEX_BASE"},
+            {"name": "VOYAGE-RERANK-2", "model_type": "CORTEX_BASE"},
+            {"name": "WHISPER-LARGE", "model_type": "CORTEX_BASE"},
+            {"name": "LLAMA-GUARD-3", "model_type": "CORTEX_BASE"},
+            {"name": "MISTRAL-7B", "model_type": "CORTEX_BASE", "lifecycle_status": "LEGACY"},
+        ],
+    )
+    res = discover_warehouse_models(sf_live)
+    assert res["source"] == "live"
+    assert res["models"] == ["llama3.1-8b", "mistral-7b"]
+    # Live discovery does not append stale curated models
+    assert "claude-3-5-sonnet" not in res["models"]
+
+    sf_curated = _StubWarehouseAdapter("snowflake", rows=[])
+    curated_res = discover_warehouse_models(sf_curated)
+    assert curated_res["source"] == "curated"
+    assert "AI_COMPLETE()" in curated_res["note"]
+
+
+def test_discover_snowflake_models_region_filtering_and_fallback_sql():
+    class _RegionAdapter:
+        dialect = "snowflake"
+
+        def __init__(self, cross_region_param: str):
+            self.cross_region_param = cross_region_param
+            self.executed_sqls: list[str] = []
+
+        def query(self, sql: str):
+            self.executed_sqls.append(sql)
+            if "SHOW CORTEX BASE MODELS" in sql:
+                return [
+                    {
+                        "name": "CLAUDE-4-SONNET",
+                        "lifecycle_status": "GA",
+                        "in_region_availability": '["AWS_US_EAST_1"]',
+                        "cross_region_availability": '["AWS_US", "ANY_REGION"]',
+                    },
+                    {
+                        "name": "LLAMA3.3-70B",
+                        "lifecycle_status": "GA",
+                        "in_region_availability": '["AWS_US_WEST_2"]',
+                        "cross_region_availability": '["ANY_REGION"]',
+                    },
+                ]
+            if "CURRENT_REGION" in sql:
+                return [{"REGION": "PUBLIC.AWS_US_WEST_2"}]
+            if "CORTEX_ENABLED_CROSS_REGION" in sql:
+                return [{"value": self.cross_region_param}]
+            return []
+
+    disabled = discover_warehouse_models(_RegionAdapter("DISABLED"))
+    assert disabled["models"] == ["llama3.3-70b"]
+    assert "AWS_US_WEST_2" in disabled["note"]
+
+    any_reg = discover_warehouse_models(_RegionAdapter("ANY_REGION"))
+    assert any_reg["models"] == ["llama3.3-70b", "claude-4-sonnet"]
+    assert any_reg["default_model"] == "llama3.3-70b"
+
+    # Fallback to SHOW MODELS IN SNOWFLAKE.MODELS still rejects USER_MODEL
+    class _LegacyModelsAdapter:
+        dialect = "snowflake"
+
+        def __init__(self):
+            self.executed_sqls: list[str] = []
+
+        def query(self, sql: str):
+            self.executed_sqls.append(sql)
+            if "SHOW CORTEX BASE MODELS" in sql:
+                raise RuntimeError("syntax error")
+            return [
+                {"name": "QWEN3.8-27B", "model_type": "USER_MODEL"},
+                {"name": "CLAUDE-SONNET-4-5", "model_type": "CORTEX_BASE"},
+            ]
+
+    fb = discover_warehouse_models(_LegacyModelsAdapter())
+    assert fb["models"] == ["claude-sonnet-4-5"]
+    assert fb["default_model"] == "claude-sonnet-4-5"
+
+
+def test_snowflake_ai_error_actionable_hints():
+    class _ErrorStub:
+        dialect = "snowflake"
+
+        def __init__(self, message: str):
+            self.message = message
+
+        def query(self, sql: str):
+            raise RuntimeError(self.message)
+
+    for raw_err, expected_hint in [
+        ("399269 (0A000): Model 'qwen3.8-27b' is a USER_MODEL", "SPCS"),
+        ("512513 (P0000): 400 'unknown model \"claude-4-sonnet\"'", "CORTEX_ENABLED_CROSS_REGION"),
+        ("399258 (0A000): AI function is not available for trial accounts", "Billing & Terms"),
+    ]:
+        with pytest.raises(RuntimeError, match=expected_hint):
+            LLMClient(LLMConfig(provider="warehouse", model="m"), adapter=_ErrorStub(raw_err)).chat(
+                [{"role": "user", "content": "ping"}]
+            )
+
+
+def test_snowflake_variant_json_string_unwrapping_and_varchar_cast():
+    fenced_payload = '```json\n{"proposals": [{"resolved_id": "c1", "action": "ISOLATE"}]}\n```'
+    variant_string = json.dumps(fenced_payload)
+
+    class _VariantStub:
+        dialect = "snowflake"
+
+        def __init__(self, row_val):
+            self.row_val = row_val
+            self.last_sql = ""
+
+        def query(self, sql: str):
+            self.last_sql = sql
+            return [{"RESPONSE": self.row_val}]
+
+    stub_str = _VariantStub(variant_string)
+    client_str = LLMClient(LLMConfig(provider="warehouse", model="claude-opus-4-5"), adapter=stub_str)
+    text_out = client_str.chat([{"role": "user", "content": "Evaluate"}])
+    assert "::VARCHAR AS response" in stub_str.last_sql
+    assert text_out == fenced_payload
+
+    parsed_out = client_str.chat_structured(
+        [{"role": "user", "content": "Evaluate"}],
+        json_schema={"type": "object"},
+    )
+    assert parsed_out == {"proposals": [{"resolved_id": "c1", "action": "ISOLATE"}]}
+
+    stub_dict = _VariantStub({"proposals": [{"resolved_id": "c2", "action": "KEEP"}]})
+    client_dict = LLMClient(LLMConfig(provider="warehouse", model="claude-opus-4-5"), adapter=stub_dict)
+    assert client_dict.chat_structured(
+        [{"role": "user", "content": "Evaluate"}],
+        json_schema={"type": "object"},
+    ) == {"proposals": [{"resolved_id": "c2", "action": "KEEP"}]}
+
+    assert LLMClient._extract_json_object(variant_string) == {
+        "proposals": [{"resolved_id": "c1", "action": "ISOLATE"}]
+    }
+    assert LLMClient._extract_json_object(json.dumps('{"ok": true}')) == {"ok": True}
+
+
+
 
 

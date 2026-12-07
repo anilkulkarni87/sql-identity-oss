@@ -12,7 +12,7 @@ Serves as the single source of truth for:
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Sequence
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
@@ -525,3 +525,81 @@ class GeneratedIDRPlan(BaseModel):
     validation_report: ValidationReport = Field(default_factory=ValidationReport)
     profile_summary: Dict[str, Any] = Field(default_factory=dict)
     dry_run_preview: Optional[Dict[str, Any]] = None
+
+
+ROW_GROUP_STRATEGIES = frozenset(
+    {"RECENCY", "EARLIEST", "PRIORITY", "PRIORITY_RECENCY", "LATEST_FROM_SOURCE"}
+)
+_ROW_GROUP_STRATEGY_ORDER = (
+    "LATEST_FROM_SOURCE",
+    "PRIORITY_RECENCY",
+    "RECENCY",
+    "PRIORITY",
+    "EARLIEST",
+)
+
+
+def _rule_attr(rule: Any, name: str, default: Any = None) -> Any:
+    return rule.get(name, default) if isinstance(rule, dict) else getattr(rule, name, default)
+
+
+def validate_survivorship_row_groups(rules: Sequence[Any]) -> List[str]:
+    """Validate that row_group attributes use a row-selection strategy and share policy."""
+    errors: List[str] = []
+    groups: Dict[str, List[tuple[str, str, tuple[str, ...], Optional[str]]]] = {}
+    for rule in rules:
+        rg = str(_rule_attr(rule, "row_group") or "").strip()
+        if not rg:
+            continue
+        attr = str(_rule_attr(rule, "attribute") or _rule_attr(rule, "attribute_name") or "?")
+        strat = str(_rule_attr(rule, "strategy") or "").strip().upper()
+        if strat not in ROW_GROUP_STRATEGIES:
+            errors.append(
+                f"Survivorship '{attr}': row_group '{rg}' requires a row-selection strategy "
+                f"({', '.join(sorted(ROW_GROUP_STRATEGIES))})."
+            )
+            continue
+        raw_prio = _rule_attr(rule, "source_priority")
+        if raw_prio is None:
+            raw_prio = _rule_attr(rule, "source_priority_list")
+        prio = tuple(str(p) for p in (raw_prio or []))
+        rec_raw = _rule_attr(rule, "recency_field")
+        rec = str(rec_raw).strip() if rec_raw not in (None, "") else None
+        groups.setdefault(rg, []).append((attr, strat, prio, rec))
+
+    for rg, members in groups.items():
+        if len({(m[1], m[2], m[3]) for m in members}) > 1:
+            errors.append(
+                f"Survivorship row_group '{rg}' attributes must share the same strategy, "
+                "source_priority, and recency_field."
+            )
+    return errors
+
+
+def harmonize_survivorship_row_groups(rules: List[SurvivorshipSpec]) -> List[SurvivorshipSpec]:
+    """Unify compatible row_group policies and clear invalid or conflicting row_groups."""
+    groups: Dict[str, List[SurvivorshipSpec]] = {}
+    for sv in rules:
+        rg = str(sv.row_group or "").strip()
+        if not rg or str(sv.strategy or "").strip().upper() not in ROW_GROUP_STRATEGIES:
+            sv.row_group = None
+            continue
+        sv.row_group = rg
+        groups.setdefault(rg, []).append(sv)
+
+    for members in groups.values():
+        if len(members) < 2:
+            for sv in members:
+                sv.row_group = None
+            continue
+        signatures = {(tuple(sv.source_priority), sv.recency_field or None) for sv in members}
+        if len(signatures) > 1:
+            for sv in members:
+                sv.row_group = None
+            continue
+        present = {sv.strategy.strip().upper() for sv in members}
+        winner = next((s for s in _ROW_GROUP_STRATEGY_ORDER if s in present), members[0].strategy)
+        for sv in members:
+            sv.strategy = winner
+    return rules
+
