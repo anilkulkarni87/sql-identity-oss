@@ -360,3 +360,69 @@ def test_deterministic_fallback_when_llm_unavailable():
     assert len(plan.suggested_config["sources"]) == 2
     assert len(plan.explanations.rules) >= 1
     assert any("fell back to deterministic profiler" in w.lower() for w in plan.validation_report.warnings)
+
+
+def test_row_group_validation_harmonization_and_structural_entity_types():
+    from idr_core.config_schema import (
+        PassATableDecision,
+        PassBRuleOutput,
+        PassBSurvivorshipItem,
+        SurvivorshipSpec,
+        harmonize_survivorship_row_groups,
+        validate_survivorship_row_groups,
+    )
+    from idr_core.profiler import SafeColumnProfile, SafeSchemaProfile, SafeTableProfile
+
+    mismatched = [
+        SurvivorshipSpec(attribute="points_balance", strategy="LATEST_FROM_SOURCE", source_priority=["loyalty_members"], row_group="loyalty_group"),
+        SurvivorshipSpec(attribute="tier", strategy="PRIORITY", source_priority=["loyalty_members"], row_group="loyalty_group"),
+        SurvivorshipSpec(attribute="lifetime_points", strategy="AGG_MAX", source_priority=["loyalty_members"], row_group="bad_group"),
+    ]
+    errs = validate_survivorship_row_groups(mismatched)
+    assert len(errs) == 2
+    assert any("row_group 'loyalty_group'" in e for e in errs)
+    assert any("bad_group" in e for e in errs)
+
+    harmonized = harmonize_survivorship_row_groups(mismatched)
+    assert harmonized[0].strategy == "LATEST_FROM_SOURCE"
+    assert harmonized[1].strategy == "LATEST_FROM_SOURCE"
+    assert harmonized[0].row_group == "loyalty_group"
+    assert harmonized[1].row_group == "loyalty_group"
+    assert harmonized[2].row_group is None
+    assert validate_survivorship_row_groups(harmonized) == []
+
+    # _sanitize_pass_b harmonizes mismatched row_groups emitted by an LLM
+    adapter = DuckDBAdapter(":memory:")
+    _create_retail_fixture(adapter)
+    gen = AIRuleGenerator(adapter, client=_CapturingMockLLMClient([]))
+    pass_b = PassBRuleOutput(
+        survivorship=[
+            PassBSurvivorshipItem(rule=SurvivorshipSpec(attribute="tier", strategy="PRIORITY", source_priority=["loyalty_members"], row_group="loyalty_group"), reasoning="tier"),
+            PassBSurvivorshipItem(rule=SurvivorshipSpec(attribute="points_balance", strategy="LATEST_FROM_SOURCE", source_priority=["loyalty_members"], row_group="loyalty_group"), reasoning="pts"),
+        ]
+    )
+    sanitized = gen._sanitize_pass_b(pass_b, valid_id_types={"email"}, valid_source_ids={"loyalty_members"}, valid_attr_names={"tier", "points_balance"})
+    assert {sv.rule.strategy for sv in sanitized.survivorship} == {"LATEST_FROM_SOURCE"}
+
+    # _materialize_sources maps generic PERSON to structural EVENT/CHILD by table_role while preserving explicit types
+    prof = SafeSchemaProfile(
+        dialect="duckdb",
+        tables=[
+            SafeTableProfile(table_fqn="p.cust", row_count=10, table_role="MASTER_ENTITY", columns=[SafeColumnProfile(name="customer_id", declared_type="INT")]),
+            SafeTableProfile(table_fqn="p.orders", row_count=20, table_role="EVENT_FACT", columns=[SafeColumnProfile(name="order_id", declared_type="INT")]),
+            SafeTableProfile(table_fqn="p.addr", row_count=15, table_role="SUB_ENTITY", columns=[SafeColumnProfile(name="address_id", declared_type="INT")]),
+            SafeTableProfile(table_fqn="p.legacy", row_count=5, table_role="EVENT_FACT", columns=[SafeColumnProfile(name="id", declared_type="INT")]),
+        ],
+    )
+    sources, _ = gen._materialize_sources(
+        [
+            PassATableDecision(table="p.cust", include_in_idr=True, source_id="cust", entity_type="PERSON", entity_key="customer_id", identifiers=[{"type": "customer_id", "expr": "customer_id"}], reasoning="cust"),
+            PassATableDecision(table="p.orders", include_in_idr=True, source_id="orders", entity_type="PERSON", entity_key="order_id", identifiers=[{"type": "order_id", "expr": "order_id"}], reasoning="orders"),
+            PassATableDecision(table="p.addr", include_in_idr=True, source_id="addr", entity_type="PERSON", entity_key="address_id", identifiers=[{"type": "address_id", "expr": "address_id"}], reasoning="addr"),
+            PassATableDecision(table="p.legacy", include_in_idr=True, source_id="legacy", entity_type="ORDER", entity_key="id", identifiers=[{"type": "order_id", "expr": "id"}], reasoning="legacy"),
+        ],
+        prof,
+    )
+    etypes = {s.id: s.entity_type for s in sources}
+    assert etypes == {"cust": "PERSON", "orders": "EVENT", "addr": "CHILD", "legacy": "ORDER"}
+

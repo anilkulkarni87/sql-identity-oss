@@ -176,7 +176,7 @@ def test_discover_snowflake_and_bigquery_and_duckdb_models():
     sf_res = discover_warehouse_models(sf_live)
     assert sf_res["source"] == "live"
     assert sf_res["models"][0] == "claude-3-7-sonnet"
-    assert "SHOW MODELS IN SNOWFLAKE.MODELS" in sf_live.executed_sqls[0]
+    assert "SHOW CORTEX BASE MODELS IN SCHEMA SNOWFLAKE.MODELS" in sf_live.executed_sqls[0]
 
     def _raise(_sql):
         raise RuntimeError("permission denied")
@@ -669,23 +669,150 @@ def test_discover_snowflake_models_normalizes_case_and_filters_non_completion():
     sf_live = _StubWarehouseAdapter(
         "snowflake",
         rows=[
-            {"name": "LLAMA3.1-8B"},
-            {"name": "QWEN3.8-27B"},
-            {"name": "SNOWFLAKE-ARCTIC-EMBED-M"},
-            {"name": "VOYAGE-RERANK-2"},
-            {"name": "WHISPER-LARGE"},
+            {"name": "LLAMA3.1-8B", "model_type": "CORTEX_BASE", "lifecycle_status": "GA"},
+            {"name": "QWEN3.8-27B", "model_type": "USER_MODEL"},
+            {"name": "OLD-MODEL", "model_type": "CORTEX_BASE", "lifecycle_status": "EOL"},
+            {"name": "EMPTY-MODEL", "model_type": "CORTEX_BASE", "in_region_availability": "[]"},
+            {"name": "SNOWFLAKE-ARCTIC-EMBED-M", "model_type": "CORTEX_BASE"},
+            {"name": "VOYAGE-RERANK-2", "model_type": "CORTEX_BASE"},
+            {"name": "WHISPER-LARGE", "model_type": "CORTEX_BASE"},
+            {"name": "LLAMA-GUARD-3", "model_type": "CORTEX_BASE"},
+            {"name": "MISTRAL-7B", "model_type": "CORTEX_BASE", "lifecycle_status": "LEGACY"},
         ],
     )
     res = discover_warehouse_models(sf_live)
     assert res["source"] == "live"
-    assert res["models"][:2] == ["llama3.1-8b", "qwen3.8-27b"]
-    assert res["models"].count("llama3.1-8b") == 1
-    assert not any("embed" in m or "rerank" in m or "whisper" in m for m in res["models"])
+    assert res["models"] == ["llama3.1-8b", "mistral-7b"]
+    # Live discovery does not append stale curated models
+    assert "claude-3-5-sonnet" not in res["models"]
 
     sf_curated = _StubWarehouseAdapter("snowflake", rows=[])
     curated_res = discover_warehouse_models(sf_curated)
     assert curated_res["source"] == "curated"
     assert "AI_COMPLETE()" in curated_res["note"]
+
+
+def test_discover_snowflake_models_region_filtering_and_fallback_sql():
+    class _RegionAdapter:
+        dialect = "snowflake"
+
+        def __init__(self, cross_region_param: str):
+            self.cross_region_param = cross_region_param
+            self.executed_sqls: list[str] = []
+
+        def query(self, sql: str):
+            self.executed_sqls.append(sql)
+            if "SHOW CORTEX BASE MODELS" in sql:
+                return [
+                    {
+                        "name": "CLAUDE-4-SONNET",
+                        "lifecycle_status": "GA",
+                        "in_region_availability": '["AWS_US_EAST_1"]',
+                        "cross_region_availability": '["AWS_US", "ANY_REGION"]',
+                    },
+                    {
+                        "name": "LLAMA3.3-70B",
+                        "lifecycle_status": "GA",
+                        "in_region_availability": '["AWS_US_WEST_2"]',
+                        "cross_region_availability": '["ANY_REGION"]',
+                    },
+                ]
+            if "CURRENT_REGION" in sql:
+                return [{"REGION": "PUBLIC.AWS_US_WEST_2"}]
+            if "CORTEX_ENABLED_CROSS_REGION" in sql:
+                return [{"value": self.cross_region_param}]
+            return []
+
+    disabled = discover_warehouse_models(_RegionAdapter("DISABLED"))
+    assert disabled["models"] == ["llama3.3-70b"]
+    assert "AWS_US_WEST_2" in disabled["note"]
+
+    any_reg = discover_warehouse_models(_RegionAdapter("ANY_REGION"))
+    assert any_reg["models"] == ["llama3.3-70b", "claude-4-sonnet"]
+    assert any_reg["default_model"] == "llama3.3-70b"
+
+    # Fallback to SHOW MODELS IN SNOWFLAKE.MODELS still rejects USER_MODEL
+    class _LegacyModelsAdapter:
+        dialect = "snowflake"
+
+        def __init__(self):
+            self.executed_sqls: list[str] = []
+
+        def query(self, sql: str):
+            self.executed_sqls.append(sql)
+            if "SHOW CORTEX BASE MODELS" in sql:
+                raise RuntimeError("syntax error")
+            return [
+                {"name": "QWEN3.8-27B", "model_type": "USER_MODEL"},
+                {"name": "CLAUDE-SONNET-4-5", "model_type": "CORTEX_BASE"},
+            ]
+
+    fb = discover_warehouse_models(_LegacyModelsAdapter())
+    assert fb["models"] == ["claude-sonnet-4-5"]
+    assert fb["default_model"] == "claude-sonnet-4-5"
+
+
+def test_snowflake_ai_error_actionable_hints():
+    class _ErrorStub:
+        dialect = "snowflake"
+
+        def __init__(self, message: str):
+            self.message = message
+
+        def query(self, sql: str):
+            raise RuntimeError(self.message)
+
+    for raw_err, expected_hint in [
+        ("399269 (0A000): Model 'qwen3.8-27b' is a USER_MODEL", "SPCS"),
+        ("512513 (P0000): 400 'unknown model \"claude-4-sonnet\"'", "CORTEX_ENABLED_CROSS_REGION"),
+        ("399258 (0A000): AI function is not available for trial accounts", "Billing & Terms"),
+    ]:
+        with pytest.raises(RuntimeError, match=expected_hint):
+            LLMClient(LLMConfig(provider="warehouse", model="m"), adapter=_ErrorStub(raw_err)).chat(
+                [{"role": "user", "content": "ping"}]
+            )
+
+
+def test_snowflake_variant_json_string_unwrapping_and_varchar_cast():
+    fenced_payload = '```json\n{"proposals": [{"resolved_id": "c1", "action": "ISOLATE"}]}\n```'
+    variant_string = json.dumps(fenced_payload)
+
+    class _VariantStub:
+        dialect = "snowflake"
+
+        def __init__(self, row_val):
+            self.row_val = row_val
+            self.last_sql = ""
+
+        def query(self, sql: str):
+            self.last_sql = sql
+            return [{"RESPONSE": self.row_val}]
+
+    stub_str = _VariantStub(variant_string)
+    client_str = LLMClient(LLMConfig(provider="warehouse", model="claude-opus-4-5"), adapter=stub_str)
+    text_out = client_str.chat([{"role": "user", "content": "Evaluate"}])
+    assert "::VARCHAR AS response" in stub_str.last_sql
+    assert text_out == fenced_payload
+
+    parsed_out = client_str.chat_structured(
+        [{"role": "user", "content": "Evaluate"}],
+        json_schema={"type": "object"},
+    )
+    assert parsed_out == {"proposals": [{"resolved_id": "c1", "action": "ISOLATE"}]}
+
+    stub_dict = _VariantStub({"proposals": [{"resolved_id": "c2", "action": "KEEP"}]})
+    client_dict = LLMClient(LLMConfig(provider="warehouse", model="claude-opus-4-5"), adapter=stub_dict)
+    assert client_dict.chat_structured(
+        [{"role": "user", "content": "Evaluate"}],
+        json_schema={"type": "object"},
+    ) == {"proposals": [{"resolved_id": "c2", "action": "KEEP"}]}
+
+    assert LLMClient._extract_json_object(variant_string) == {
+        "proposals": [{"resolved_id": "c1", "action": "ISOLATE"}]
+    }
+    assert LLMClient._extract_json_object(json.dumps('{"ok": true}')) == {"ok": True}
+
+
 
 
 

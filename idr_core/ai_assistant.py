@@ -423,10 +423,7 @@ def triage_with_ai(
             json_mode=True,
         )
         try:
-            cleaned = raw.strip()
-            if cleaned.startswith("```"):
-                cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
-            parsed = json.loads(cleaned)
+            parsed = LLMClient._extract_json_object(raw)
             items = parsed.get("proposals", [])
             if not isinstance(items, list):
                 items = []

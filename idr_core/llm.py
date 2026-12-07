@@ -402,19 +402,27 @@ class LLMClient:
         escaped_model = (model or "").strip().replace("'", "''")
 
         if dialect == "snowflake":
+            from idr_core.warehouse_ai import (
+                format_snowflake_ai_error,
+                unwrap_snowflake_ai_response,
+            )
+
             sf_prompt = full_prompt.replace("\\", "\\\\").replace("'", "''")
             try:
-                rows = self.adapter.query(
-                    f"SELECT AI_COMPLETE('{escaped_model}', '{sf_prompt}') AS response"
-                )
-            except Exception as exc:
-                err_msg = str(exc).lower()
-                if "unknown function" in err_msg or "does not exist" in err_msg:
+                try:
                     rows = self.adapter.query(
-                        f"SELECT SNOWFLAKE.CORTEX.COMPLETE('{escaped_model}', '{sf_prompt}') AS response"
+                        f"SELECT AI_COMPLETE('{escaped_model}', '{sf_prompt}')::VARCHAR AS response"
                     )
-                else:
-                    raise
+                except Exception as exc:
+                    err_msg = str(exc).lower()
+                    if "unknown function" in err_msg or "does not exist" in err_msg:
+                        rows = self.adapter.query(
+                            f"SELECT SNOWFLAKE.CORTEX.COMPLETE('{escaped_model}', '{sf_prompt}') AS response"
+                        )
+                    else:
+                        raise
+            except Exception as exc:
+                raise RuntimeError(format_snowflake_ai_error(exc)) from exc
             if not rows:
                 return ""
             first = rows[0]
@@ -422,7 +430,7 @@ class LLMClient:
                 val = first.get("response") if "response" in first else first.get("RESPONSE")
             else:
                 val = first[0]
-            return str(val or "").strip()
+            return unwrap_snowflake_ai_response(val)
         elif dialect == "databricks":
             from idr_core.warehouse_ai import (
                 call_databricks_unity_gateway,
@@ -614,9 +622,12 @@ class LLMClient:
         text = (raw or "").strip()
         if not text:
             raise ValueError("LLM returned empty response")
-        # Direct parse
+        # Direct parse (unwrapping double-encoded JSON strings from e.g. Snowflake VARIANT)
         try:
             parsed = json.loads(text)
+            if isinstance(parsed, str):
+                text = parsed.strip()
+                parsed = json.loads(text)
             if isinstance(parsed, dict):
                 return parsed
         except json.JSONDecodeError:

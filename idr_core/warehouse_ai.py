@@ -466,43 +466,163 @@ def _discover_databricks_models(conn_config: Optional[Dict[str, Any]], timeout: 
 
 
 _SNOWFLAKE_NON_COMPLETION_MARKERS = (
-    "embed",
-    "rerank",
-    "whisper",
-    "transcribe",
-    "arctic-extract",
-    "translate",
-    "sentiment",
+    "embed", "rerank", "whisper", "transcribe", "arctic-extract", "translate", "sentiment", "guard",
+)
+_SNOWFLAKE_ALLOWED_MODEL_TYPES = frozenset({"CORTEX_BASE", "CORTEX_FINETUNED"})
+_SNOWFLAKE_RETIRED_LIFECYCLE = frozenset({"EOL", "END_OF_LIFE", "RETIRED", "DEPRECATED"})
+_SNOWFLAKE_ERROR_TIPS = (
+    (("399269", "user_model"), "(Tip: this model requires SPCS; click Refresh Models to load Cortex-hosted models only.)"),
+    (("unknown model", "512513"), "(Tip: model may not be hosted in your Snowflake region; pick an in-region model via Refresh Models or run: ALTER ACCOUNT SET CORTEX_ENABLED_CROSS_REGION = 'ANY_REGION';)"),
+    (("399258", "not available for trial accounts"), "(Tip: add a payment method in Snowsight Admin > Billing & Terms to unlock Cortex AI while keeping trial credits.)"),
 )
 
 
+def _parse_snowflake_str_list(val: Any) -> Optional[List[str]]:
+    if val is None:
+        return None
+    if isinstance(val, (list, tuple, set)):
+        return [str(v).strip().upper() for v in val if str(v).strip()]
+    if not isinstance(val, str) or not val.strip():
+        return None
+    raw = val.strip()
+    if raw.startswith("["):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(v).strip().upper() for v in parsed if str(v).strip()]
+        except Exception:
+            pass
+    return [part.strip().upper() for part in raw.split(",") if part.strip()]
+
+
+def _query_snowflake_region_context(adapter: Any) -> tuple[str, set[str]]:
+    current_region, cross_tokens = "", set()
+    try:
+        reg_rows = adapter.query("SELECT CURRENT_REGION() AS region") or []
+        first = reg_rows[0] if reg_rows else None
+        raw_reg = (
+            (first.get("region") or first.get("REGION") or next((v for v in first.values() if isinstance(v, str) and v.strip()), ""))
+            if isinstance(first, dict)
+            else (first[0] if isinstance(first, (list, tuple)) and first else "")
+        )
+        current_region = str(raw_reg or "").split(".")[-1].strip().upper()
+    except Exception:
+        current_region = ""
+    try:
+        param_rows = adapter.query("SHOW PARAMETERS LIKE 'CORTEX_ENABLED_CROSS_REGION' IN ACCOUNT") or []
+        first = param_rows[0] if param_rows else None
+        raw_val = (
+            {str(k).lower(): v for k, v in first.items()}.get("value", "")
+            if isinstance(first, dict)
+            else (first[1] if isinstance(first, (list, tuple)) and len(first) > 1 else "")
+        )
+        cross_tokens = {t.strip().upper() for t in str(raw_val).split(",")} - {"", "DISABLED", "NONE"}
+    except Exception:
+        cross_tokens = set()
+    return current_region, cross_tokens
+
+
+def format_snowflake_ai_error(exc: Exception) -> str:
+    msg = str(exc)
+    lower = msg.lower()
+    for keys, tip in _SNOWFLAKE_ERROR_TIPS:
+        if any(k in lower for k in keys):
+            return f"{msg} {tip}"
+    return msg
+
+
+def unwrap_snowflake_ai_response(val: Any) -> str:
+    """Unwrap Snowflake AI_COMPLETE VARIANT strings (e.g. JSON-encoded string literals or dicts)."""
+    if isinstance(val, (dict, list)):
+        return json.dumps(val)
+    text = str(val or "").strip()
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        try:
+            unwrapped = json.loads(text)
+            if isinstance(unwrapped, str):
+                text = unwrapped.strip()
+        except Exception:
+            pass
+    return text
+
+
 def _discover_snowflake_models(adapter: Any) -> Dict[str, Any]:
-    live: List[str] = []
+    rows: Any = []
+    used_cortex_base = False
     if adapter is not None and hasattr(adapter, "query"):
         try:
-            rows = adapter.query("SHOW MODELS IN SNOWFLAKE.MODELS")
-            for row in rows or []:
-                if isinstance(row, dict):
-                    val = row.get("name") or next((v for v in row.values() if isinstance(v, str) and v.strip()), None)
-                elif isinstance(row, (list, tuple)) and row:
-                    val = row[0]
-                else:
-                    val = None
-                if val:
-                    name = str(val).strip().lower()
-                    if name and not any(marker in name for marker in _SNOWFLAKE_NON_COMPLETION_MARKERS):
-                        live.append(name)
+            rows = adapter.query("SHOW CORTEX BASE MODELS IN SCHEMA SNOWFLAKE.MODELS") or []
+            used_cortex_base = bool(rows)
         except Exception:
-            live = []
+            rows = []
+        if not rows:
+            try:
+                rows = adapter.query("SHOW MODELS IN SNOWFLAKE.MODELS") or []
+            except Exception:
+                rows = []
+
+    has_region_cols = used_cortex_base and any(
+        isinstance(r, dict) and ({"in_region_availability", "cross_region_availability"} & {str(k).lower() for k in r})
+        for r in rows
+    )
+    current_region, cross_tokens = _query_snowflake_region_context(adapter) if has_region_cols else ("", set())
+    all_candidates: List[tuple[int, str]] = []
+    region_candidates: List[tuple[int, int, str]] = []
+
+    for row in rows or []:
+        lower_row = {str(k).lower(): v for k, v in row.items()} if isinstance(row, dict) else {}
+        val = (
+            (lower_row.get("name") or next((v for v in row.values() if isinstance(v, str) and v.strip()), None))
+            if isinstance(row, dict)
+            else (row[0] if isinstance(row, (list, tuple)) and row else None)
+        )
+        name = str(val or "").strip().lower()
+        if not name or any(marker in name for marker in _SNOWFLAKE_NON_COMPLETION_MARKERS):
+            continue
+        lifecycle, in_regions, cross_regions = "", None, None
+        if lower_row:
+            model_type = str(lower_row.get("model_type") or "").strip().upper()
+            if model_type and model_type not in _SNOWFLAKE_ALLOWED_MODEL_TYPES:
+                continue
+            lifecycle = str(lower_row.get("lifecycle_status") or "").strip().upper()
+            if lifecycle in _SNOWFLAKE_RETIRED_LIFECYCLE:
+                continue
+            in_regions = _parse_snowflake_str_list(lower_row.get("in_region_availability"))
+            cross_regions = _parse_snowflake_str_list(lower_row.get("cross_region_availability"))
+            if in_regions is not None and len(in_regions) == 0 and not cross_regions:
+                continue
+
+        lc_rank = 0 if (not lifecycle or lifecycle == "GA") else (1 if lifecycle in ("PUPR", "PRPR") else 2)
+        all_candidates.append((lc_rank, name))
+        if current_region and (in_regions is not None or cross_regions is not None):
+            is_in_region = bool(in_regions and current_region in in_regions)
+            is_cross_region = bool(cross_tokens and cross_regions and (bool(cross_tokens & set(cross_regions)) or "ANY_REGION" in cross_tokens))
+            if is_in_region or is_cross_region:
+                region_candidates.append((0 if is_in_region else 1, lc_rank, name))
+
+    region_filtered = bool(region_candidates)
+    if region_filtered:
+        region_candidates.sort(key=lambda item: (item[0], item[1]))
+        live = _dedupe_preserve([item[2] for item in region_candidates])
+    else:
+        all_candidates.sort(key=lambda item: item[0])
+        live = _dedupe_preserve([item[1] for item in all_candidates])
+
     if live:
-        deduped_live = _dedupe_preserve(live)
-        merged = _dedupe_preserve(deduped_live + SNOWFLAKE_CORTEX_CURATED_MODELS)
+        preferred = (SNOWFLAKE_DEFAULT_MODEL, "llama3.3-70b", "llama3.1-70b", "claude-sonnet-4-5", "claude-3-7-sonnet")
+        default_model = next((m for m in preferred if m in live), live[0])
+        cross_note = ", ".join(sorted(cross_tokens)) if cross_tokens else "DISABLED"
+        note = (
+            f"Discovered {len(live)} Cortex completion model(s) available in {current_region} (cross-region: {cross_note})."
+            if region_filtered
+            else f"Discovered {len(live)} Cortex completion model(s) from SNOWFLAKE.MODELS."
+        )
         return {
             "platform": "snowflake",
-            "models": merged,
+            "models": live,
             "source": "live",
-            "default_model": SNOWFLAKE_DEFAULT_MODEL if SNOWFLAKE_DEFAULT_MODEL in merged else merged[0],
-            "note": f"Discovered {len(deduped_live)} Cortex completion model(s) from SNOWFLAKE.MODELS.",
+            "default_model": default_model,
+            "note": note,
         }
     return {
         "platform": "snowflake",
