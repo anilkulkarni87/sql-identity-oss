@@ -19,6 +19,15 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
 
 from .llm import LLMClient, mask_pii_payload
+from .prompts import (
+    get_prompt,
+    render_ask_graph_user,
+    render_copilot_router_user,
+    render_explain_cluster_user,
+    render_lens_draft_user,
+    render_runtime_trend_user,
+    render_triage_user,
+)
 
 
 def _sanitize_json(obj: Any) -> Any:
@@ -167,29 +176,11 @@ def explain_cluster_with_ai(
         f"Match Edges Breakdown:\n" + ("\n".join(edge_summary_lines) or "- None")
     )
 
-    if custom_prompt and custom_prompt.strip():
-        prompt = (
-            "You are an Identity Resolution Steward reviewing a customer cluster.\n"
-            "Do NOT describe JSON schemas or field names. Answer the user's request directly "
-            "using the cluster summary below:\n\n"
-            f"User Request: {custom_prompt.strip()}\n\n"
-            f"{compact_summary}"
-        )
-    else:
-        prompt = (
-            "You are an Identity Resolution Steward reviewing a customer cluster.\n"
-            "Do NOT describe JSON schemas or field names. Write 3-5 concise bullet points covering:\n"
-            "1. Why these records merged (cite the exact source systems and identifier types).\n"
-            "2. Over-merge / supernode risk assessment (based on confidence score, edge diversity, and cluster size).\n"
-            "3. Recommended action: KEEP AS-IS, DO_NOT_LINK a suspicious pair, or ADD_EXCLUSION.\n\n"
-            f"{compact_summary}"
-        )
+    explain_spec = get_prompt("explain.cluster")
+    prompt = render_explain_cluster_user(compact_summary, custom_prompt=custom_prompt)
     explanation = client.chat(
         [
-            {
-                "role": "system",
-                "content": "Give a direct, plain-English data stewardship summary. Never explain JSON structure.",
-            },
+            {"role": "system", "content": explain_spec.system},
             {"role": "user", "content": prompt},
         ]
     )
@@ -397,28 +388,11 @@ def triage_with_ai(
 
     def _run_judge_batch(judge_client: LLMClient, batch: List[Dict[str, Any]], tier_label: str) -> List[Dict[str, Any]]:
         payload = _apply_pii_mask(adapter, batch, judge_client)
-        prompt = (
-            "You are an Identity Resolution quality judge auditing flagged clusters for over-merging.\n"
-            "CRITICAL GUIDELINES:\n"
-            "- Multiple source account IDs (e.g. multiple customer_ids or instore_accounts) linked by a SINGLE "
-            "unique email or phone (identifier_summary shows distinct_values == 1 for that email/phone) is the "
-            "NORMAL signature of duplicate accounts for the SAME person across channels -> recommend 'KEEP'.\n"
-            "- Only recommend 'DO_NOT_LINK' or 'ISOLATE' when there is concrete evidence of over-merging "
-            "(e.g., a transitive bridge chain stitching multiple distinct personal emails/phones together, "
-            "a generic/shared role identifier, or conflicting link paths).\n"
-            "Return valid JSON with a top-level 'proposals' array. For each cluster, include:\n"
-            "- resolved_id (string)\n"
-            "- action: one of 'KEEP' | 'DO_NOT_LINK' | 'ISOLATE' | 'ADD_EXCLUSION'\n"
-            "- judge_confidence: calibrated float between 0.0 and 1.0 (use < 0.80 if uncertain)\n"
-            "- entity_key_a (optional string, required for DO_NOT_LINK or ISOLATE)\n"
-            "- entity_key_b (optional string, required for DO_NOT_LINK)\n"
-            "- reason (1 concise sentence citing the exact identifier_summary/structural evidence)\n\n"
-            f"Flagged Clusters:\n{json.dumps(payload, default=str)}"
-        )
+        judge_spec = get_prompt("triage.judge")
         raw = judge_client.chat(
             [
-                {"role": "system", "content": "Return valid JSON only with top-level key 'proposals'."},
-                {"role": "user", "content": prompt},
+                {"role": "system", "content": judge_spec.system},
+                {"role": "user", "content": render_triage_user(payload)},
             ],
             json_mode=True,
         )
@@ -575,19 +549,11 @@ def ask_identity_graph(
     safe_summary = _apply_pii_mask(adapter, summary, client)
     safe_question = question
 
+    ask_spec = get_prompt("ask.graph")
     answer = client.chat(
         [
-            {
-                "role": "system",
-                "content": (
-                    "You are the SQL Identity Resolution assistant. Answer the user's question "
-                    "accurately using the warehouse telemetry provided. Do not invent numbers."
-                ),
-            },
-            {
-                "role": "user",
-                "content": f"Telemetry:\n{json.dumps(safe_summary, default=str, indent=2)}\n\nQuestion: {safe_question}",
-            },
+            {"role": "system", "content": ask_spec.system},
+            {"role": "user", "content": render_ask_graph_user(safe_summary, safe_question)},
         ]
     )
     return {
@@ -948,23 +914,17 @@ def draft_lens_from_goal(
 
     drafted: Optional[Dict[str, Any]] = None
     if client is not None:
-        prompt = (
-            "Draft a single SQL Identity Resolution lens JSON object.\n"
-            'Schema: {"id": "snake_case_id", "include_types": [...], "exclude_types": [...], "source_filter": [...], "max_group_size": int|null}\n'
-            f"Available identifier types: {available_types}\n"
-            f"Available source IDs: {available_sources}\n"
-            f"User Goal: {goal}"
-        )
+        lens_spec = get_prompt("lens.draft")
         try:
             raw = client.chat(
                 [
-                    {"role": "system", "content": "Return valid JSON only for a single lens object."},
-                    {"role": "user", "content": prompt},
+                    {"role": "system", "content": lens_spec.system},
+                    {"role": "user", "content": render_lens_draft_user(available_types, available_sources, goal)},
                 ],
                 temperature=0.0,
                 json_mode=True,
             )
-            parsed = json.loads(raw)
+            parsed = LLMClient._extract_json_object(raw)
             if isinstance(parsed, dict) and (parsed.get("id") or parsed.get("lens_id")):
                 drafted = parsed
         except Exception:
@@ -1315,31 +1275,18 @@ def copilot_chat(
     """Route natural-language operational requests to safe warehouse tools or confirmation cards."""
     client = client or LLMClient()
 
-    router_prompt = (
-        "Classify the user's SQL Identity Resolution request into JSON.\n"
-        "Allowed intents:\n"
-        '1. {"intent": "validate_profile", "resolved_id": string|null}  -- Run a live validation check on a profile. Set resolved_id ONLY if an explicit ID (like src:123) is given; otherwise null.\n'
-        '2. {"intent": "profile_verification_sql", "resolved_id": string|null}  -- User asks for SQL queries to verify/validate a unified profile or resolved_id against source tables.\n'
-        '3. {"intent": "diagnose_anomalies"}\n'
-        '4. {"intent": "draft_lens", "goal": string}\n'
-        '5. {"intent": "propose_run", "mode": "INCR"|"FULL", "dry_run": true|false, "lens": string|null}\n'
-        '6. {"intent": "get_runtime_trend"}\n'
-        '7. {"intent": "diff_lenses", "lens_a": string|null, "lens_b": string|null}\n'
-        '8. {"intent": "run_doctor"}\n'
-        '9. {"intent": "general_qa"}\n'
-        f"User message: {message}"
-    )
+    router_spec = get_prompt("copilot.router")
     parsed_intent: Dict[str, Any] = {}
     try:
         raw = client.chat(
             [
-                {"role": "system", "content": "Return valid JSON only."},
-                {"role": "user", "content": router_prompt},
+                {"role": "system", "content": router_spec.system},
+                {"role": "user", "content": render_copilot_router_user(message)},
             ],
             temperature=0.0,
             json_mode=True,
         )
-        candidate = json.loads(raw)
+        candidate = LLMClient._extract_json_object(raw)
         if isinstance(candidate, dict) and candidate.get("intent"):
             parsed_intent = candidate
     except Exception:
@@ -1466,20 +1413,12 @@ def copilot_chat(
     if intent == "get_runtime_trend":
         trend = get_run_runtime_trend(adapter)
         safe_trend = _apply_pii_mask(adapter, trend, client)
+        trend_spec = get_prompt("copilot.runtime_trend")
         try:
             answer = client.chat(
                 [
-                    {
-                        "role": "system",
-                        "content": (
-                            "Summarize the IDR runtime telemetry concisely using ONLY the numbers provided. "
-                            "Highlight today's runtime, recent average, trend delta, and slowest stages."
-                        ),
-                    },
-                    {
-                        "role": "user",
-                        "content": f"Telemetry:\n{json.dumps(safe_trend, default=str)}\n\nQuestion: {message}",
-                    },
+                    {"role": "system", "content": trend_spec.system},
+                    {"role": "user", "content": render_runtime_trend_user(safe_trend, message)},
                 ]
             ).strip()
         except Exception:

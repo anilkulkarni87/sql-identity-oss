@@ -64,6 +64,7 @@ from .config_schema import (
 )
 from .llm import LLMClient
 from .profiler import IDRDataProfiler, SafeSchemaProfile, SafeTableProfile
+from .prompts import get_prompt
 from .survivorship import is_registered_survivorship_strategy, list_survivorship_strategies
 
 _SAFE_COL_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
@@ -400,19 +401,7 @@ class AIRuleGenerator:
             batch_payload = evidence["tables"][i : i + self.batch_size]
             batch_fqns = {t.table_fqn for t in batch}
 
-            system_msg = (
-                "You are a Principal MarTech & Identity Resolution Architect. "
-                "Map warehouse tables and columns into an Identity Resolution schema. "
-                "STRICT RULES:\n"
-                "1. Use ONLY exact table names and column names present in the provided profile.\n"
-                "2. Review the deterministic hints (hint_entity_key, hint_watermark, hint_role, hint_identifier_type, hint_is_hashed) "
-                "and confirm or refine them based on column names, stats, and the user's goal.\n"
-                "3. Exclude non-identity lookup/catalog tables (`table_role == REFERENCE_LOOKUP`, include_in_idr=false) that have no person/account identifiers.\n"
-                "4. Use consistent lowercase snake_case semantic identifier types across tables (e.g., email, phone, customer_id, order_id, loyalty, device_id) — NEVER SQL data types like 'string'. When a table's `entity_key` ALSO has a `hint_identifier_type` (e.g., `orders.order_id` linking to `shipments.order_id`), include it in `identifiers` as well as `entity_key`.\n"
-                "5. Within each table map each semantic identifier type once. If several columns qualify, choose the primary column and set needs_review=true. Leave `attributes` as an empty list [] unless you need to rename a specific profile attribute; passive non-key/non-identifier columns are mapped automatically for MASTER_ENTITY and SUB_ENTITY tables (skipped for EVENT_FACT tables to keep golden profiles clean).\n"
-                "6. Set needs_review=true and add concise risks if a key has duplicates/nulls, or if an identifier has high fanout (max_freq >= 5) or high null_rate (> 0.5).\n"
-                "Return JSON strictly matching the schema."
-            )
+            system_msg = get_prompt("config.pass_a").system
             user_msg = (
                 f"User Goal: {goal}\n\n"
                 f"Zero-PII Table Profiles (batch {i // self.batch_size + 1}):\n"
@@ -971,20 +960,7 @@ class AIRuleGenerator:
 
         compact_context = safe_context(compact_context)
 
-        system_msg = (
-            "You are a Principal MarTech & Identity Resolution Architect. "
-            "Synthesize deterministic matching rules, optional fuzzy templates, survivorship rules, and multi-lens views.\n"
-            "STRICT RULES:\n"
-            "1. Only create exact rules for identifier types present in `identifier_type_stats`.\n"
-            "2. Use ONLY canonicalizers from `allowed_canonicalizers` (e.g., EMAIL_STRIP_PLUS if plus_tag_rate >= 0.02 else EMAIL_STANDARD; PHONE_US_10 for US 10-digit phones; ALPHANUMERIC_UPPER for loyalty IDs).\n"
-            "3. Set priority=1 for highest-precision personal identifiers (email, customer_id), lower priority (higher number) for shared ones (phone, device_id).\n"
-            "4. `max_group_size` is an anti-supernode circuit breaker (maximum records across ALL mapped sources allowed to share one identifier value before skipping that hub), NOT row uniqueness! Never set `max_group_size` <= 5; use 25-200 for personal identifiers (email, customer_id, phone) and 200-5000 for broader identifiers.\n"
-            "5. Use ONLY strategies from `allowed_survivorship_strategies` and ONLY real attribute names from `mapped_attributes_and_sources`. Any attributes sharing a `row_group` must use the exact same row-selection strategy (`RECENCY`, `EARLIEST`, `PRIORITY`, `PRIORITY_RECENCY`, `LATEST_FROM_SOURCE`), `source_priority`, and `recency_field`.\n"
-            "6. For `lenses`, `include_types` and `exclude_types` MUST be UPPERCASE identifier types from `identifier_type_stats` (e.g., EMAIL, PHONE, CUSTOMER_ID, LOYALTY) — NEVER table `entity_type`s (like CUSTOMER, ORDER, ADDRESS).\n"
-            "7. Only propose `fuzzy_templates` if name/email attributes exist across sources and the user goal benefits from probabilistic matching; leave empty if strict/deterministic.\n"
-            "8. Provide concise plain-English reasoning, cited evidence metrics, risks, confidence, and needs_review for every item.\n"
-            "Return JSON strictly matching the schema."
-        )
+        system_msg = get_prompt("config.pass_b").system
         user_msg = (
             f"User Goal: {goal}\n\n"
             f"Mapped Sources & Overlap Telemetry:\n{json.dumps(compact_context, indent=2)}"
@@ -1174,13 +1150,20 @@ class AIRuleGenerator:
         out.survivorship = clean_surv
 
         valid_id_types_upper = {t.upper() for t in valid_id_types}
+        ruled_id_types_upper = {
+            k.strip().upper()
+            for item in out.rules
+            for k in item.rule.match_keys
+            if k and k.strip()
+        }
+        allowed_lens_include_upper = ruled_id_types_upper or valid_id_types_upper
         clean_lenses = []
         for ln_item in out.lenses:
             ln_item.lens.id = _sanitize_source_id(ln_item.lens.id, "custom_lens")
             ln_item.lens.include_types = [
                 it.strip().upper()
                 for it in ln_item.lens.include_types
-                if it.strip().upper() in valid_id_types_upper
+                if it.strip().upper() in allowed_lens_include_upper
             ]
             ln_item.lens.exclude_types = [
                 et.strip().upper()

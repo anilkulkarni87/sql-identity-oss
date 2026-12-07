@@ -35,6 +35,7 @@ from .config import (
     validate_config,
     validate_identifier,
 )
+from .prompts import get_prompt
 from .runner import IDRRunner, RunConfig
 from .schema_defs import SYSTEM_TABLES
 from .schema_manager import SchemaManager
@@ -980,15 +981,7 @@ class AIReviewService:
             try:
                 result = client.chat_structured(
                     [
-                        {
-                            "role": "system",
-                            "content": (
-                                "Prioritize the supplied diagnostic actions for human review by real over-merge "
-                                "and coverage impact. Return their IDs highest priority first, and optionally "
-                                "a concise 1-2 sentence zero-PII analysis_note citing only the supplied counts. "
-                                "Never invent numbers or actions. Graph metrics do not prove identity accuracy."
-                            ),
-                        },
+                        {"role": "system", "content": get_prompt("review.prioritize").system},
                         {"role": "user", "content": json.dumps(payload)},
                     ],
                     schema,
