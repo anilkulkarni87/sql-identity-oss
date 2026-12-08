@@ -283,5 +283,55 @@ def test_unknown_lens_in_golden_options_rejected_and_4dialect_provenance_sql():
         assert "__AGGREGATED__" in sql
         assert "_idr_group_grp" in sql
         assert "_idr_frequency_rank_store_id" in sql
+        if dialect == "snowflake":
+            assert "CAST(GET(ARRAY_AGG(" in sql
+            assert "AS VARCHAR) AS winning_source_id" in sql
+            assert "AS TIMESTAMP_NTZ) AS winning_recency_ts" in sql
 
     assert hasattr(ProfileBuilder, "build_profiles")
+
+
+def test_recency_field_resolves_mapped_attribute_across_sources():
+    adapter = DuckDBAdapter(":memory:")
+    try:
+        cfg = _seed_two_source_env(adapter)
+        # Neither raw.crm nor raw.web has a physical column named 'mapped_ts'; map it via attributes.
+        cfg["sources"][0]["attributes"].append({"name": "mapped_ts", "expr": "updated_at"})
+        cfg["sources"][1]["attributes"].append({"name": "mapped_ts", "expr": "updated_at"})
+        cfg["survivorship"] = [
+            {"attribute": "tier", "strategy": "RECENCY", "recency_field": "mapped_ts"},
+        ]
+        apply_config_to_warehouse(adapter, cfg)
+        res = IDRRunner(adapter).run(
+            RunConfig(run_mode="FULL", strict=True, emit_profile_provenance=True, emit_profile_quality=True)
+        )
+        assert res.status == "SUCCESS"
+        assert adapter.query_one("SELECT COUNT(*) FROM idr_out.golden_profile_provenance") >= 1
+        assert (
+            adapter.query_one(
+                "SELECT tier FROM idr_out.golden_profiles WHERE resolved_id = 'crm:c1'"
+            )
+            == "GOLD"
+        )
+    finally:
+        adapter.close()
+
+
+def test_snowflake_golden_profiles_scalar_cast_eliminates_variant():
+    from idr_core.survivorship import build_survivorship_expr
+
+    str_expr = build_survivorship_expr(
+        "first_name",
+        {"strategy": "RECENCY", "_cast_type": "VARCHAR"},
+        dialect="snowflake",
+    )
+    assert str_expr.startswith("CAST(GET(ARRAY_AGG(")
+    assert str_expr.endswith("AS VARCHAR) AS first_name")
+
+    num_expr = build_survivorship_expr(
+        "loyalty_score",
+        {"strategy": "PRIORITY", "source_priority_list": '["ecom", "crm"]', "_cast_type": "DOUBLE"},
+        dialect="snowflake",
+    )
+    assert num_expr.startswith("CAST(GET(ARRAY_AGG(")
+    assert num_expr.endswith("AS DOUBLE) AS loyalty_score")

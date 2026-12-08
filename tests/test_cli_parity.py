@@ -110,8 +110,21 @@ def cli_db_path(tmp_path: Path) -> Path:
 def test_capabilities_manifest_json(capsys):
     rc = main(["capabilities", "--json"])
     assert rc == 0
-    data = json.loads(capsys.readouterr().out)
+    raw = capsys.readouterr().out
+    assert len(raw) < 70000, f"capabilities manifest too verbose ({len(raw)} bytes)"
+    data = json.loads(raw)
     assert "version" in data
+    assert "shared_connection_options" in data
+    assert "config_schema" in data
+    assert {"sources", "rules", "survivorship", "golden_profile_options", "activation_delta"}.issubset(
+        data["config_schema"].keys()
+    )
+    gp_opts = data["config_schema"]["golden_profile_options"]
+    assert "lenses" in gp_opts and "materialize_lens_profiles" not in gp_opts
+    strat_list = data["config_schema"]["survivorship"]["fields"]["strategy"]
+    assert "COALESCE" not in strat_list
+    for expected_strat in ("RECENCY", "PRIORITY", "FREQUENCY"):
+        assert expected_strat in strat_list
     assert isinstance(data.get("agent_workflows"), list) and data["agent_workflows"]
     commands = data["commands"]
     for name in (
@@ -126,6 +139,7 @@ def test_capabilities_manifest_json(capsys):
         "run",
     ):
         assert name in commands, f"Missing '{name}' in capabilities manifest"
+        assert commands[name]["description"], f"Missing description on command '{name}'"
 
 
 def test_discover_tables_and_columns(cli_db_path: Path, capsys):
@@ -243,6 +257,7 @@ def test_run_clusters_profiles_and_runs_parity(cli_db_path: Path, capsys):
     assert rc == 0
     run_detail = json.loads(capsys.readouterr().out)
     assert run_detail["run"]["run_id"] == run_id
+    assert float(run_detail["run"]["duration_seconds"]) > 0
     assert len(run_detail["stages"]) >= 1
 
     rc = main(["runs", "delta", "--run-id", run_id, "-p", "duckdb", "--db", str(cli_db_path), "--json"])
@@ -514,3 +529,181 @@ def test_cli_monkeypatch_get_adapter_compat(monkeypatch, capsys):
     out = json.loads(capsys.readouterr().out)
     assert out["tables"] == ["analytics.users"]
     fake_adapter.close.assert_called_once()
+
+
+def test_init_and_config_json_outputs(tmp_path: Path, capsys):
+    db_file = tmp_path / "json_setup.duckdb"
+    assert main(["init", "-p", "duckdb", "--db", str(db_file), "--reset", "--json"]) == 0
+    init_res = json.loads(capsys.readouterr().out)
+    assert init_res["status"] == "ok"
+    assert init_res["reset"] is True
+
+    cfg_path = tmp_path / "valid.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "sources": [
+                    {
+                        "id": "crm",
+                        "table": "raw_crm",
+                        "entity_key": "id",
+                        "identifiers": [{"type": "EMAIL", "expr": "email"}],
+                    }
+                ],
+                "rules": [{"id": "r1", "type": "EXACT", "match_keys": ["EMAIL"], "priority": 1}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert main(["config", "validate", "-f", str(cfg_path), "--json"]) == 0
+    val_res = json.loads(capsys.readouterr().out)
+    assert val_res["valid"] is True
+
+    assert (
+        main(["config", "apply", "-p", "duckdb", "--db", str(db_file), "-f", str(cfg_path), "--json"])
+        == 0
+    )
+    apply_res = json.loads(capsys.readouterr().out)
+    assert apply_res["status"] == "ok"
+    assert len(apply_res["config_hash"]) >= 8
+
+
+def test_snowflake_connections_toml_discovery(tmp_path: Path):
+    from idr_core.credential_discovery import discover_from_snowflake_config
+
+    (tmp_path / "connections.toml").write_text(
+        """
+default_connection_name = "prod"
+
+[connections.dev]
+account = "dev-acct"
+user = "dev_user"
+warehouse = "DEV_WH"
+
+[connections.prod]
+account = "prod-acct"
+user = "prod_user"
+warehouse = "PROD_WH"
+database = "IDR_DB"
+schema = "PUBLIC"
+role = "SYSADMIN"
+authenticator = "SNOWFLAKE_JWT"
+private_key_file = "/tmp/rsa_key.p8"
+""",
+        encoding="utf-8",
+    )
+    found = discover_from_snowflake_config(tmp_path)
+    assert len(found) == 2
+    assert found[0]["params"]["account"] == "prod-acct"
+    assert found[0]["params"]["role"] == "SYSADMIN"
+    assert found[0]["params"]["authenticator"] == "SNOWFLAKE_JWT"
+    assert found[0]["params"]["private_key_file"] == "/tmp/rsa_key.p8"
+
+
+def test_discover_all_prefers_cli_config_over_dbt(monkeypatch):
+    from idr_core import credential_discovery as cd
+
+    monkeypatch.setattr(cd, "discover_from_env", lambda: [])
+    monkeypatch.setattr(
+        cd,
+        "discover_from_dbt_profiles",
+        lambda: [
+            {
+                "id": "dbt_sf",
+                "source": "dbt_profile",
+                "platform": "snowflake",
+                "name": "dbt Profile: stale",
+                "params": {"account": "stale-acct", "user": "u"},
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        cd,
+        "discover_from_snowflake_config",
+        lambda: [
+            {
+                "id": "cli_sf",
+                "source": "cli_config",
+                "platform": "snowflake",
+                "name": "Snowflake CLI Connection [default]",
+                "params": {"account": "active-acct", "user": "u"},
+            }
+        ],
+    )
+    monkeypatch.setattr(cd, "discover_from_databrickscfg", lambda: [])
+    monkeypatch.setattr(cd, "discover_from_gcloud_adc", lambda: [])
+    monkeypatch.setattr(cd, "discover_local_duckdb_files", lambda: [])
+
+    sf = [c for c in cd.discover_all_connections() if c.get("platform") == "snowflake"]
+    assert len(sf) == 2
+    assert sf[0]["source"] == "cli_config"
+    assert sf[0]["params"]["account"] == "active-acct"
+
+
+def test_bigquery_get_adapter_respects_schema_prefix(monkeypatch):
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    from idr_core.cli import get_adapter
+
+    monkeypatch.setenv("IDR_SCHEMA_PREFIX", "agent_bq_")
+    fake_bq_mod = ModuleType("google.cloud.bigquery")
+    fake_bq_mod.Client = lambda project=None: SimpleNamespace(project=project)
+    fake_gcloud_mod = ModuleType("google.cloud")
+    fake_gcloud_mod.bigquery = fake_bq_mod
+    monkeypatch.setitem(sys.modules, "google.cloud", fake_gcloud_mod)
+    monkeypatch.setitem(sys.modules, "google.cloud.bigquery", fake_bq_mod)
+
+    adapter = get_adapter(
+        SimpleNamespace(
+            platform="bigquery",
+            project="demo-proj",
+            location="US",
+            dataset="idr_out",
+            meta_dataset="idr_meta",
+            work_dataset="idr_work",
+        )
+    )
+    assert adapter.dataset_mapping == {
+        "idr_meta": "agent_bq_idr_meta",
+        "idr_work": "agent_bq_idr_work",
+        "idr_out": "agent_bq_idr_out",
+    }
+
+
+def test_bigquery_activation_delta_and_exclusion_delete_sql():
+    from types import SimpleNamespace
+
+    from idr_core.activation_delta import build_activation_delta_insert_sql
+    from idr_core.adapters.bigquery import BigQueryAdapter
+    from idr_core.stages.base import BaseStage
+
+    delta_sql = build_activation_delta_insert_sql(
+        dialect="bigquery",
+        run_id="r1",
+        lens_id="default",
+        run_mode="FULL",
+        profile_attr_cols=("first_name",),
+        has_backup_membership=False,
+        has_backup_profiles=False,
+    )
+    assert "WHERE 1=0" in delta_sql
+    assert "FROM (SELECT 1 AS _dummy) _empty WHERE 1=0" in delta_sql
+
+    adapter = BigQueryAdapter(
+        SimpleNamespace(project="ga4-134745"),
+        "ga4-134745",
+        "US",
+        dataset_mapping={"idr_meta": "m", "idr_work": "w", "idr_out": "o"},
+    )
+    pred = BaseStage._exclusion_match_predicate(
+        "_excl_tgt.identifier_type", "_excl_tgt.identifier_value_norm"
+    )
+    compiled = adapter._prepare_sql_simple(
+        f"DELETE FROM idr_work.identifiers_delta AS _excl_tgt WHERE {pred}"
+    )
+    assert "identifiers_delta.identifier_type" not in compiled
+    assert "_excl_tgt.identifier_type" in compiled
+
+
+

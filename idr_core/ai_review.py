@@ -355,7 +355,7 @@ class AIReviewService:
             if self.adapter.table_exists(t.fqn):
                 dest = scoped._rewrite_table_fqn(t.fqn)
                 source = _physical(self.adapter, t.fqn)
-                self.adapter.execute(f"DELETE FROM {dest}")
+                self.adapter.execute(f"DELETE FROM {dest} WHERE 1=1")
                 available = {c["name"].lower() for c in self.adapter.get_table_columns(source)}
                 shared = ",".join(c.name for c in t.columns if c.name.lower() in available)
                 self.adapter.execute(f"INSERT INTO {dest} ({shared}) SELECT {shared} FROM {source}")

@@ -117,10 +117,15 @@ class ProfileBuilder:
             source_id_lookup[fqn.replace(".", "_")] = tid
 
         # For each attribute, generate the specific aggregation SQL based on strategy
+        attr_types = getattr(self, "_last_attr_types", None) or {}
         selection_columns = []
         for rule in survivorship_rules:
             col_sql = self._build_column_selection(
-                {**rule, "_prepared_frequency": rule["strategy"] == "FREQUENCY"},
+                {
+                    **rule,
+                    "_prepared_frequency": rule["strategy"] == "FREQUENCY",
+                    "_cast_type": attr_types.get(rule["attribute_name"]),
+                },
                 source_id_lookup=source_id_lookup,
             )
             selection_columns.append(col_sql)
@@ -312,6 +317,7 @@ class ProfileBuilder:
         cast_map, null_type_map = reconcile_attribute_types(
             sources, table_vars, rule_map, self.dialect_name, self.adapter.get_table_columns
         )
+        self._last_attr_types = dict(null_type_map)
 
         for src in sources:
             tid = validate_identifier(str(src["table_id"]), "source_table.table_id")
@@ -354,8 +360,20 @@ class ProfileBuilder:
                         source_columns = {
                             c["name"].lower() for c in self.adapter.get_table_columns(fqn)
                         }
+                    mapped_lower = {
+                        str(k).lower(): str(v).strip()
+                        for k, v in table_vars.get(tid, {}).items()
+                    }
                     if field.lower() in source_columns:
                         expression = f"CAST(src.{field} AS {ts_type})"
+                    elif field.lower() in mapped_lower:
+                        raw_rec = mapped_lower[field.lower()]
+                        if raw_rec.lower() in source_columns:
+                            safe_rec_col = validate_identifier(raw_rec, f"recency_field[{field}]")
+                            expression = f"CAST(src.{safe_rec_col} AS {ts_type})"
+                        else:
+                            safe_rec_expr = validate_sql_expr(raw_rec, f"recency_field[{field}]")
+                            expression = f"CAST(({safe_rec_expr}) AS {ts_type})"
                     elif field.lower() == "record_updated_at":
                         # Legacy exported configs name the engine timestamp alias.
                         expression = (

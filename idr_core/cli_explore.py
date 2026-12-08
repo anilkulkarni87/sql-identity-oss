@@ -587,13 +587,20 @@ def handle_runs(args, get_adapter_fn: Callable[[Any], Any]) -> int:
                 print(f"Run {args.run_id} not found.", file=sys.stderr)
                 return 1
             run_lit = _sql_lit(args.run_id)
+            run_cols = {c["name"].lower() for c in adapter.get_table_columns("idr_out.run_history")}
+            run_dur_expr = (
+                "COALESCE(duration_seconds_precise, duration_seconds)"
+                if "duration_seconds_precise" in run_cols
+                else "duration_seconds"
+            )
             rows = adapter.query(
                 f"""
                 SELECT
                     run_id, run_mode, status,
                     CAST(started_at AS {str_type}) AS started_at,
                     CAST(ended_at AS {str_type}) AS ended_at,
-                    duration_seconds, entities_processed, edges_created,
+                    {run_dur_expr} AS duration_seconds,
+                    entities_processed, edges_created,
                     clusters_impacted, lp_iterations, warnings, error_message
                 FROM idr_out.run_history
                 WHERE run_id = '{run_lit}'
@@ -611,13 +618,22 @@ def handle_runs(args, get_adapter_fn: Callable[[Any], Any]) -> int:
                     pass
             stages: List[Dict[str, Any]] = []
             if adapter.table_exists("idr_out.stage_metrics"):
+                stage_cols = {
+                    c["name"].lower() for c in adapter.get_table_columns("idr_out.stage_metrics")
+                }
+                stage_dur_expr = (
+                    "COALESCE(duration_seconds_precise, duration_seconds)"
+                    if "duration_seconds_precise" in stage_cols
+                    else "duration_seconds"
+                )
                 srows = adapter.query(
                     f"""
                     SELECT
                         stage_name, stage_order,
                         CAST(started_at AS {str_type}) AS started_at,
                         CAST(ended_at AS {str_type}) AS ended_at,
-                        duration_seconds, rows_out
+                        {stage_dur_expr} AS duration_seconds,
+                        rows_out
                     FROM idr_out.stage_metrics
                     WHERE run_id = '{run_lit}'
                     ORDER BY stage_order ASC

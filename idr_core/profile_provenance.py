@@ -249,14 +249,14 @@ def build_provenance_select_sql(
         if rule.get("row_group"):
             grp = validate_identifier(str(rule["row_group"]), "row_group")
             cond = f"_idr_group_{grp} = 1 AND _idr_group_valid_{grp} = 1 AND {attr} IS NOT NULL"
-            win_src = f"MAX(CASE WHEN {cond} THEN source_id ELSE NULL END) AS winning_source_id"
-            win_key = f"MAX(CASE WHEN {cond} THEN source_record_key ELSE NULL END) AS winning_record_key"
-            win_ts = f"MAX(CASE WHEN {cond} THEN CAST({recency_expr} AS {ts_type}) ELSE NULL END) AS winning_recency_ts"
+            win_src = f"CAST(MAX(CASE WHEN {cond} THEN source_id ELSE NULL END) AS {str_type}) AS winning_source_id"
+            win_key = f"CAST(MAX(CASE WHEN {cond} THEN source_record_key ELSE NULL END) AS {str_type}) AS winning_record_key"
+            win_ts = f"CAST(MAX(CASE WHEN {cond} THEN CAST({recency_expr} AS {ts_type}) ELSE NULL END) AS {ts_type}) AS winning_recency_ts"
         elif strategy == "FREQUENCY":
             cond = f"_idr_frequency_rank_{attr} = 1 AND {attr} IS NOT NULL"
-            win_src = f"MAX(CASE WHEN {cond} THEN source_id ELSE NULL END) AS winning_source_id"
-            win_key = f"MAX(CASE WHEN {cond} THEN source_record_key ELSE NULL END) AS winning_record_key"
-            win_ts = f"MAX(CASE WHEN {cond} THEN CAST({recency_expr} AS {ts_type}) ELSE NULL END) AS winning_recency_ts"
+            win_src = f"CAST(MAX(CASE WHEN {cond} THEN source_id ELSE NULL END) AS {str_type}) AS winning_source_id"
+            win_key = f"CAST(MAX(CASE WHEN {cond} THEN source_record_key ELSE NULL END) AS {str_type}) AS winning_record_key"
+            win_ts = f"CAST(MAX(CASE WHEN {cond} THEN CAST({recency_expr} AS {ts_type}) ELSE NULL END) AS {ts_type}) AS winning_recency_ts"
         elif strategy in _ROW_SELECTION_STRATEGIES:
             ordered_rule = {
                 **rule,
@@ -267,10 +267,24 @@ def build_provenance_select_sql(
                 strategy == "PRIORITY_RECENCY" and bool(rule.get("strict_source"))
             )
             win_src = build_ordered_winner_expr(
-                attr, "source_id", "winning_source_id", ordered_rule, dialect, source_id_lookup, strict
+                attr,
+                "source_id",
+                "winning_source_id",
+                ordered_rule,
+                dialect,
+                source_id_lookup,
+                strict,
+                cast_type=str_type,
             )
             win_key = build_ordered_winner_expr(
-                attr, "source_record_key", "winning_record_key", ordered_rule, dialect, source_id_lookup, strict
+                attr,
+                "source_record_key",
+                "winning_record_key",
+                ordered_rule,
+                dialect,
+                source_id_lookup,
+                strict,
+                cast_type=str_type,
             )
             win_ts = build_ordered_winner_expr(
                 attr,
@@ -280,11 +294,12 @@ def build_provenance_select_sql(
                 dialect,
                 source_id_lookup,
                 strict,
+                cast_type=ts_type,
             )
         else:
-            win_src = f"CASE WHEN COUNT({attr}) > 0 THEN '__AGGREGATED__' ELSE CAST(NULL AS {str_type}) END AS winning_source_id"
+            win_src = f"CAST(CASE WHEN COUNT({attr}) > 0 THEN '__AGGREGATED__' ELSE NULL END AS {str_type}) AS winning_source_id"
             win_key = f"CAST(NULL AS {str_type}) AS winning_record_key"
-            win_ts = f"MAX(CASE WHEN {attr} IS NOT NULL THEN CAST({recency_expr} AS {ts_type}) ELSE NULL END) AS winning_recency_ts"
+            win_ts = f"CAST(MAX(CASE WHEN {attr} IS NOT NULL THEN CAST({recency_expr} AS {ts_type}) ELSE NULL END) AS {ts_type}) AS winning_recency_ts"
 
         queries.append(f"""
             SELECT

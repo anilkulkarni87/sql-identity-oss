@@ -591,18 +591,15 @@ class ExtractionStage(BaseStage):
         """)
 
         # Apply exclusions (supports exact/wildcard identifier_type and case-insensitive patterns)
-        try:
-            if self.adapter.table_exists("idr_meta.identifier_exclusion"):
-                excl_delta = self._exclusion_match_predicate(
-                    "idr_work.identifiers_delta.identifier_type",
-                    "idr_work.identifiers_delta.identifier_value_norm",
-                )
-                self.adapter.execute(f"""
-                    DELETE FROM idr_work.identifiers_delta
-                    WHERE {excl_delta}
-                """)
-        except Exception:
-            pass  # Exclusion table may not exist - skip silently
+        if self.adapter.table_exists("idr_meta.identifier_exclusion"):
+            excl_delta = self._exclusion_match_predicate(
+                "_excl_tgt.identifier_type",
+                "_excl_tgt.identifier_value_norm",
+            )
+            self.adapter.execute(f"""
+                DELETE FROM idr_work.identifiers_delta AS _excl_tgt
+                WHERE {excl_delta}
+            """)
 
         # Stage 1b: State-diff pruning for no-watermark tables in INCR mode.
         # Tables without a watermark column are scanned in full (WHERE 1=1) so in-place UPDATEs

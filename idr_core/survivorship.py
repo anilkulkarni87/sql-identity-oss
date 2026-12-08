@@ -86,6 +86,7 @@ def _ordered_value(
     strict_source=False,
     select_expr: Optional[str] = None,
     alias: Optional[str] = None,
+    cast_type: Optional[str] = None,
 ):
     value = attr
     priority = _parse_priority_list(rule)
@@ -103,10 +104,10 @@ def _ordered_value(
     out_alias = alias or attr
     proj = f"CASE WHEN {value} IS NOT NULL THEN {select_expr} ELSE NULL END" if select_expr else value
     if dialect == "bigquery":
-        return f"ARRAY_AGG({proj} IGNORE NULLS ORDER BY {sql_order} LIMIT 1)[SAFE_OFFSET(0)] AS {out_alias}"
-    if dialect == "snowflake":
-        return f"GET(ARRAY_AGG({proj}) WITHIN GROUP (ORDER BY {sql_order}), 0) AS {out_alias}"
-    if dialect in ("duckdb", "databricks"):
+        expr_body = f"ARRAY_AGG({proj} IGNORE NULLS ORDER BY {sql_order} LIMIT 1)[SAFE_OFFSET(0)]"
+    elif dialect == "snowflake":
+        expr_body = f"GET(ARRAY_AGG({proj}) WITHIN GROUP (ORDER BY {sql_order}), 0)"
+    elif dialect in ("duckdb", "databricks"):
         keys = [f"CASE WHEN {value} IS NULL THEN 1 ELSE 0 END AS missing"]
         for i, (expr, desc, timestamp) in enumerate(order):
             key = (
@@ -119,11 +120,15 @@ def _ordered_value(
             packed = ", ".join(
                 part.rsplit(" AS ", 1)[1] + ":=" + part.rsplit(" AS ", 1)[0] for part in keys
             )
-            return f"arg_min({proj}, STRUCT_PACK({packed})) AS {out_alias}"
-        return f"MIN_BY({proj}, STRUCT({', '.join(keys)})) AS {out_alias}"
-    return (
-        f"(ARRAY_AGG({proj} ORDER BY {sql_order}) FILTER (WHERE {value} IS NOT NULL))[1] AS {out_alias}"
-    )
+            expr_body = f"arg_min({proj}, STRUCT_PACK({packed}))"
+        else:
+            expr_body = f"MIN_BY({proj}, STRUCT({', '.join(keys)}))"
+    else:
+        expr_body = f"(ARRAY_AGG({proj} ORDER BY {sql_order}) FILTER (WHERE {value} IS NOT NULL))[1]"
+    effective_cast = cast_type or (rule.get("_cast_type") if dialect == "snowflake" else None)
+    if effective_cast:
+        return f"CAST({expr_body} AS {effective_cast}) AS {out_alias}"
+    return f"{expr_body} AS {out_alias}"
 
 
 def build_ordered_winner_expr(
@@ -134,6 +139,7 @@ def build_ordered_winner_expr(
     dialect: str,
     source_id_lookup: Dict[str, str],
     strict_source: bool = False,
+    cast_type: Optional[str] = None,
 ) -> str:
     """Return a SQL expression selecting `select_expr` from the exact winning survivorship row for `attr`."""
     return _ordered_value(
@@ -144,6 +150,7 @@ def build_ordered_winner_expr(
         strict_source=strict_source,
         select_expr=select_expr,
         alias=alias,
+        cast_type=cast_type,
     )
 
 

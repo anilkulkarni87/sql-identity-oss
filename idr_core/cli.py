@@ -67,6 +67,11 @@ Examples:
     run_parser.add_argument(
         "--work-dataset", default="idr_work", help="BigQuery work dataset (default: idr_work)"
     )
+    run_parser.add_argument(
+        "--connection",
+        default=None,
+        help="Optional named local connection/profile (e.g. ~/.snowflake/connections.toml or ~/.databrickscfg)",
+    )
     run_parser.add_argument("--config", help="YAML configuration file")
     run_parser.add_argument(
         "--mode",
@@ -159,6 +164,7 @@ Examples:
 
     validate_parser = config_subparsers.add_parser("validate", help="Validate config file")
     validate_parser.add_argument("--file", "-f", required=True, help="Config file path")
+    validate_parser.add_argument("--json", action="store_true", dest="json_output", help="Emit JSON output")
 
     generate_parser = config_subparsers.add_parser("generate", help="Generate SQL from config")
     generate_parser.add_argument("--file", "-f", required=True, help="Config file path")
@@ -229,12 +235,18 @@ Examples:
     init_parser.add_argument("--dataset", default="idr_out", help="BigQuery output dataset")
     init_parser.add_argument("--meta-dataset", default="idr_meta", help="BigQuery metadata dataset")
     init_parser.add_argument("--work-dataset", default="idr_work", help="BigQuery work dataset")
+    init_parser.add_argument(
+        "--connection",
+        default=None,
+        help="Optional named local connection/profile (e.g. ~/.snowflake/connections.toml or ~/.databrickscfg)",
+    )
     init_parser.add_argument("--reset", action="store_true", help="Drop and recreate tables")
     init_parser.add_argument(
         "--no-default-exclusions",
         action="store_true",
         help="Skip seeding the default toxic identifier exclusion pack",
     )
+    init_parser.add_argument("--json", action="store_true", dest="json_output", help="Emit JSON output")
 
     # === idr privacy ===
     privacy_parser = subparsers.add_parser(
@@ -285,9 +297,15 @@ Examples:
             "--meta-dataset", default="idr_meta", help="BigQuery metadata dataset"
         )
         sub_p.add_argument("--work-dataset", default="idr_work", help="BigQuery work dataset")
+        sub_p.add_argument(
+            "--connection",
+            default=None,
+            help="Optional named local connection/profile (e.g. ~/.snowflake/connections.toml or ~/.databrickscfg)",
+        )
 
     apply_parser = config_subparsers.add_parser("apply", help="Apply config to metadata tables")
     apply_parser.add_argument("--file", "-f", required=True, help="Config file path")
+    apply_parser.add_argument("--json", action="store_true", dest="json_output", help="Emit JSON output")
     _add_connection_args(apply_parser, include_dataset=True)
 
     history_parser = config_subparsers.add_parser(
@@ -411,6 +429,7 @@ Examples:
     bootstrap_parser.add_argument(
         "--apply", action="store_true", help="Immediately apply the generated configuration to idr_meta.* tables"
     )
+    bootstrap_parser.add_argument("--json", action="store_true", dest="json_output", help="Emit JSON output")
 
     # === idr doctor ===
     doctor_parser = subparsers.add_parser(
@@ -843,19 +862,43 @@ def get_adapter(args):
         return DuckDBAdapter(db_path)
 
     elif args.platform == "bigquery":
-        if not args.project:
-            raise ValueError("--project required for BigQuery")
+        project = (
+            getattr(args, "project", None)
+            or os.environ.get("IDR_PROJECT")
+            or os.environ.get("GOOGLE_CLOUD_PROJECT")
+        )
+        if not project:
+            try:
+                from idr_core.credential_discovery import discover_all
+
+                for conn_info in discover_all():
+                    if conn_info.get("platform") == "bigquery" and (conn_info.get("params") or {}).get("project"):
+                        project = conn_info["params"]["project"]
+                        break
+            except Exception:
+                pass
+        if not project:
+            raise ValueError("--project required for BigQuery (or set IDR_PROJECT / GOOGLE_CLOUD_PROJECT)")
         from google.cloud import bigquery
 
         from idr_core.adapters.bigquery import BigQueryAdapter
 
-        client = bigquery.Client(project=args.project)
+        client = bigquery.Client(project=project)
         dataset_mapping = {
-            "idr_out": args.dataset,
-            "idr_meta": args.meta_dataset,
-            "idr_work": args.work_dataset,
+            k: v
+            for k, v in (
+                ("idr_out", getattr(args, "dataset", None)),
+                ("idr_meta", getattr(args, "meta_dataset", None)),
+                ("idr_work", getattr(args, "work_dataset", None)),
+            )
+            if v and v != k
         }
-        return BigQueryAdapter(client, args.project, args.location, dataset_mapping=dataset_mapping)
+        return BigQueryAdapter(
+            client,
+            project,
+            getattr(args, "location", None) or "US",
+            dataset_mapping=dataset_mapping,
+        )
 
     elif args.platform == "snowflake":
         msg_stream = sys.stderr if getattr(args, "json_output", False) else sys.stdout
@@ -873,10 +916,38 @@ def get_adapter(args):
             from idr_core.adapters.snowflake import SnowflakeAdapter
             from idr_core.connection_manager import build_snowflake_connect_kwargs
 
-            conn = snowflake.connector.connect(**build_snowflake_connect_kwargs({}))
+            sf_params: Dict[str, Any] = {}
+            if not (os.environ.get("SNOWFLAKE_ACCOUNT") and os.environ.get("SNOWFLAKE_USER")):
+                try:
+                    from idr_core.credential_discovery import discover_all
+
+                    preferred_conn = (
+                        getattr(args, "connection", None)
+                        or os.environ.get("IDR_SNOWFLAKE_CONNECTION")
+                        or os.environ.get("SNOWFLAKE_DEFAULT_CONNECTION_NAME")
+                        or ""
+                    ).strip().lower()
+                    sf_conns = [c for c in discover_all() if c.get("platform") == "snowflake"]
+                    chosen = None
+                    if preferred_conn:
+                        for c in sf_conns:
+                            if preferred_conn in str(c.get("name", "")).lower() or str(c.get("id", "")).endswith(f"_{preferred_conn}"):
+                                chosen = c
+                                break
+                    if chosen is None:
+                        cli_sf = [c for c in sf_conns if c.get("source") == "cli_config"]
+                        chosen = cli_sf[0] if cli_sf else (sf_conns[0] if sf_conns else None)
+                    if chosen:
+                        sf_params = dict(chosen.get("params") or {})
+                        print(f"Using discovered Snowflake credentials: {chosen.get('name')}", file=msg_stream)
+                except Exception:
+                    pass
+
+            conn = snowflake.connector.connect(**build_snowflake_connect_kwargs(sf_params))
             return SnowflakeAdapter(conn)
 
     elif args.platform == "databricks":
+        msg_stream = sys.stderr if getattr(args, "json_output", False) else sys.stdout
         try:
             from databricks import sql
 
@@ -895,9 +966,18 @@ def get_adapter(args):
             if not (host and http_path and (token or (client_id and client_secret))):
                 from idr_core.credential_discovery import discover_all
 
-                for conn_info in discover_all():
-                    if conn_info.get("platform") != "databricks":
-                        continue
+                pref_dbx = (
+                    getattr(args, "connection", None)
+                    or os.environ.get("DATABRICKS_CONFIG_PROFILE")
+                    or ""
+                ).strip().lower()
+                dbx_candidates = [c for c in discover_all() if c.get("platform") == "databricks"]
+                if pref_dbx:
+                    dbx_candidates = sorted(
+                        dbx_candidates,
+                        key=lambda c: 0 if pref_dbx in str(c.get("name", "")).lower() else 1,
+                    )
+                for conn_info in dbx_candidates:
                     p = conn_info.get("params", {})
                     if p.get("server_hostname") and p.get("http_path") and (
                         p.get("access_token") or (p.get("client_id") and p.get("client_secret"))
@@ -907,7 +987,7 @@ def get_adapter(args):
                         http_path = http_path or p["http_path"]
                         token = token or p.get("access_token")
                         catalog = catalog or p.get("catalog")
-                        print(f"Using discovered credentials: {conn_info.get('name')}")
+                        print(f"Using discovered credentials: {conn_info.get('name')}", file=msg_stream)
                         break
 
             if not (host and http_path and (token or (client_id and client_secret) or (discovered_params.get("client_id") and discovered_params.get("client_secret")))):
@@ -917,7 +997,7 @@ def get_adapter(args):
                 )
 
             dbx_kwargs, resolved_catalog = build_databricks_connect_kwargs(discovered_params)
-            print(f"Connecting to Databricks ({dbx_kwargs['server_hostname']})...")
+            print(f"Connecting to Databricks ({dbx_kwargs['server_hostname']})...", file=msg_stream)
             conn = sql.connect(**dbx_kwargs)
             adapter = DatabricksAdapter(conn, catalog=resolved_catalog)
             adapter._conn_config = dict(discovered_params or {})
@@ -934,24 +1014,46 @@ def get_adapter(args):
 
 def handle_init(args) -> int:
     """Handle init command."""
+    import json
+
     from idr_core.schema_manager import SchemaManager
 
+    is_json = bool(getattr(args, "json_output", False))
     try:
         adapter = get_adapter(args)
     except Exception as e:
-        print(f"Error creating adapter: {e}")
+        if is_json:
+            print(json.dumps({"status": "error", "error": str(e)}))
+        else:
+            print(f"Error creating adapter: {e}")
         return 1
 
     try:
-        print("Initializing metadata tables...")
         manager = SchemaManager(adapter)
         seed_defaults = not getattr(args, "no_default_exclusions", False)
-        manager.initialize(reset=args.reset, seed_default_exclusions=seed_defaults)
-
-        print("✅ Metadata tables initialized.")
+        if is_json:
+            with contextlib.redirect_stdout(sys.stderr):
+                manager.initialize(reset=args.reset, seed_default_exclusions=seed_defaults)
+            print(
+                json.dumps(
+                    {
+                        "status": "ok",
+                        "reset": bool(args.reset),
+                        "seed_default_exclusions": seed_defaults,
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            print("Initializing metadata tables...")
+            manager.initialize(reset=args.reset, seed_default_exclusions=seed_defaults)
+            print("✅ Metadata tables initialized.")
         return 0
     except Exception as e:
-        print(f"❌ Initialization failed: {e}")
+        if is_json:
+            print(json.dumps({"status": "error", "error": str(e)}))
+        else:
+            print(f"❌ Initialization failed: {e}")
         return 1
     finally:
         adapter.close()
@@ -1014,12 +1116,26 @@ def handle_config(args) -> int:
     )
 
     if args.config_cmd == "validate":
+        import json
+
+        is_json = bool(getattr(args, "json_output", False))
         try:
             load_config(args.file)
-            print(f"✅ Configuration valid: {args.file}")
+            if is_json:
+                print(json.dumps({"status": "ok", "valid": True, "file": args.file}, indent=2))
+            else:
+                print(f"✅ Configuration valid: {args.file}")
             return 0
         except Exception as e:
-            print(f"❌ Configuration invalid: {e}")
+            if is_json:
+                print(
+                    json.dumps(
+                        {"status": "error", "valid": False, "file": args.file, "error": str(e)},
+                        indent=2,
+                    )
+                )
+            else:
+                print(f"❌ Configuration invalid: {e}")
             return 1
 
     if args.config_cmd == "generate":
@@ -1037,19 +1153,40 @@ def handle_config(args) -> int:
             return 1
 
     if args.config_cmd == "apply":
+        import json
+
+        is_json = bool(getattr(args, "json_output", False))
         adapter = None
         try:
             adapter = get_adapter(args)
-            print(f"Applying configuration from {args.file}...")
             config = load_config(args.file)
-            res = apply_config_to_warehouse(adapter, config, record_snapshot=True)
-            print(
-                f"✅ Configuration applied ({res['batches_executed']} batches executed, "
-                f"snapshot={res['config_hash'][:10]})."
-            )
+            if is_json:
+                with contextlib.redirect_stdout(sys.stderr):
+                    res = apply_config_to_warehouse(adapter, config, record_snapshot=True)
+                print(
+                    json.dumps(
+                        {
+                            "status": "ok",
+                            "file": args.file,
+                            "batches_executed": res["batches_executed"],
+                            "config_hash": res["config_hash"],
+                        },
+                        indent=2,
+                    )
+                )
+            else:
+                print(f"Applying configuration from {args.file}...")
+                res = apply_config_to_warehouse(adapter, config, record_snapshot=True)
+                print(
+                    f"✅ Configuration applied ({res['batches_executed']} batches executed, "
+                    f"snapshot={res['config_hash'][:10]})."
+                )
             return 0
         except Exception as e:
-            print(f"❌ Failed to apply configuration: {e}")
+            if is_json:
+                print(json.dumps({"status": "error", "file": args.file, "error": str(e)}, indent=2))
+            else:
+                print(f"❌ Failed to apply configuration: {e}")
             return 1
         finally:
             if adapter is not None:
@@ -1503,49 +1640,75 @@ def handle_doctor(args) -> int:
 
 def handle_bootstrap(args) -> int:
     """Execute autonomous dataset profiling and YAML manifest generation."""
-    adapter = get_adapter(args)
-    from idr_core.bootstrap import AutoBootstrapper
+    import json
 
-    print("=" * 70)
-    print("⚡  SQL Identity Resolution — Autonomous Bootstrapper")
-    print("=" * 70)
-
-    schema = getattr(args, "schema", None)
-    tables_arg = getattr(args, "tables", None)
-    candidate_tables = [t.strip() for t in tables_arg.split(",")] if tables_arg else None
-
-    target_display = f"schema/dataset '{schema}'" if schema else "warehouse catalog"
-    print(f"Profiling {target_display} via {getattr(adapter, 'dialect', 'warehouse').upper()}...")
-
-    bootstrapper = AutoBootstrapper(adapter)
-    res = bootstrapper.bootstrap(
-        schema=schema,
-        candidate_tables=candidate_tables,
-        sample_size=getattr(args, "sample_size", 500),
-        output_path=getattr(args, "output", "idr_config.yaml"),
-        apply_to_warehouse=getattr(args, "apply", False),
-    )
-
-    if res["status"] != "SUCCESS":
-        print(f"\n❌ Bootstrap halted: {res.get('message', res['status'])}")
+    is_json = bool(getattr(args, "json_output", False))
+    try:
+        adapter = get_adapter(args)
+    except Exception as e:
+        if is_json:
+            print(json.dumps({"status": "error", "error": str(e)}))
+        else:
+            print(f"Error creating adapter: {e}")
         return 1
 
-    print(f"\n✓ Scanned {res['tables_scanned']} candidate tables")
-    print(f"✓ Configured {res['sources_configured']} source tables with detected customer identifiers")
-    print(f"✓ Synthesized {res['rules_generated']} deterministic matching rules")
-    print(f"✓ Generated {res['survivorship_rules']} attribute survivorship rules")
-    if res.get("exclusions_discovered"):
-        print(f"✓ Discovered {res['exclusions_discovered']} high-frequency poison-pill exclusions")
+    try:
+        from idr_core.bootstrap import AutoBootstrapper
 
-    print(f"\n📁 Manifest written to: {res['output_path']}")
-    if res.get("applied_to_warehouse"):
-        print("🚀 Successfully applied configuration directly to idr_meta.* tables!")
-    elif res.get("apply_error"):
-        print(f"⚠️  Failed to apply to warehouse: {res['apply_error']}")
-    else:
-        print("💡 Next step: Run 'idr run --dry-run' to preview cluster resolutions.")
+        schema = getattr(args, "schema", None)
+        tables_arg = getattr(args, "tables", None)
+        candidate_tables = [t.strip() for t in tables_arg.split(",")] if tables_arg else None
+        bootstrapper = AutoBootstrapper(adapter)
 
-    return 0
+        if is_json:
+            with contextlib.redirect_stdout(sys.stderr):
+                res = bootstrapper.bootstrap(
+                    schema=schema,
+                    candidate_tables=candidate_tables,
+                    sample_size=getattr(args, "sample_size", 500),
+                    output_path=getattr(args, "output", "idr_config.yaml"),
+                    apply_to_warehouse=getattr(args, "apply", False),
+                )
+            print(json.dumps(res, indent=2, default=str))
+            return 0 if res.get("status") == "SUCCESS" else 1
+
+        print("=" * 70)
+        print("⚡  SQL Identity Resolution — Autonomous Bootstrapper")
+        print("=" * 70)
+
+        target_display = f"schema/dataset '{schema}'" if schema else "warehouse catalog"
+        print(f"Profiling {target_display} via {getattr(adapter, 'dialect', 'warehouse').upper()}...")
+
+        res = bootstrapper.bootstrap(
+            schema=schema,
+            candidate_tables=candidate_tables,
+            sample_size=getattr(args, "sample_size", 500),
+            output_path=getattr(args, "output", "idr_config.yaml"),
+            apply_to_warehouse=getattr(args, "apply", False),
+        )
+
+        if res["status"] != "SUCCESS":
+            print(f"\n❌ Bootstrap halted: {res.get('message', res['status'])}")
+            return 1
+
+        print(f"\n✓ Scanned {res['tables_scanned']} candidate tables")
+        print(f"✓ Configured {res['sources_configured']} source tables with detected customer identifiers")
+        print(f"✓ Synthesized {res['rules_generated']} deterministic matching rules")
+        print(f"✓ Generated {res['survivorship_rules']} attribute survivorship rules")
+        if res.get("exclusions_discovered"):
+            print(f"✓ Discovered {res['exclusions_discovered']} high-frequency poison-pill exclusions")
+
+        print(f"\n📁 Manifest written to: {res['output_path']}")
+        if res.get("applied_to_warehouse"):
+            print("🚀 Successfully applied configuration directly to idr_meta.* tables!")
+        elif res.get("apply_error"):
+            print(f"⚠️  Failed to apply to warehouse: {res['apply_error']}")
+        else:
+            print("💡 Next step: Run 'idr run --dry-run' to preview cluster resolutions.")
+
+        return 0
+    finally:
+        adapter.close()
 
 
 def handle_evaluate(args) -> int:

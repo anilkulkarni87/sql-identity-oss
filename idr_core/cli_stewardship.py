@@ -499,23 +499,51 @@ def handle_lenses(args, get_adapter_fn: Optional[Callable[[Any], Any]] = None) -
         adapter.close()
 
 
-def _introspect_parser(parser_obj: argparse.ArgumentParser) -> Dict[str, Any]:
+_CONNECTION_DESTS = {
+    "platform",
+    "db",
+    "project",
+    "location",
+    "dataset",
+    "meta_dataset",
+    "work_dataset",
+    "connection",
+}
+
+
+def _introspect_parser(
+    parser_obj: argparse.ArgumentParser,
+    strip_connection_flags: bool = False,
+    command_help: str = "",
+) -> Dict[str, Any]:
     """Recursively extract CLI flags and subcommands from an argparse ArgumentParser."""
     options = []
     subcommands: Dict[str, Any] = {}
     positionals = []
+    uses_connection_options = False
     for action in parser_obj._actions:
         if isinstance(action, argparse._HelpAction):
             continue
         if isinstance(action, argparse._SubParsersAction):
+            help_map = {
+                ca.dest: (ca.help or "") for ca in getattr(action, "_choices_actions", [])
+            }
             for name, sub_p in action.choices.items():
-                subcommands[name] = _introspect_parser(sub_p)
+                subcommands[name] = _introspect_parser(
+                    sub_p,
+                    strip_connection_flags=strip_connection_flags,
+                    command_help=help_map.get(name, ""),
+                )
+            continue
+        if strip_connection_flags and action.dest in _CONNECTION_DESTS:
+            uses_connection_options = True
             continue
         entry: Dict[str, Any] = {
             "dest": action.dest,
             "help": action.help or "",
-            "required": bool(getattr(action, "required", False)),
         }
+        if getattr(action, "required", False):
+            entry["required"] = True
         if action.choices is not None:
             entry["choices"] = list(action.choices)
         if action.default is not argparse.SUPPRESS and action.default is not None:
@@ -525,7 +553,9 @@ def _introspect_parser(parser_obj: argparse.ArgumentParser) -> Dict[str, Any]:
             options.append(entry)
         else:
             positionals.append(entry)
-    out: Dict[str, Any] = {"description": parser_obj.description or ""}
+    out: Dict[str, Any] = {"description": command_help or parser_obj.description or ""}
+    if uses_connection_options:
+        out["uses_connection_options"] = True
     if positionals:
         out["arguments"] = positionals
     if options:
@@ -535,24 +565,112 @@ def _introspect_parser(parser_obj: argparse.ArgumentParser) -> Dict[str, Any]:
     return out
 
 
+_CONFIG_SCHEMA_REFERENCE: Dict[str, Any] = {
+    "sources": {
+        "description": "List of source tables mapped to entities and identifiers.",
+        "fields": {
+            "id": "Short unique SQL identifier (e.g. crm, ecom, orders)",
+            "table": "Warehouse table FQN (e.g. main.raw_crm or RAW.CUSTOMERS)",
+            "entity_type": "PRIMARY | EVENT (events link clusters without acting as primary profiles)",
+            "entity_kind": "Optional domain isolation label (default: person)",
+            "entity_key": "Unique row identifier SQL expression",
+            "watermark_column": "Timestamp/monotonic column for INCR mode",
+            "identifiers": "[{type: EMAIL|PHONE|..., expr: <sql_expr>, issuer: <optional_scope>}]",
+            "attributes": "[{name: <golden_attr_name>, expr: <sql_expr>}]",
+        },
+    },
+    "rules": {
+        "description": "Deterministic exact matching rules.",
+        "fields": {
+            "id": "Unique rule ID (e.g. r_email)",
+            "type": "EXACT",
+            "match_keys": "List of uppercase identifier types (e.g. ['EMAIL'])",
+            "canonicalize": "EMAIL_STANDARD | PHONE_DIGITS | LOWERCASE | UPPERCASE | NONE",
+            "max_group_size": "Integer supernode cap (default: 10000)",
+            "priority": "Integer evaluation order (1 = highest)",
+        },
+    },
+    "fuzzy_rules": {
+        "description": "Optional approximate matching rules.",
+        "fields": {
+            "id": "Unique rule ID",
+            "name": "Rule label",
+            "blocking_key": "SQL blocking key expression",
+            "score_expr": "Similarity expression normalized to [0.0, 1.0]",
+            "threshold": "Float cutoff in [0.0, 1.0]",
+            "priority": "Integer priority",
+        },
+    },
+    "survivorship": {
+        "description": "Golden profile survivorship strategies per attribute.",
+        "fields": {
+            "attribute": "Target golden attribute name matching sources[].attributes[].name",
+            "strategy": "RECENCY | FREQUENCY | PRIORITY | COALESCE",
+            "recency_field": "Timestamp column/attribute when strategy is RECENCY",
+            "source_priority": "Ordered list of source IDs when strategy is PRIORITY",
+        },
+    },
+    "golden_profile_options": {
+        "emit_provenance": "bool (default false) -> materialize idr_out.golden_profile_provenance",
+        "emit_quality": "bool (default false) -> materialize idr_out.golden_profile_quality",
+        "lenses": "list[str] (default []) -> materialize idr_out.golden_profiles_<lens> for listed lens IDs",
+    },
+    "activation_delta": {
+        "enabled": "bool (default false) -> emit idr_out.identity_activation_delta",
+        "seed_initial_full": "bool (default false) -> emit NEW rows on initial FULL run",
+        "include_lenses": "bool (default false)",
+        "retention_days": "int (default 30)",
+    },
+    "lenses": "[{id, include_types, exclude_types, source_filter, max_group_size}]",
+}
+
+
+def _build_config_schema_reference() -> Dict[str, Any]:
+    from idr_core.survivorship import list_survivorship_strategies
+
+    strategies_str = " | ".join(list_survivorship_strategies())
+    schema = {k: (dict(v) if isinstance(v, dict) else v) for k, v in _CONFIG_SCHEMA_REFERENCE.items()}
+    schema["survivorship"] = {
+        "description": "Golden profile survivorship strategies per attribute.",
+        "fields": {
+            "attribute": "Target golden attribute name matching sources[].attributes[].name",
+            "strategy": strategies_str,
+            "recency_field": "Timestamp column/attribute when strategy is RECENCY",
+            "source_priority": "Ordered list of source IDs when strategy is PRIORITY",
+        },
+    }
+    return schema
+
+
 def handle_capabilities(args, parser: argparse.ArgumentParser) -> int:
     """Emit structured CLI capability manifest for autonomous agents and operators."""
     from idr_core import __version__
 
-    tree = _introspect_parser(parser)
+    tree = _introspect_parser(parser, strip_connection_flags=True)
     payload = {
         "version": __version__,
+        "shared_connection_options": [
+            {"flags": ["--platform", "-p"], "choices": ["duckdb", "bigquery", "snowflake", "databricks"]},
+            {"flags": ["--db"], "help": "DuckDB database path"},
+            {"flags": ["--project"], "help": "GCP project ID (BigQuery)"},
+            {"flags": ["--location"], "default": "US", "help": "BigQuery location"},
+            {"flags": ["--dataset"], "default": "idr_out", "help": "Output schema/dataset"},
+            {"flags": ["--meta-dataset"], "default": "idr_meta", "help": "Metadata schema/dataset"},
+            {"flags": ["--work-dataset"], "default": "idr_work", "help": "Work schema/dataset"},
+            {"flags": ["--connection"], "help": "Optional named local connection/profile"},
+        ],
+        "config_schema": _build_config_schema_reference(),
         "commands": tree.get("subcommands", {}),
         "agent_workflows": [
             {
                 "name": "bootstrap_and_run",
                 "steps": [
-                    "idr init -p <platform> ...",
+                    "idr init --json -p <platform> ...",
                     "idr discover tables --json -p <platform> ...",
                     "idr discover columns <table> --json -p <platform> ...",
-                    "idr ai generate-config -p <platform> ... -o idr_config.yaml",
+                    "idr config validate -f idr_config.yaml --json",
                     "idr run --config idr_config.yaml --dry-run --json -p <platform> ...",
-                    "idr config apply --file idr_config.yaml -p <platform> ...",
+                    "idr config apply --file idr_config.yaml --json -p <platform> ...",
                     "idr run --mode FULL --emit-profile-provenance --emit-profile-quality --json -p <platform> ...",
                 ],
             },
@@ -580,5 +698,5 @@ def handle_capabilities(args, parser: argparse.ArgumentParser) -> int:
             subs = list((meta.get("subcommands") or {}).keys())
             sub_str = f" [{', '.join(subs)}]" if subs else ""
             print(f"  - idr {cmd_name}{sub_str}")
-        print("\nRun `idr capabilities --json` for full option schemas and agent workflows.")
+        print("\nRun `idr capabilities --json` for full option schemas, YAML config_schema, and agent workflows.")
     return 0

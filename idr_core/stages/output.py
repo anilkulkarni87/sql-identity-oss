@@ -592,11 +592,11 @@ class OutputStage(BaseStage):
                     """)
                 if self.adapter.table_exists("idr_meta.identifier_exclusion"):
                     excl_edge = self._exclusion_match_predicate(
-                        "idr_out.identity_edges_current.identifier_type",
-                        "idr_out.identity_edges_current.identifier_value_norm",
+                        "_excl_tgt.identifier_type",
+                        "_excl_tgt.identifier_value_norm",
                     )
                     self.adapter.execute(f"""
-                        DELETE FROM idr_out.identity_edges_current
+                        DELETE FROM idr_out.identity_edges_current AS _excl_tgt
                         WHERE {excl_edge}
                     """)
 
@@ -651,11 +651,11 @@ class OutputStage(BaseStage):
                         """)
                     if self.adapter.table_exists("idr_meta.identifier_exclusion"):
                         excl_id = self._exclusion_match_predicate(
-                            "idr_out.identity_identifiers_current.identifier_type",
-                            "idr_out.identity_identifiers_current.identifier_value_norm",
+                            "_excl_tgt.identifier_type",
+                            "_excl_tgt.identifier_value_norm",
                         )
                         self.adapter.execute(f"""
-                            DELETE FROM idr_out.identity_identifiers_current
+                            DELETE FROM idr_out.identity_identifiers_current AS _excl_tgt
                             WHERE {excl_id}
                         """)
                 self.upsert(
