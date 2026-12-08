@@ -460,6 +460,7 @@ Examples:
         ("profile-preview", "Validate profiles without scanning or explicitly preview bounded complete clusters; no AI call"),
         ("compare", "Compare one rule or lens change on frozen preview inputs"),
         ("purge-reviews", "Purge this CLI owner's saved reviews and retained inputs"),
+        ("eval", "Run offline prompt contract checks or opt-in --live model benchmarks"),
     ]:
         p = ai_subparsers.add_parser(sub_name, help=sub_help)
         p.add_argument("--provider", help="ollama | openai | anthropic | gemini | openai_compatible")
@@ -550,6 +551,10 @@ Examples:
                 action="store_true",
                 help="Skip live warehouse SQL dry-parse verification",
             )
+        elif sub_name == "eval":
+            from .prompt_eval import register_ai_eval_args
+
+            register_ai_eval_args(p, _add_connection_args)
 
     # === idr explain ===
     explain_parser = subparsers.add_parser("explain", help="Explain why an identity cluster merged using AI")
@@ -1575,6 +1580,11 @@ def handle_ai(args) -> int:
             return 1
         finally:
             adapter.close()
+
+    if args.ai_cmd == "eval":
+        from .prompt_eval import run_cli_ai_eval
+
+        return run_cli_ai_eval(args, get_adapter, _build_llm_client_from_args)
 
     if args.ai_cmd == "test":
         client = _build_llm_client_from_args(args)

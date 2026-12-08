@@ -82,3 +82,6 @@ benchmarks/data/
 frontier_model.md
 Tasks.md
 patent_private/
+
+setup_snowflake_key.sh
+keys/
