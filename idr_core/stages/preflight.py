@@ -62,6 +62,7 @@ class PreflightStage(BaseStage):
         # Validate identifier mappings reference real columns and check cross-table coverage
         self._validate_identifier_columns()
         self._validate_identifier_mapping_coverage(len(sources))
+        self._validate_attribute_mapping_coverage()
         return len(sources)
 
     def _validate_identifier_columns(self) -> None:
@@ -144,6 +145,40 @@ class PreflightStage(BaseStage):
         except Exception as e:
             self.logger.warning(
                 f"Skipped identifier mapping coverage check: {e}",
+                extra={"run_id": self.run_id},
+            )
+
+    def _validate_attribute_mapping_coverage(self) -> None:
+        """Warn when mapped source attributes lack an active survivorship rule."""
+        try:
+            mappings = self.adapter.query("""
+                SELECT DISTINCT am.attribute_name, am.table_id
+                FROM idr_meta.entity_attribute_mapping am
+                JOIN idr_meta.source_table st ON am.table_id = st.table_id
+                WHERE st.is_active = TRUE
+            """)
+            if not mappings:
+                return
+            active_rules = self.adapter.query(
+                "SELECT DISTINCT attribute_name FROM idr_meta.survivorship_rule WHERE is_active = TRUE"
+            )
+            active_attrs = {str(r["attribute_name"]) for r in (active_rules or [])}
+            by_attr: dict[str, list[str]] = {}
+            for row in mappings:
+                by_attr.setdefault(str(row["attribute_name"]), []).append(str(row["table_id"]))
+            for attr in sorted(by_attr):
+                if attr not in active_attrs:
+                    tables = sorted(by_attr[attr])
+                    msg = (
+                        f"Attribute '{attr}' is mapped on {len(tables)} source table(s) "
+                        f"({', '.join(tables)}) but has no active rule in idr_meta.survivorship_rule — "
+                        "it will be excluded from idr_out.golden_profiles."
+                    )
+                    self._warnings.append(msg)
+                    self.logger.warning(msg, extra={"run_id": self.run_id})
+        except Exception as e:
+            self.logger.warning(
+                f"Skipped attribute mapping coverage check: {e}",
                 extra={"run_id": self.run_id},
             )
 

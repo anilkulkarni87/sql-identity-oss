@@ -334,7 +334,7 @@ def config_to_sql(
         }
         statements.append(generate_upsert("idr_meta.survivorship_rule", ["attribute_name"], data))
 
-    for extension in ("evaluation", "grouped_outputs", "activation_delta"):
+    for extension in ("evaluation", "grouped_outputs", "activation_delta", "golden_profile_options"):
         if config.get(extension):
             statements.append(
                 generate_upsert(

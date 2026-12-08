@@ -1,5 +1,6 @@
 import GroupedOutputEditor from '../../components/GroupedOutputEditor'
 import ActivationDeltaEditor from '../../components/ActivationDeltaEditor'
+import GoldenProfileOptionsEditor from '../../components/GoldenProfileOptionsEditor'
 import { useState, useEffect, useRef } from 'react';
 import { Layers, ArrowUp, ArrowDown, Zap, Clock, Hash, Search, AlertTriangle, X } from "lucide-react";
 import { IDRConfig, SurvivorshipRule, TableColumn } from '../../types';
@@ -559,6 +560,7 @@ export default function StepSurvivorship({ config, onChange, onNext, onBack }: S
             </div>
 
             <GroupedOutputEditor config={config} onChange={next => onChange?.(next)} />
+            <GoldenProfileOptionsEditor config={config} onChange={next => onChange?.(next)} />
             <ActivationDeltaEditor config={config} onChange={next => onChange?.(next)} />
 
             <div className="flex justify-between pt-3 border-t border-line">

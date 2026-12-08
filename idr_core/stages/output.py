@@ -369,12 +369,16 @@ class OutputStage(BaseStage):
                 + ") affected_ids"
             )
         from ..grouped_outputs import definitions_from_warehouse
+        from ..profile_provenance import resolve_golden_profile_options
+
+        gp_opts = resolve_golden_profile_options(self.adapter)
         grouped = ["grouped_"+d.id for d in definitions_from_warehouse(self.adapter)]
-        for tbl in (*_CURRENT_OUTPUT_TABLES, "golden_profiles", *grouped):
+        extra_gp = ["golden_profile_provenance", "golden_profile_quality", *(f"golden_profiles_{lid}" for lid in gp_opts.lenses)]
+        for tbl in (*_CURRENT_OUTPUT_TABLES, "golden_profiles", *extra_gp, *grouped):
             exists = bool(self.adapter.table_exists(f"idr_out.{tbl}"))
             if exists:
                 predicate = ""
-                if self.config and self.config.run_mode == "INCR" and (tbl == "golden_profiles" or tbl.startswith("grouped_")):
+                if self.config and self.config.run_mode == "INCR" and (tbl in ("golden_profiles", "golden_profile_provenance", "golden_profile_quality") or tbl.startswith("grouped_")):
                     predicate = " WHERE resolved_id IN (SELECT resolved_id FROM idr_work.output_affected_profile_ids)"
                     self._partial_profile_backups.add(tbl)
                 self.adapter.execute(f"CREATE OR REPLACE TABLE idr_work._backup_{tbl} AS SELECT * FROM idr_out.{tbl}{predicate}")
@@ -404,7 +408,7 @@ class OutputStage(BaseStage):
                         self.adapter.execute(f"DELETE FROM idr_out.{tbl} WHERE resolved_id IN (SELECT resolved_id FROM idr_work.output_affected_profile_ids)")
                         self.adapter.execute(f"INSERT INTO idr_out.{tbl} SELECT * FROM idr_work._backup_{tbl}")
                         continue
-                    if tbl == "golden_profiles" or tbl.startswith("grouped_"):
+                    if tbl == "golden_profiles" or tbl.startswith(("grouped_", "golden_profile")):
                         self.adapter.execute(f"CREATE OR REPLACE TABLE idr_out.{tbl} AS SELECT * FROM idr_work._backup_{tbl}")
                         continue
                     # Preserve table DDL constraints (e.g., DuckDB/Postgres PRIMARY KEY) while restoring rows.
@@ -773,10 +777,22 @@ class OutputStage(BaseStage):
 
             # 4. Build Unified Profiles (Golden Record) BEFORE advancing watermarks so
             # a failed profile build does not advance watermarks and skip entities on retry.
+            from ..profile_provenance import resolve_golden_profile_options
+
+            gp_opts = resolve_golden_profile_options(
+                self.adapter,
+                getattr(self.config, "emit_profile_provenance", None) if self.config else None,
+                getattr(self.config, "emit_profile_quality", None) if self.config else None,
+            )
             try:
                 builder = ProfileBuilder(self.adapter)
                 run_mode = self.config.run_mode if self.config else "FULL"
-                builder.build_profiles(self.run_id, run_mode=run_mode)
+                builder.build_profiles(
+                    self.run_id,
+                    run_mode=run_mode,
+                    emit_provenance=gp_opts.emit_provenance,
+                    emit_quality=gp_opts.emit_quality,
+                )
             except Exception as e:
                 self.logger.error(f"Profile generation failed: {e}", extra={"run_id": self.run_id})
                 self._warnings.append(f"Profile generation failed: {str(e)}")
@@ -794,6 +810,12 @@ class OutputStage(BaseStage):
                 self.materialize_lens_output(lid)
                 self.adapter.execute(f"DROP TABLE IF EXISTS {cache}")
                 published_lenses.append(lid)
+                if lid in gp_opts.lenses:
+                    builder.build_profiles(
+                        self.run_id, run_mode="FULL", target_table=f"idr_out.golden_profiles_{lid}",
+                        membership_table="idr_out.identity_lens_membership_current",
+                        clusters_table="idr_out.identity_lens_clusters_current", lens_id=lid,
+                    )
 
             # Opt-in activation changelog (0.0s overhead when disabled)
             from ..activation_delta import materialize_activation_delta

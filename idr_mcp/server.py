@@ -304,12 +304,20 @@ def get_golden_profile(resolved_id: str) -> Dict[str, Any]:
             elif k == "run_id":
                 attributes[k] = v
 
-        return {
+        from idr_core.profile_provenance import fetch_profile_provenance_and_quality
+
+        prov, quality = fetch_profile_provenance_and_quality(adapter, resolved_id, mask_fn=mask_value)
+        out = {
             "resolved_id": resolved_id,
             "run_id": profile.get("run_id"),
             "attributes": attributes,
             "pii_access_level": "masked" if should_mask_pii() else "full",
         }
+        if prov is not None:
+            out["provenance"] = prov
+        if quality is not None:
+            out["quality"] = quality
+        return out
     except Exception as e:
         return {
             "error": f"Failed to query golden profiles: {str(e)}. Ensure the 'golden_profiles' model has been built."
