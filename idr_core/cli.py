@@ -6,14 +6,13 @@ across all supported platforms.
 """
 
 import argparse
+import contextlib
+import logging
 import os
 import sys
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import Any, Dict, Optional
 
 from idr_core.logger_utils import configure_logging
-
-if TYPE_CHECKING:
-    from idr_core.llm import LLMClient
 
 
 def main(args: Optional[list] = None) -> int:
@@ -134,6 +133,24 @@ Examples:
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Emit or suppress idr_out.edge_evidence audit rows for this run (opt-in; default: false)",
+    )
+    run_parser.add_argument(
+        "--emit-profile-provenance",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Emit or suppress idr_out.golden_profile_provenance rows for this run (opt-in)",
+    )
+    run_parser.add_argument(
+        "--emit-profile-quality",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Emit or suppress idr_out.golden_profile_quality rows for this run (opt-in)",
+    )
+    run_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="Emit machine-readable JSON run summary",
     )
 
     # === idr config ===
@@ -289,6 +306,13 @@ Examples:
         help="Snapshot config_hash (or unique prefix) to restore; defaults to the previous saved version",
     )
     _add_connection_args(rollback_parser, include_dataset=True)
+
+    config_export_parser = config_subparsers.add_parser(
+        "export", help="Export active warehouse metadata config as YAML or JSON"
+    )
+    config_export_parser.add_argument("--output", "-o", default=None, help="Optional output file path")
+    config_export_parser.add_argument("--json", action="store_true", dest="json_output", help="Emit JSON output")
+    _add_connection_args(config_export_parser, include_dataset=True)
 
     # === idr serve ===
     serve_parser = subparsers.add_parser("serve", help="Start API & UI server")
@@ -588,6 +612,7 @@ Examples:
     lenses_subparsers = lenses_parser.add_subparsers(dest="lenses_cmd")
 
     lenses_list_p = lenses_subparsers.add_parser("list", help="List configured identity lenses")
+    lenses_list_p.add_argument("--json", action="store_true", dest="json_output", help="Emit JSON output")
     _add_connection_args(lenses_list_p, include_dataset=True)
 
     lenses_diff_p = lenses_subparsers.add_parser(
@@ -596,10 +621,48 @@ Examples:
     lenses_diff_p.add_argument("lens_a", help="First lens ID (or 'default')")
     lenses_diff_p.add_argument("lens_b", help="Second lens ID (or 'default')")
     lenses_diff_p.add_argument("--limit", type=int, default=25, help="Max differing clusters to show")
+    lenses_diff_p.add_argument("--json", action="store_true", dest="json_output", help="Emit JSON output")
     _add_connection_args(lenses_diff_p, include_dataset=True)
+
+    # === Agent & UI-parity commands ===
+    discover_parser = subparsers.add_parser("discover", help="Discover warehouse tables and column schemas")
+    clusters_parser = subparsers.add_parser("clusters", help="List, search, and inspect resolved clusters")
+    profiles_parser = subparsers.add_parser("profiles", help="Inspect golden profiles, provenance, and quality")
+    overrides_parser = subparsers.add_parser("overrides", help="Manage manual stewardship overrides")
+    exclusions_parser = subparsers.add_parser("exclusions", help="Manage toxic identifier exclusions")
+    runs_parser = subparsers.add_parser("runs", help="Inspect run history, stage metrics, and activation delta")
+    subparsers.add_parser("capabilities", help="Emit structured CLI capability manifest for autonomous agents")
+
+    from idr_core.cli_explore import register_explore_subparsers
+    from idr_core.cli_stewardship import register_stewardship_subparsers
+
+    register_explore_subparsers(
+        {
+            "discover": discover_parser,
+            "clusters": clusters_parser,
+            "profiles": profiles_parser,
+            "runs": runs_parser,
+        },
+        _add_connection_args,
+    )
+    register_stewardship_subparsers(
+        {
+            "overrides": overrides_parser,
+            "exclusions": exclusions_parser,
+            "capabilities": subparsers.choices["capabilities"],
+        },
+        lenses_subparsers,
+        _add_connection_args,
+    )
 
     # Parse arguments
     parsed_args = parser.parse_args(args)
+
+    if getattr(parsed_args, "json_output", False):
+        # Keep machine-readable stdout strictly JSON by sending logs to stderr.
+        for handler in logging.getLogger().handlers:
+            if isinstance(handler, logging.StreamHandler) and handler.stream is sys.stdout:
+                handler.setStream(sys.stderr)
 
     if not parsed_args.command:
         parser.print_help()
@@ -677,6 +740,59 @@ Examples:
             return 0
         return handle_lenses(parsed_args)
 
+    if parsed_args.command == "discover":
+        if not getattr(parsed_args, "discover_cmd", None):
+            discover_parser.print_help()
+            return 0
+        from idr_core.cli_explore import handle_discover
+
+        return handle_discover(parsed_args, get_adapter)
+
+    if parsed_args.command == "clusters":
+        if not getattr(parsed_args, "clusters_cmd", None):
+            clusters_parser.print_help()
+            return 0
+        from idr_core.cli_explore import handle_clusters
+
+        return handle_clusters(parsed_args, get_adapter)
+
+    if parsed_args.command == "profiles":
+        if not getattr(parsed_args, "profiles_cmd", None):
+            profiles_parser.print_help()
+            return 0
+        from idr_core.cli_explore import handle_profiles
+
+        return handle_profiles(parsed_args, get_adapter)
+
+    if parsed_args.command == "runs":
+        if not getattr(parsed_args, "runs_cmd", None):
+            runs_parser.print_help()
+            return 0
+        from idr_core.cli_explore import handle_runs
+
+        return handle_runs(parsed_args, get_adapter)
+
+    if parsed_args.command == "overrides":
+        if not getattr(parsed_args, "overrides_cmd", None):
+            overrides_parser.print_help()
+            return 0
+        from idr_core.cli_stewardship import handle_overrides
+
+        return handle_overrides(parsed_args, get_adapter)
+
+    if parsed_args.command == "exclusions":
+        if not getattr(parsed_args, "exclusions_cmd", None):
+            exclusions_parser.print_help()
+            return 0
+        from idr_core.cli_stewardship import handle_exclusions
+
+        return handle_exclusions(parsed_args, get_adapter)
+
+    if parsed_args.command == "capabilities":
+        from idr_core.cli_stewardship import handle_capabilities
+
+        return handle_capabilities(parsed_args, parser)
+
     return 0
 
 
@@ -742,7 +858,8 @@ def get_adapter(args):
         return BigQueryAdapter(client, args.project, args.location, dataset_mapping=dataset_mapping)
 
     elif args.platform == "snowflake":
-        print("Connecting to Snowflake...")
+        msg_stream = sys.stderr if getattr(args, "json_output", False) else sys.stdout
+        print("Connecting to Snowflake...", file=msg_stream)
         try:
             from snowflake.snowpark import Session
 
@@ -1002,6 +1119,11 @@ def handle_config(args) -> int:
             if adapter is not None:
                 adapter.close()
 
+    if args.config_cmd == "export":
+        from idr_core.cli_stewardship import handle_config_export
+
+        return handle_config_export(args, get_adapter)
+
     if args.config_cmd == "export-dbt":
         return handle_dbt_export(args)
 
@@ -1051,59 +1173,89 @@ def handle_run(args) -> int:
         return 1
 
     ephemeral_dry_run = False
+    is_json = bool(getattr(args, "json_output", False))
     try:
-        runner = IDRRunner(adapter)
-        run_mode = "INCR" if str(args.mode).upper() == "INCREMENTAL" else str(args.mode).upper()
+        with contextlib.redirect_stdout(sys.stderr) if is_json else contextlib.nullcontext():
+            runner = IDRRunner(adapter)
+            run_mode = "INCR" if str(args.mode).upper() == "INCREMENTAL" else str(args.mode).upper()
 
-        # Apply YAML config if provided: ephemeral & rolled back on --dry-run, persisted otherwise
-        if args.config:
-            config_data = load_config(args.config)
-            if args.dry_run:
-                ephemeral_dry_run = True
-            else:
-                apply_config_to_warehouse(adapter, config_data, record_snapshot=True)
+            # Apply YAML config if provided: ephemeral & rolled back on --dry-run, persisted otherwise
+            if args.config:
+                config_data = load_config(args.config)
+                if args.dry_run:
+                    ephemeral_dry_run = True
+                else:
+                    apply_config_to_warehouse(adapter, config_data, record_snapshot=True)
 
-        config = RunConfig(
-            run_mode=run_mode,
-            max_iters=args.max_iters,
-            dry_run=args.dry_run,
-            strict=getattr(args, "strict", False),
-            max_group_size=getattr(args, "max_group_size", None),
-            max_moved_entities_pct=getattr(args, "max_moved_pct", None),
-            max_cluster_delta_pct=getattr(args, "max_cluster_delta_pct", None),
-            lens=getattr(args, "lens", None),
-            skip_lenses=getattr(args, "skip_lenses", False),
-            emit_activation_delta=getattr(args, "activation_delta", None),
-            generate_evidence=getattr(args, "generate_evidence", None),
-        )
-        dry_summary = None
-        if args.dry_run:
-            from types import SimpleNamespace
-
-            from idr_core.ai_review import AIReviewService
-            from idr_core.config import sql_to_config
-            draft_cfg = config_data if args.config else sql_to_config(adapter)
-            options = dict(run_mode=config.run_mode, max_iters=config.max_iters, strict=config.strict,
-                           max_group_size=config.max_group_size, lens=config.lens or "default")
-            truth = {"ground_truth_table": args.ground_truth_table} if getattr(args, "ground_truth_table", None) else None
-            if getattr(args, "evaluation_config", None):
-                import json
-                with open(args.evaluation_config) as label_file:
-                    truth = json.load(label_file)
-            preview = AIReviewService(adapter).preview(draft_cfg, options, ground_truth=truth)
-            result = SimpleNamespace(**{k:v for k,v in preview.items() if k not in ("review", "draft_hash", "dry_run_summary")})
-            dry_summary = preview["dry_run_summary"]
-        else:
-            result = runner.run(config)
-
-        if args.dry_run and dry_summary is None and result.status == "DRY_RUN_COMPLETE":
-            dry_summary = compute_dry_run_summary(
-                adapter,
-                result.run_id,
-                run_mode,
-                edges_created=result.edges_created,
-                clusters_impacted=result.clusters_impacted,
+            config = RunConfig(
+                run_mode=run_mode,
+                max_iters=args.max_iters,
+                dry_run=args.dry_run,
+                strict=getattr(args, "strict", False),
+                max_group_size=getattr(args, "max_group_size", None),
+                max_moved_entities_pct=getattr(args, "max_moved_pct", None),
+                max_cluster_delta_pct=getattr(args, "max_cluster_delta_pct", None),
+                lens=getattr(args, "lens", None),
+                skip_lenses=getattr(args, "skip_lenses", False),
+                emit_activation_delta=getattr(args, "activation_delta", None),
+                generate_evidence=getattr(args, "generate_evidence", None),
+                emit_profile_provenance=getattr(args, "emit_profile_provenance", None),
+                emit_profile_quality=getattr(args, "emit_profile_quality", None),
             )
+            dry_summary = None
+            if args.dry_run:
+                from types import SimpleNamespace
+
+                from idr_core.ai_review import AIReviewService
+                from idr_core.config import sql_to_config
+                draft_cfg = config_data if args.config else sql_to_config(adapter)
+                options = dict(run_mode=config.run_mode, max_iters=config.max_iters, strict=config.strict,
+                               max_group_size=config.max_group_size, lens=config.lens or "default")
+                truth = {"ground_truth_table": args.ground_truth_table} if getattr(args, "ground_truth_table", None) else None
+                if getattr(args, "evaluation_config", None):
+                    import json
+                    with open(args.evaluation_config) as label_file:
+                        truth = json.load(label_file)
+                preview = AIReviewService(adapter).preview(draft_cfg, options, ground_truth=truth)
+                result = SimpleNamespace(**{k:v for k,v in preview.items() if k not in ("review", "draft_hash", "dry_run_summary")})
+                dry_summary = preview["dry_run_summary"]
+            else:
+                result = runner.run(config)
+
+            if args.dry_run and dry_summary is None and result.status == "DRY_RUN_COMPLETE":
+                dry_summary = compute_dry_run_summary(
+                    adapter,
+                    result.run_id,
+                    run_mode,
+                    edges_created=result.edges_created,
+                    clusters_impacted=result.clusters_impacted,
+                )
+
+            critique = None
+            if getattr(args, "critique", False) and args.dry_run and result.status == "DRY_RUN_COMPLETE":
+                from idr_core.ai_review import AIReviewService
+
+                critique = AIReviewService(adapter).get(result.run_id)
+
+        if is_json:
+            import json
+
+            run_payload = {
+                "run_id": result.run_id,
+                "status": result.status,
+                "entities_processed": result.entities_processed,
+                "edges_created": result.edges_created,
+                "clusters_impacted": result.clusters_impacted,
+                "duration_seconds": result.duration_seconds,
+                "warnings": list(getattr(result, "warnings", None) or []),
+                "error": getattr(result, "error", None),
+                "activation_delta_summary": getattr(result, "activation_delta_summary", None) or {},
+                "dry_run_summary": dry_summary,
+            }
+            if critique is not None:
+                run_payload["critique"] = critique
+            print(json.dumps(run_payload, indent=2, default=str))
+            return 0 if ("SUCCESS" in result.status or result.status == "DRY_RUN_COMPLETE") else 1
 
         # Print summary
         print(f"\n{'=' * 60}")
@@ -1147,9 +1299,7 @@ def handle_run(args) -> int:
             print(f"  Error:           {result.error}")
         print(f"{'=' * 60}\n")
 
-        if getattr(args, "critique", False) and args.dry_run and result.status == "DRY_RUN_COMPLETE":
-            from idr_core.ai_review import AIReviewService
-            critique = AIReviewService(adapter).get(result.run_id)
+        if critique is not None:
             tel = critique.get("telemetry") or {}
             print(f"{'=' * 60}")
             print(
@@ -1498,341 +1648,13 @@ def handle_plugins_list() -> int:
     return 0
 
 
-def _build_llm_client_from_args(args, adapter=None) -> "LLMClient":
-    from idr_core.llm import LLMClient, LLMConfig
-    from idr_core.warehouse_ai import is_cloud_warehouse_dialect, validate_provider_for_dialect
-
-    dialect = getattr(adapter, "dialect", None) if adapter is not None else None
-    cfg = LLMConfig.from_env()
-    explicit_prov = getattr(args, "provider", None)
-    if explicit_prov:
-        err = validate_provider_for_dialect(explicit_prov, dialect)
-        if err:
-            raise ValueError(err)
-        cfg.provider = explicit_prov
-    elif is_cloud_warehouse_dialect(dialect) and (
-        not cfg.is_enabled or cfg.provider.strip().lower() != "warehouse"
-    ):
-        cfg.provider = "warehouse"
-        cfg.api_key = None
-        cfg.base_url = None
-    elif not cfg.is_enabled:
-        cfg.provider = "ollama"
-    if getattr(args, "model", None):
-        cfg.model = args.model
-    if getattr(args, "base_url", None):
-        cfg.base_url = args.base_url
-    if getattr(args, "api_key", None):
-        cfg.api_key = args.api_key
-    if getattr(args, "mask_pii", False):
-        cfg.mask_pii = True
-    elif getattr(args, "no_mask_pii", False):
-        cfg.mask_pii = False
-    return LLMClient(cfg, adapter=adapter)
-
-
-def handle_ai(args) -> int:
-    """Handle `idr ai test|models|ask` commands."""
-    from idr_core.ai_assistant import ask_identity_graph, test_llm_connection
-    from idr_core.llm import list_ollama_models
-
-    if args.ai_cmd == "models":
-        models = list_ollama_models(getattr(args, "base_url", None))
-        if not models:
-            print("No local Ollama models found (is `ollama serve` running on localhost:11434?).")
-            return 1
-        print(f"Local Ollama Models ({len(models)}):")
-        for m in models:
-            print(f"  - {m}")
-        return 0
-
-    if args.ai_cmd in ("review", "compare", "purge-reviews", "profile-preview"):
-        import json
-
-        from .ai_review import AIReviewService
-        from .config import load_config
-        adapter = get_adapter(args)
-        try:
-            service = AIReviewService(adapter)
-            if args.ai_cmd == "profile-preview":
-                from .ai_config import draft_hash
-                from .profile_preview import ProfilePreviewOptions, preview_profiles
-                cfg = load_config(args.config)
-                options = ProfilePreviewOptions(mode=args.preview_mode, attributes=[v.strip() for v in args.attributes.split(',') if v.strip()],
-                    grouped_outputs=[v.strip() for v in args.grouped_outputs.split(',') if v.strip()],
-                    max_clusters=args.max_clusters, max_members=args.max_members, timeout_seconds=args.timeout_seconds,
-                    max_bytes_billed=args.max_bytes_billed,
-                    allow_unknown_scan_cost=args.allow_source_scan, allow_full_population=args.allow_full_population)
-                result = preview_profiles(service, cfg, args.run_id, draft_hash(cfg), args.lens, options)
-                print(json.dumps(result, indent=2, default=str))
-                return 0 if result['status'] in ('complete','validated') else 1
-            if args.ai_cmd == "purge-reviews":
-                print(json.dumps({"purged": service.purge(all_owned=True, limit=100)}))
-            elif args.ai_cmd == "review":
-                print(json.dumps(service.get(args.run_id), indent=2))
-            else:
-                cfg = load_config(args.config)
-                patch = service._patch(cfg, args.action, args.target, json.loads(args.value))
-                print(json.dumps(service.compare(args.run_id, cfg, patch, args.lens), indent=2))
-            return 0
-        except ValueError as exc:
-            print(str(exc), file=sys.stderr)
-            return 1
-        finally:
-            adapter.close()
-
-    if args.ai_cmd == "eval":
-        from .prompt_eval import run_cli_ai_eval
-
-        return run_cli_ai_eval(args, get_adapter, _build_llm_client_from_args)
-
-    if args.ai_cmd == "test":
-        client = _build_llm_client_from_args(args)
-        res = test_llm_connection(client)
-        print(
-            f"✓ Connected to {res['provider']} ({res['model']}) in {res['latency_ms']}ms "
-            f"[local={res['is_local']}, pii_masking={res['mask_pii']}]"
-        )
-        return 0
-
-    if args.ai_cmd == "ask":
-        adapter = get_adapter(args)
-        client = _build_llm_client_from_args(args, adapter=adapter)
-        res = ask_identity_graph(adapter, args.question, client=client)
-        print(f"[{res['provider']}:{res['model']} | pii_masked={res['pii_masked']}]\n")
-        print(res["answer"])
-        return 0
-
-    if args.ai_cmd == "generate-config":
-        import json
-
-        from idr_core.bootstrap import AutoBootstrapper
-        from idr_core.config import load_config
-        from idr_core.rule_generator import AIRuleGenerator, render_config_yaml_with_reasoning
-
-        adapter = get_adapter(args)
-        client = _build_llm_client_from_args(args, adapter=adapter)
-        current = load_config(args.current_config) if args.current_config else {}
-        tables_arg = getattr(args, "tables", None)
-        if args.rules_only and current:
-            tables = [source["table"] for source in current.get("sources", [])]
-        elif tables_arg:
-            tables = [t.strip() for t in tables_arg.split(",") if t.strip()]
-        else:
-            tables = AutoBootstrapper(adapter)._discover_tables(getattr(args, "schema", None))
-
-        if not tables:
-            print("❌ No candidate tables found. Pass --tables schema.table1,schema.table2 explicitly.")
-            return 1
-
-        print("=" * 72)
-        print("⚡ SQL Identity Resolution — AI Rule & Config Generator (Zero-PII · Beta)")
-        print("=" * 72)
-        print(f"Tables ({len(tables)}): {', '.join(tables)}")
-        print(f"Model:  {client.config.provider}:{client.config.resolved_model(dialect=adapter.dialect)}")
-
-        from idr_core.ai_config import AIConfigContext
-        ctx = AIConfigContext.model_validate(current.get("ai_assistance") or {})
-        ctx.grain = args.grain or ctx.grain
-        ctx.event_policy = args.event_policy or ctx.event_policy
-        ctx.system_of_record = args.system_of_record or ctx.system_of_record
-        ctx.fuzzy = args.allow_fuzzy if args.allow_fuzzy is not None else ctx.fuzzy
-        if args.allow_match is not None:
-            ctx.allowed_matching_identifiers = [k.strip() for k in args.allow_match.split(',') if k.strip()]
-        if args.rules_only and not current:
-            print("--rules-only requires --current-config", file=sys.stderr)
-            adapter.close()
-            return 1
-
-        def _cli_progress(evt: dict) -> None:
-            print(f"  [{evt.get('step', '?')}/{evt.get('total_steps', 5)}] {evt.get('message', '')}", flush=True)
-
-        plan = AIRuleGenerator(adapter, client=client).generate(
-            tables=tables,
-            goal=getattr(args, "goal", ""), context=ctx, current_config=current, mode="rules" if args.rules_only else "config",
-            sample_size=getattr(args, "sample_size", 2000),
-            verify_sql=not getattr(args, "no_verify_sql", False),
-            on_progress=_cli_progress,
-        )
-
-        yaml_text = render_config_yaml_with_reasoning(plan)
-        out_path = getattr(args, "output", "idr_config.yaml")
-        if plan.validation_report.valid:
-            with open(out_path, "w", encoding="utf-8") as f:
-                f.write(yaml_text)
-
-        reasoning_out = getattr(args, "reasoning_out", None)
-        if reasoning_out:
-            with open(reasoning_out, "w", encoding="utf-8") as f:
-                json.dump(plan.model_dump(), f, indent=2, default=str)
-
-        cfg = plan.suggested_config or {}
-        print(f"\n✓ Mode: {plan.generation_mode} | Validated: {plan.validation_report.valid} | SQL Verified: {plan.validation_report.sql_verified}")
-        print(f"✓ Sources: {len(cfg.get('sources') or [])} | Rules: {len(cfg.get('rules') or [])} | Survivorship: {len(cfg.get('survivorship') or [])} | Lenses: {len(cfg.get('lenses') or [])}")
-
-        overlaps = (plan.profile_summary or {}).get("cross_table_overlaps") or []
-        if overlaps:
-            print("\nCross-Table Key Overlaps Detected:")
-            for ov in overlaps[:8]:
-                print(
-                    f"  • {ov['table_a']}.{ov['column_a']} ↔ {ov['table_b']}.{ov['column_b']} "
-                    f"[{ov['identifier_type']}]: {ov['overlap_a_in_b']:.0%} / {ov['overlap_b_in_a']:.0%}"
-                )
-
-        if plan.explanations.rules:
-            print("\nProposed Rules & Reasoning:")
-            for item in plan.explanations.rules:
-                flag = " ⚠ NEEDS REVIEW" if item.needs_review else ""
-                print(f"  • {item.target} ({item.confidence}{flag}): {item.summary}")
-                for r in item.risks:
-                    print(f"      Risk: {r}")
-
-        if plan.validation_report.warnings:
-            print("\nWarnings:")
-            for w in plan.validation_report.warnings:
-                print(f"  ! {w}")
-
-        adapter.close()
-        if not plan.validation_report.valid:
-            print("Invalid proposal; no usable config file written.", file=sys.stderr)
-            for error in plan.validation_report.errors:
-                print(error, file=sys.stderr)
-            return 1
-        print(f"\n📁 Config written to: {out_path}")
-        if reasoning_out:
-            print(f"📄 Reasoning report written to: {reasoning_out}")
-        print(f"💡 Next step: Review {out_path}, then run `idr config apply --config {out_path}`.")
-        return 0 if plan.validation_report.valid else 1
-
-    return 0
-
-
-def handle_explain(args) -> int:
-    """Handle `idr explain <resolved_id>`."""
-    from idr_core.ai_assistant import explain_cluster_with_ai
-
-    adapter = get_adapter(args)
-    client = _build_llm_client_from_args(args, adapter=adapter)
-    res = explain_cluster_with_ai(
-        adapter,
-        args.resolved_id,
-        client=client,
-        custom_prompt=getattr(args, "prompt", None),
-    )
-    print(f"Cluster {res['resolved_id']} ({res['provider']}:{res['model']} | pii_masked={res['pii_masked']})")
-    print("-" * 60)
-    print(res["explanation"])
-    return 0
-
-
-def handle_triage(args) -> int:
-    """Handle `idr triage`."""
-    import json
-
-    from idr_core.ai_assistant import triage_with_ai
-
-    adapter = get_adapter(args)
-    client = _build_llm_client_from_args(args, adapter=adapter)
-    res = triage_with_ai(
-        adapter,
-        client=client,
-        max_confidence=getattr(args, "max_confidence", 0.75),
-        limit=getattr(args, "limit", 8),
-        escalate_provider=getattr(args, "escalate_provider", None),
-        escalate_model=getattr(args, "escalate_model", None),
-        escalation_threshold=getattr(args, "escalation_threshold", 0.80),
-        min_subject_fanout=getattr(args, "min_subject_fanout", 4),
-    )
-    if getattr(args, "json_output", False):
-        print(json.dumps(res, default=str, indent=2))
-        return 0
-
-    tier2_info = (
-        f" -> Tier-2 {res.get('escalate_provider')}:{res.get('escalate_model')}"
-        if res.get("escalate_model")
-        else ""
-    )
-    print(
-        f"3-Tier AI Triage ({res.get('provider', 'n/a')}:{res.get('model', 'n/a')}"
-        f"{tier2_info} | pii_masked={res['pii_masked']})"
-    )
-    funnel = res.get("cascade_summary") or {}
-    if funnel:
-        print(
-            f"  Tier 0 (SQL, $0) : {funnel.get('total_multi_entity_clusters', 0):,} multi-entity clusters -> "
-            f"{funnel.get('tier0_auto_passed', 0):,} auto-passed ({funnel.get('sql_filter_savings_pct', 0)}%) | "
-            f"{funnel.get('tier0_flagged', 0):,} flagged"
-        )
-        print(
-            f"  Tier 1 (LLM)     : {funnel.get('tier1_reviewed', 0):,} judged | "
-            f"Tier 2 escalated: {funnel.get('tier2_escalated', 0):,}"
-        )
-    print("-" * 72)
-    proposals = res.get("proposals", [])
-    if not proposals:
-        print(res.get("message", "No proposals."))
-        return 0
-    for p in proposals:
-        tier = str(p.get("judge_tier") or "tier1").upper()
-        jconf = p.get("judge_confidence")
-        conf_str = f" conf={jconf:.2f}" if isinstance(jconf, (int, float)) else ""
-        fanout = p.get("subject_fanout")
-        fanout_str = f" fanout={fanout}" if fanout is not None else ""
-        print(
-            f"- {p.get('resolved_id')}: [{p.get('action')}] ({tier}{conf_str}{fanout_str}) {p.get('reason')}"
-        )
-    return 0
-
-
-def handle_lenses(args) -> int:
-    """Handle `idr lenses list|diff` commands."""
-    from idr_core.config import compute_lens_diff, sql_to_config
-
-    try:
-        adapter = get_adapter(args)
-    except Exception as e:
-        print(f"Error creating adapter: {e}")
-        return 1
-
-    try:
-        if args.lenses_cmd == "list":
-            cfg = sql_to_config(adapter)
-            lenses = cfg.get("lenses") or []
-            if not lenses:
-                print("No active lenses configured in idr_meta.lens_definition.")
-                return 0
-            print(f"Configured Identity Lenses ({len(lenses)}):")
-            for ldef in lenses:
-                inc = ", ".join(ldef.get("include_types") or ["*"])
-                exc = ", ".join(ldef.get("exclude_types") or []) or "none"
-                src = ", ".join(ldef.get("source_filter") or ["*"])
-                print(f"  - {ldef['id']}: include=[{inc}] exclude=[{exc}] sources=[{src}]")
-            return 0
-
-        if args.lenses_cmd == "diff":
-            diff = compute_lens_diff(adapter, args.lens_a, args.lens_b, limit=getattr(args, "limit", 25))
-            print(f"\n{'=' * 60}")
-            print(f"  Lens Boundary Diff: {diff['lens_a']} vs {diff['lens_b']}")
-            print(f"{'=' * 60}")
-            print(f"  {diff['lens_a']} clusters:   {diff['lens_a_clusters']:,}")
-            print(f"  {diff['lens_b']} clusters:   {diff['lens_b_clusters']:,}")
-            print(f"  Entities compared:   {diff['entities_compared']:,}")
-            print(f"  Merged in {diff['lens_b']} only: {len(diff['merged_in_b_only'])} cluster(s)")
-            for row in diff["merged_in_b_only"][:10]:
-                print(
-                    f"    - {row['resolved_b']}: combines {row['distinct_a_clusters']} {diff['lens_a']} clusters ({row['entity_count']} entities)"
-                )
-            print(f"  Merged in {diff['lens_a']} only: {len(diff['merged_in_a_only'])} cluster(s)")
-            for row in diff["merged_in_a_only"][:10]:
-                print(
-                    f"    - {row['resolved_a']}: combines {row['distinct_b_clusters']} {diff['lens_b']} clusters ({row['entity_count']} entities)"
-                )
-            print(f"{'=' * 60}\n")
-            return 0
-        return 0
-    finally:
-        adapter.close()
-
+from idr_core.cli_ai import (  # noqa: E402, F401
+    _build_llm_client_from_args,
+    handle_ai,
+    handle_explain,
+    handle_triage,
+)
+from idr_core.cli_stewardship import handle_lenses  # noqa: E402, F401
 
 if __name__ == "__main__":
     sys.exit(main())
