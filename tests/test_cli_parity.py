@@ -706,4 +706,38 @@ def test_bigquery_activation_delta_and_exclusion_delete_sql():
     assert "_excl_tgt.identifier_type" in compiled
 
 
+def test_databricks_multi_profile_discovery_preserves_named_profiles(tmp_path: Path, monkeypatch):
+    from idr_core import credential_discovery as cd
+
+    cfg = tmp_path / "databrickscfg"
+    cfg.write_text(
+        """
+[DEFAULT]
+host = https://dbc-example.cloud.databricks.com
+
+[__settings__]
+host = https://dbc-example.cloud.databricks.com
+
+[TOKEN]
+host = https://dbc-example.cloud.databricks.com
+http_path = /sql/1.0/warehouses/wh123
+token = tok-dummy
+""",
+        encoding="utf-8",
+    )
+    profs = cd.discover_from_databrickscfg(cfg)
+    assert [p["id"] for p in profs] == ["cli_databricks_default", "cli_databricks_token"]
+    monkeypatch.setattr(cd, "discover_from_env", lambda: [])
+    monkeypatch.setattr(cd, "discover_from_snowflake_config", lambda: [])
+    monkeypatch.setattr(cd, "discover_from_databrickscfg", lambda: profs)
+    monkeypatch.setattr(cd, "discover_from_dbt_profiles", lambda: [])
+    monkeypatch.setattr(cd, "discover_from_gcloud_adc", lambda: [])
+    monkeypatch.setattr(cd, "discover_local_duckdb_files", lambda: [])
+
+    all_dbx = [c for c in cd.discover_all_connections() if c.get("platform") == "databricks"]
+    assert len(all_dbx) == 2
+    assert all_dbx[1]["params"]["http_path"] == "/sql/1.0/warehouses/wh123"
+
+
+
 
