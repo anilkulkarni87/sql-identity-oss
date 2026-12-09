@@ -764,3 +764,20 @@ SYSTEM_TABLES.append(TableDef(schema="idr_meta", name="config_extension", column
     ColumnDef("extension_key", ColumnType.STRING, is_pk=True),
     ColumnDef("value_json", ColumnType.STRING),
 ]))
+SYSTEM_TABLES.append(TableDef(
+    schema="idr_meta", name="segment_definition",
+    description="Saved domain-neutral segment definitions over resolved golden profiles.",
+    columns=[
+        ColumnDef("segment_id", ColumnType.STRING, is_pk=True, description="Unique segment identifier"),
+        ColumnDef("name", ColumnType.STRING, description="Human-readable segment name"),
+        ColumnDef("description", ColumnType.STRING, description="Segment description or criteria note"),
+        ColumnDef("entity_kind", ColumnType.STRING, description="Optional target entity_kind (e.g. patient, organization, person)"),
+        ColumnDef("lens_id", ColumnType.STRING, default="'default'", description="Identity lens scope (default or named lens)"),
+        ColumnDef("filter_sql", ColumnType.STRING, description="Validated read-only SQL predicate over golden profile columns"),
+        ColumnDef("min_completeness", ColumnType.DOUBLE, description="Optional minimum profile completeness gate in [0.0, 1.0]"),
+        ColumnDef("exclude_conflicts", ColumnType.BOOL, default="FALSE", description="Exclude profiles with unresolved survivorship conflicts"),
+        ColumnDef("min_confidence", ColumnType.DOUBLE, description="Optional minimum cluster confidence gate in [0.0, 1.0]"),
+        ColumnDef("is_active", ColumnType.BOOL, default="TRUE", description="Whether segment is active"),
+        ColumnDef("updated_at", ColumnType.TIMESTAMP, description="Last updated UTC timestamp"),
+    ],
+))

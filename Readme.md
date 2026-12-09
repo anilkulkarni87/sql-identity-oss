@@ -37,8 +37,8 @@ That's it! The engine will:
 
 ## ✨ Key Features
 
-- **Unified Core Package (`v0.7.0`)** - Headless-first execution via `idr_core`, CLI, Python, and `dbt_idr`
-- **🤖 Agent-Native MCP Server & Zero-PII AI Architect** - 23 MCP tools + `/mcp` Streamable HTTP, built-in **AI Copilot (`⌘K`)** with local Ollama or Cloud BYOK (automatic PII masking), **AI Suggest Config** (live 5-step SSE progress, PK→FK & domain-agnostic join discovery, 4-way table-role classification, full-table pushdown stats & heavy-hitter exclusion discovery, inline policy controls), and **Closed-Loop Dry-Run AI Graph Critique** with one-click draft patches
+- **Unified Core Package (`v0.8.0`)** - Headless-first execution via `idr_core`, CLI, Python, and `dbt_idr`
+- **🤖 Agent-Native MCP Server & Zero-PII AI Architect** - 38 MCP tools + `/mcp` Streamable HTTP, built-in **AI Copilot (`⌘K`)** with local Ollama or Cloud BYOK (automatic PII masking), **AI Suggest Config** (live 5-step SSE progress, PK→FK & domain-agnostic join discovery, 4-way table-role classification, full-table pushdown stats & heavy-hitter exclusion discovery, inline policy controls), and **Closed-Loop Dry-Run AI Graph Critique** with one-click draft patches
 - **🖥️ Crisp Daylight / Dark Engineering Workbench (`idr ui`)** - Precision 4-tab Identity Studio with inline attribute aliasing & homonym collision detection, focused `Run Pipeline` slide-over drawer, 7:5 Graph-left / Tabbed Inspector-right Explorer with auto-grouped high-volume source hubs (`>12` nodes), collapsible Crosswalk Lineage table, Multi-Lens views & cross-lens diff matrix, and one-click GDPR Forget
 - **🪝 Event Webhooks** - Non-blocking `run.completed`, `guardrail.skipped_groups_spike`, and `privacy.erasure_completed` hooks
 - **🎯 Confidence Scoring & Multi-Lens Identity Views** - Continuous cluster quality metrics (`0.0–1.0`) and policy-scoped identity lenses (`strict_person`, `household`, `b2b_account`) evaluated in a single extraction pass

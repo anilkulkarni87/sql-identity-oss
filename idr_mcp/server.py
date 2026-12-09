@@ -1668,6 +1668,11 @@ def generate_idr_rules(
     return plan.model_dump()
 
 
+from idr_mcp.semantic_tools import register_semantic_tools  # noqa: E402
+
+register_semantic_tools(mcp, get_adapter)
+
+
 def main():
     """CLI entrypoint for `idr-mcp` binary."""
     connect_from_env()

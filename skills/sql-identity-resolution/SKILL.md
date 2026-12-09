@@ -209,6 +209,29 @@ idr run <CONN> --mode FULL --activation-delta --emit-profile-provenance --emit-p
 idr lenses diff default email_only <CONN> --json
 ```
 
+### Step 6: Publish Zero-PII Semantic Context & Materialize Governed Segments
+Works across **any** domain (`patient`/`provider`, `organization`/`supplier`, `person`, `product`, etc.) via `entity_kind`:
+```bash
+# 1. Inspect the Zero-PII semantic catalog over Golden Layer v2 (auto-excludes identifiers, PHI/PII, and high-cardinality text)
+idr semantic inspect <CONN> --json
+
+# 2. Export Snowflake Semantic View YAML, Databricks Metric View YAML, dbt schema+metrics YAML, or JSON manifest
+idr semantic export <CONN> --format snowflake --schema idr_out --output golden_semantic_view.yaml --json
+idr semantic export <CONN> --format databricks --catalog main --schema idr_out --output metric_view.yaml --json
+idr semantic export <CONN> --format dbt --output ./dbt_models --json
+
+# 3. Preview or apply warehouse COMMENT / SET OPTIONS metadata directly on idr_out.golden_profiles
+idr semantic publish <CONN> --json
+idr semantic publish <CONN> --apply-comments --json
+
+# 4. Propose segments with Zero-PII AI (+ live dry-run counts), or define/preview/materialize governed segments
+idr segments suggest <CONN> --goal "High-completeness records in target tier without survivorship conflicts" --json
+idr segments create target_cohort <CONN> --name "Target Cohort" --filter "tier = 'GOLD'" --min-completeness 0.7 --exclude-conflicts --min-confidence 0.8 --json
+idr segments preview target_cohort <CONN> --json
+idr segments materialize target_cohort <CONN> --json
+idr segments list <CONN> --json
+```
+
 ---
 
 ## 3. Platform Notes & Agent Guardrails (Verified Live Across All 4 Warehouses)
@@ -225,8 +248,8 @@ idr lenses diff default email_only <CONN> --json
 
 ## 4. MCP Server & Governed `dbt_idr` Handoff
 
-- **Start FastMCP Server (33 tools):** `idr mcp` (stdio) or `IDR_MCP_TRANSPORT=streamable-http idr mcp`.
-  - Use `resolve_entity_360` / `get_golden_profile` / `get_triage_queue` / `run_tiered_triage` / `explain_cluster_bridge` / `get_activation_delta`.
+- **Start FastMCP Server (38 tools):** `idr mcp` (stdio) or `IDR_MCP_TRANSPORT=streamable-http idr mcp`.
+  - Use `resolve_entity_360` / `get_golden_profile` / `get_triage_queue` / `run_tiered_triage` / `explain_cluster_bridge` / `get_activation_delta`, plus `get_semantic_catalog` / `export_semantic_spec` / `suggest_segments` / `preview_segment` / `materialize_segment`.
   - Destructive MCP tools (`forget_entity_identity`, `manage_identity_override`) require 2-step confirmation tokens (`idr_conf_...`) after `dry_run=True`.
 - **Export pure-Jinja `dbt_idr` seeds:**
   ```bash

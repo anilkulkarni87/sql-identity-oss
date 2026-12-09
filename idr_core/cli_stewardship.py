@@ -687,10 +687,22 @@ def handle_capabilities(args, parser: argparse.ArgumentParser) -> int:
                     "idr lenses create <lens_id> --include EMAIL,PHONE --json -p <platform> ...",
                 ],
             },
+            {
+                "name": "publish_semantic_and_segments",
+                "steps": [
+                    "idr semantic inspect --json -p <platform> ...",
+                    "idr semantic export --format snowflake --output golden_semantic_view.yaml -p <platform> ...",
+                    "idr semantic publish --apply-comments --json -p <platform> ...",
+                    "idr segments suggest --goal '<domain_goal>' --json -p <platform> ...",
+                    "idr segments create <segment_id> --filter \"<sql_predicate>\" --min-completeness 0.7 --exclude-conflicts --json -p <platform> ...",
+                    "idr segments preview <segment_id> --json -p <platform> ...",
+                    "idr segments materialize <segment_id> --json -p <platform> ...",
+                ],
+            },
         ],
     }
     if getattr(args, "json_output", False):
-        print(json.dumps(payload, indent=2, default=str))
+        print(json.dumps(payload, separators=(",", ":"), default=str))
     else:
         print(f"IDR CLI Capabilities (v{__version__})")
         print("=" * 60)

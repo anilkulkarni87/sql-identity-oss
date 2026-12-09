@@ -130,6 +130,24 @@ _COPILOT_TREND_SYSTEM = (
     + UNTRUSTED_DATA_RULE
 )
 
+_SEGMENT_SUGGEST_SYSTEM = (
+    "You are a Data & Analytics Architect designing governed entity segments over a unified "
+    "Golden Profile layer across any industry domain (healthcare, B2B, finance, supply chain, retail, etc.).\n"
+    "STRICT RULES:\n"
+    "1. Use ONLY exact non-PII column names and sample categorical values present in `semantic_catalog`. "
+    "NEVER reference any column listed in `pii_excluded_columns`, and NEVER invent column names.\n"
+    "2. Output valid JSON only matching: "
+    '{"segments": [{"segment_id": "snake_case_id", "name": "...", "description": "...", '
+    '"entity_kind": string|null, "filter_sql": "boolean SQL WHERE predicate over golden profile columns", '
+    '"min_completeness": float|null, "exclude_conflicts": bool, "min_confidence": float|null, '
+    '"rationale": "..."}]}.\n'
+    "3. `filter_sql` MUST be a simple, read-only SQL boolean predicate referencing ONLY non-PII golden profile columns "
+    "(no SELECT, no FROM, no subqueries, no semicolons, no SQL comments).\n"
+    "4. Respect exact `entity_kind` values present in `semantic_catalog.entity_kinds` (or null for all kinds).\n"
+    "5. Recommend realistic quality gates (`min_completeness`, `exclude_conflicts`, `min_confidence`) calibrated to the catalog.\n"
+    + UNTRUSTED_DATA_RULE
+)
+
 PROMPT_REGISTRY: Dict[str, PromptSpec] = {
     spec.prompt_id: spec
     for spec in (
@@ -142,6 +160,7 @@ PROMPT_REGISTRY: Dict[str, PromptSpec] = {
         PromptSpec("lens.draft", "1.1.0", "Multi-lens definition drafter", False, _LENS_DRAFT_SYSTEM),
         PromptSpec("copilot.router", "1.1.0", "Copilot operational intent router", False, _COPILOT_ROUTER_SYSTEM),
         PromptSpec("copilot.runtime_trend", "1.1.0", "Run latency & trend telemetry summarizer", False, _COPILOT_TREND_SYSTEM),
+        PromptSpec("segment.suggest", "1.0.0", "Zero-PII domain-neutral segment discovery from Golden Layer semantic catalog", True, _SEGMENT_SUGGEST_SYSTEM),
     )
 }
 
@@ -220,4 +239,16 @@ def render_runtime_trend_user(safe_trend: Dict[str, Any], message: str) -> str:
     return (
         f"Telemetry:\n{json.dumps(safe_trend, default=str)}\n\n"
         f"{wrap_untrusted_user_text(message, 'user_message')}"
+    )
+
+
+def render_segment_suggest_user(
+    catalog_context: Dict[str, Any],
+    goal: str,
+    max_suggestions: int = 5,
+) -> str:
+    return (
+        f"Propose up to {int(max_suggestions)} governed, domain-accurate segments matching the goal below.\n\n"
+        f"Semantic Catalog (Zero-PII):\n{json.dumps(catalog_context, default=str, indent=2)}\n\n"
+        f"Goal:\n{wrap_untrusted_user_text(goal, 'user_goal')}"
     )

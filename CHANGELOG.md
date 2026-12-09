@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-08
+
+### Added
+- **Golden Layer v2**: Per-attribute survivorship provenance (`idr_out.golden_profile_provenance`), profile completeness/conflict quality scoring (`idr_out.golden_profile_quality`), cross-source type reconciliation (`UNION ALL` widening & native Snowflake scalar casting), and lens-scoped golden tables (`idr_out.golden_profiles_<lens>`).
+- **Full CLI Parity & Agent Skill**: Modular CLI subcommands (`discover`, `clusters`, `profiles`, `overrides`, `exclusions`, `runs`, `lenses`, `capabilities`) with strict JSON stdout contracts, live-verified 4-platform autonomous setup/run skill (`skills/sql-identity-resolution/SKILL.md`), and local credential discovery preserving distinct named profiles per host.
+- **Domain-Generic Semantic Publishing & Governed Segments**:
+  - Zero-PII `SemanticCatalog` (`idr semantic inspect`) introspecting dynamic `entity_kind` distributions, survivorship lineage, and safe aggregates across healthcare, B2B, finance, supply chain, and retail without PII/PHI leakage.
+  - Multi-platform exporters (`idr semantic export|publish`) for **Snowflake Semantic Views**, **Databricks Metric Views**, **dbt + MetricFlow** (`schema.yml` & `semantic_models.yml`), portable JSON manifests, and single-statement warehouse `COMMENT` / `SET OPTIONS` DDL across DuckDB, Snowflake, BigQuery, and Databricks.
+  - Read-only SQL validated segments (`idr_meta.segment_definition`, `idr segments suggest|create|preview|materialize|list|delete`), 5 MCP tools + `idr://semantic/golden-catalog`, FastAPI endpoints (`/api/semantic/*`, `/api/segments/*`), and a modular **Semantic & Segments** React workbench view.
+
 ## [0.7.0] - 2026-11-13
 
 ### Added
