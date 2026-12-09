@@ -15,8 +15,8 @@ title: Supported Warehouses, Schema & Operations
     ```bash
     # Local file database
     idr init --platform duckdb --db ./my_warehouse.duckdb
-    idr apply-config --db ./my_warehouse.duckdb --config config.yaml
-    idr run --db ./my_warehouse.duckdb --mode FULL
+    idr config apply --db ./my_warehouse.duckdb --file config.yaml
+    idr run --db ./my_warehouse.duckdb --mode FULL --emit-profile-provenance --emit-profile-quality
     ```
 
     - **Best For**: Local development, CI/CD testing, single-node analytics up to 50M+ rows.
@@ -100,16 +100,18 @@ All tables are defined in `idr_core/schema_defs.py` (`SYSTEM_TABLES`) and mirror
 
     | Table | Primary Key / Purpose | Key Columns |
     | :--- | :--- | :--- |
-    | `idr_meta.source_table` | Registered source tables | `table_id`, `table_fqn`, `entity_type`, `entity_key_expr`, `watermark_column`, `watermark_lookback_minutes`, `is_active` |
-    | `idr_meta.source_identifier` | Identifier extraction mappings | `table_id`, `identifier_type`, `identifier_value_expr`, `is_hashed` |
+    | `idr_meta.source_table` | Registered source tables | `table_id`, `table_fqn`, `entity_type`, `entity_kind`, `entity_key_expr`, `watermark_column`, `is_active` |
+    | `idr_meta.identifier_mapping` | Identifier extraction & scoping mappings | `table_id`, `identifier_type`, `identifier_value_expr`, `is_hashed`, `source_is_hashed`, `issuer_expr` |
     | `idr_meta.entity_attribute_mapping` | Profile attribute mappings | `table_id`, `attribute_name`, `attribute_expr` |
-    | `idr_meta.rule` | Deterministic matching rules | `rule_id`, `identifier_type`, `canonicalize`, `max_group_size`, `priority`, `is_active` |
+    | `idr_meta.rule` | Deterministic matching rules | `rule_id`, `identifier_type`, `canonicalize`, `max_group_size`, `priority`, `confidence_weight`, `fanout_threshold`, `is_active` |
     | `idr_meta.fuzzy_rule` | Blocking-based fuzzy rules | `rule_id`, `rule_name`, `blocking_key_expr`, `score_expr`, `threshold`, `priority`, `is_active` |
-    | `idr_meta.survivorship_rule` | Golden profile attribute rules | `attribute_name`, `strategy`, `source_priority_list`, `recency_field` |
+    | `idr_meta.survivorship_rule` | Golden profile attribute rules | `attribute_name`, `strategy`, `source_priority_list`, `recency_field`, `row_group`, `is_active` |
     | `idr_meta.identifier_exclusion` | Poison-pill blocklist | `identifier_type` (`EMAIL`, `PHONE`, `ANY`), `identifier_value_pattern`, `match_type` (`EXACT`, `LIKE`), `reason` |
-    | `idr_meta.identity_override` | Manual stewardship overrides | `override_id`, `override_type` (`FORCE_LINK`, `DO_NOT_LINK`, `ISOLATE`), `entity_key_a`, `entity_key_b`, `reason`, `created_by`, `is_active` |
-    | `idr_meta.privacy_audit_log` | GDPR / CCPA erasure ledger | `request_id`, `request_type`, `target_value`, `affected_entities_count`, `affected_clusters_count`, `tables_purged`, `requested_by`, `reason`, `executed_at`, `status` |
-    | `idr_meta.run_state` | Per-table incremental watermarks | `table_id`, `last_watermark_value`, `last_run_id`, `last_run_ts` |
+    | `idr_meta.identity_override` | Manual stewardship overrides | `override_type` (`FORCE_LINK`, `DO_NOT_LINK`, `ISOLATE`), `entity_key_a`, `entity_key_b`, `override_id`, `reason`, `created_by`, `is_active` |
+    | `idr_meta.lens_definition` | Policy-scoped identity lenses | `lens_id`, `include_types_json`, `exclude_types_json`, `source_filter_json`, `max_group_size`, `is_active` |
+    | `idr_meta.segment_definition` | Saved domain-neutral segment definitions | `segment_id`, `name`, `entity_kind`, `lens_id`, `filter_sql`, `min_completeness`, `exclude_conflicts`, `min_confidence` |
+    | `idr_meta.privacy_audit_log` | Zero-PII GDPR / CCPA erasure ledger | `request_id`, `search_type`, `target_hash`, `resolved_id_hash`, `entities_purged`, `edges_purged`, `profiles_purged`, `status`, `executed_at` |
+    | `idr_meta.run_state` | Per-table incremental watermarks | `table_id`, `last_watermark_value`, `last_run_id`, `updated_at` |
 
 === "`idr_work` (Ephemeral Staging)"
 
@@ -131,8 +133,11 @@ All tables are defined in `idr_core/schema_defs.py` (`SYSTEM_TABLES`) and mirror
     | `idr_out.identity_clusters_current` | Cluster-level quality and confidence metrics. | `resolved_id`, `cluster_size`, `confidence_score`, `edge_diversity`, `edge_count`, `max_fanout`, `match_density`, `primary_reason`, `updated_at` |
     | `idr_out.edge_evidence` | Granular match evidence trail for every edge ("why did A match B"). | `run_id`, `entity_key_a`, `entity_key_b`, `rule_id`, `identifier_type`, `match_value`, `score` |
     | `idr_out.evaluation_sample` | Stratified pair sample for Precision/Recall audit & human/LLM labeling. | `sample_id`, `stratum`, `entity_key_a`, `entity_key_b`, `identifier_type`, `confidence_score`, `human_label` |
-    | `idr_out.golden_profile_current` | Consolidated 360° customer profile per `resolved_id`. | `resolved_id`, `email_primary`, `phone_primary`, `first_name`, `last_name`, `<dynamic_attributes>`, `updated_at` |
-    | `idr_out.resolved_id_crosswalk` | Historical ledger of cluster ID merges and splits across runs. | `run_id`, `old_resolved_id`, `new_resolved_id`, `entity_key`, `change_type`, `changed_at` |
+    | `idr_out.golden_profiles` | Consolidated Entity 360 profile per `resolved_id` (plus `idr_out.golden_profiles_<lens>` for configured lenses). | `resolved_id`, `<dynamic_attributes>`, `run_id`, `updated_at` |
+    | `idr_out.golden_profile_provenance` | Per-attribute winning source lineage and conflict detection (opt-in `--emit-profile-provenance`). | `resolved_id`, `attribute_name`, `strategy`, `winning_source_id`, `winning_record_key`, `distinct_values`, `has_conflict`, `run_id` |
+    | `idr_out.golden_profile_quality` | Per-entity completeness and conflict flags (opt-in `--emit-profile-quality`). | `resolved_id`, `total_attributes`, `populated_attributes`, `completeness_score`, `conflicting_attributes`, `has_conflicts` |
+    | `idr_out.resolved_id_crosswalk` | Historical ledger of cluster ID merges and splits across runs. | `previous_resolved_id`, `current_resolved_id`, `change_type`, `entities_moved`, `run_id`, `updated_at` |
+    | `idr_out.identity_activation_delta` | Opt-in Reverse-ETL transition changelog (`--activation-delta`). | `run_id`, `lens_id`, `resolved_id`, `activation_status`, `change_type`, `profile_changed`, `confidence_score`, `emitted_at` |
     | `idr_out.run_history` & `idr_out.stage_metrics` | Run-level and stage-level execution telemetry. | `run_id`, `run_mode`, `status`, `entities_processed`, `edges_created`, `clusters_Impacted`, `lp_iterations`, `duration_seconds` |
     | `idr_out.config_snapshot` | Versioned JSON snapshots of source, rule, and survivorship configs for `idr config history` / `rollback`. | `config_hash`, `sources_json`, `rules_json`, `mappings_json`, `created_at` |
     | `idr_out.dry_run_summary` & `idr_out.dry_run_results` | Non-committing preview impact tables (`compute_dry_run_summary` enriches with `proposed_edges`, `current_edges`, `edges_delta`, `proposed_clusters`, `current_clusters`, `clusters_delta`). | `run_id`, `new_entities`, `moved_entities`, `unchanged_entities`, `total_entities`, `analyzed_at` |

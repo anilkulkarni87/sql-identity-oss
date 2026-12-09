@@ -19,8 +19,8 @@ Every source table registered in `idr_meta.source_table` defines four distinct c
 | :--- | :--- | :--- |
 | **`entity_key`** | Globally unique composite primary key (`<table_id>:<raw_key>`) identifying a single row from a source table as a graph node. | `'crm:10042'`, `'orders:98112'` |
 | **`watermark_column`** | Timestamp or monotonically increasing column used in `INCR` runs to extract new/updated rows since `last_watermark_value`. Optional (tables without a watermark use state-diffing). | `updated_at`, `order_date` |
-| **Identifiers** (`idr_meta.source_identifier`) | Match keys extracted, canonicalized, and filtered against exclusions to build **deterministic graph edges** between entities. | `EMAIL`, `PHONE`, `LOYALTY_ID`, `CUSTOMER_ID` |
-| **Attributes** (`idr_meta.entity_attribute_mapping`) | Descriptive profile columns used after graph resolution to build the **Golden Profile** (`idr_out.golden_profile_current`) via survivorship rules (and optionally evaluated by fuzzy blocking rules). | `first_name`, `last_name`, `lifetime_value`, `country_code` |
+| **Identifiers** (`idr_meta.identifier_mapping`) | Match keys extracted, canonicalized, and filtered against exclusions to build **deterministic graph edges** between entities. | `EMAIL`, `PHONE`, `MRN`, `EIN` |
+| **Attributes** (`idr_meta.entity_attribute_mapping`) | Descriptive profile columns used after graph resolution to build the **Golden Profile** (`idr_out.golden_profiles`) via survivorship rules (and optionally evaluated by fuzzy blocking rules). | `first_name`, `last_name`, `lifetime_value`, `country_code` |
 
 !!! important "Identifiers vs. Attributes"
     - **Identifiers** decide *which records belong to the same person* (Graph Connectivity).
@@ -100,9 +100,9 @@ flowchart TD
 #### Stage 8: `output_generation` (`OutputStage.generate_output`)
 - **Pre-Write Atomic Snapshot & Automatic Rollback**: Before mutating `idr_out` in live mode, snapshots the 4 core state tables (`identity_resolved_membership_current`, `identity_edges_current`, `identity_identifiers_current`, `identity_clusters_current`) into `idr_work._backup_*`. If Stage 8 fails mid-flight (e.g., transient warehouse error), `OutputStage` automatically restores those 4 tables from `idr_work._backup_*` while keeping `idr_meta.run_state` watermarks un-advanced (Stages 1–7 only write to `idr_work.*`).
 - Updates `idr_out.identity_resolved_membership_current`, `idr_out.identity_edges_current`, and `idr_out.identity_identifiers_current`.
-- Records any `old_resolved_id -> new_resolved_id` transitions into `idr_out.resolved_id_crosswalk`.
+- Records any `previous_resolved_id -> current_resolved_id` transitions into `idr_out.resolved_id_crosswalk`.
 - Computes cluster-level confidence scores (`confidence_score`, `edge_diversity`, `match_density`, `primary_reason`) in `idr_out.identity_clusters_current`.
-- Builds `idr_out.golden_profile_current` via `ProfileBuilder` using configured survivorship strategies (`PRIORITY`, `RECENCY`, `FREQUENCY`, etc.).
+- Builds `idr_out.golden_profiles` (plus optional `golden_profile_provenance`, `golden_profile_quality`, and lens-scoped `golden_profiles_<lens>`) via `ProfileBuilder` using configured survivorship strategies (`PRIORITY`, `RECENCY`, `FREQUENCY`, etc.).
 - Updates `idr_meta.run_state` watermarks using `WHERE watermark_value IS NOT NULL` only after `ProfileBuilder` succeeds, so candidate-expanded historical rows (`watermark_value = NULL`) or failed runs never advance watermarks.
 
 ---
@@ -120,5 +120,5 @@ In naive graph pipelines, `resolved_id` is simply `MIN(entity_key)` of each conn
 3. **Cluster Splits**:
    - If an override (`DO_NOT_LINK` or `ISOLATE`) splits an existing cluster into two components, only one component may claim the historical `resolved_id` (preferring the component containing the anchor entity key), while the split-off component receives a fresh canonical ID.
 4. **Audit Crosswalk (`idr_out.resolved_id_crosswalk`)**:
-   - Every time an entity's `old_resolved_id` transitions to a `new_resolved_id` (e.g., the smaller cluster in a merge adopting the larger cluster's `resolved_id`), Stage 8 writes an immutable mapping row to `idr_out.resolved_id_crosswalk(run_id, old_resolved_id, new_resolved_id, entity_key, change_type, changed_at)`.
+   - Every time an entity's `previous_resolved_id` transitions to a `current_resolved_id` (e.g., the smaller cluster in a merge adopting the larger cluster's `resolved_id`), Stage 8 writes an immutable mapping row to `idr_out.resolved_id_crosswalk(previous_resolved_id, current_resolved_id, change_type, entities_moved, run_id, updated_at)`.
 

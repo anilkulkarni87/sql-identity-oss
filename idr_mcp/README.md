@@ -6,21 +6,16 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that p
 
 - **Cross-Platform**: Supports DuckDB, Snowflake, BigQuery, and Databricks.
 - **PII-Safe**: All PII is masked by default — explicit opt-in for full access.
-- **Tools Included (17 Agentic Tools)**:
-  - `resolve_customer_360` — **(Agentic)** Single-call Customer 360 context grounding for RAG, support bots, and LLM agents (canonical identity, golden profile, linked accounts, all known identifiers).
-  - `discover_and_suggest_rules` — **(Agentic)** Autonomous table profiling, PII detection, and automatic IDR YAML configuration generation.
+- **Tools Included (38 Agentic Tools + Semantic Resource `idr://semantic/golden-catalog`)**:
+  - `resolve_entity_360` (alias `resolve_customer_360`) — **(Agentic)** Single-call Entity 360 context grounding across any domain (`person`, `patient`, `organization`, `supplier`).
+  - `get_semantic_catalog` / `export_semantic_spec` — **(Semantic Layer)** Inspect Zero-PII Golden Layer v2 metadata and export Snowflake Semantic View YAML, Databricks Metric View YAML, dbt + MetricFlow YAML, or JSON manifest.
+  - `suggest_segments` / `preview_segment` / `materialize_segment` — **(Governed Segments)** Zero-PII AI segment discovery with live dry-run quality-gate counts and materialization to `idr_out.segment_<segment_id>`.
+  - `discover_and_suggest_rules` / `generate_idr_rules` — **(Agentic)** Autonomous table profiling, PII detection, and validated IDR YAML synthesis.
   - `simulate_rule_impact` — **(Agentic)** Safe dry-run simulation of candidate matching rules with supernode risk alerting.
-  - `explain_cluster` — Complete explanation of a cluster (metadata, confidence reason, super_cluster_id, members, edges, and golden profile).
-  - `explain_edge` — View evidence for why two records matched (direct or transitive).
-  - `search_identifier` — Find clusters (including singletons) by email, phone, loyalty ID, etc.
-  - `get_cluster` — Retrieve full cluster details (entities + edges).
-  - `get_golden_profile` — Get the best/surviving attributes for an identity.
-  - `list_skipped_groups` — Inspect oversized identifier groups skipped by `max_group_size`.
-  - `get_metrics_summary` — High-level identity graph KPIs (clusters, entities, edges, avg confidence).
-  - `dry_run_pipeline` — Execute a non-destructive dry-run preview and return proposed entity diffs.
-  - `config_snapshot` — Retrieve saved configuration snapshots.
-  - `run_history` / `latest_run` — Check recent job status and stage telemetry.
-  - `list_rules` / `list_sources` — View active configuration.
+  - `get_triage_queue` / `run_tiered_triage` / `submit_evaluation_label` — **(Quality Triage)** 3-tier over-merge triage cascade (`Tier 0 SQL` → `Tier 1 LLM` → `Tier 2 Escalation`) and labeling.
+  - `explain_cluster` / `explain_cluster_bridge` / `explain_edge` / `diagnose_run_anomalies` — Cluster/bridge forensics and anomaly diagnosis.
+  - `forget_entity_identity` (alias `forget_customer_identity`) / `manage_identity_override` — Two-step **preview-then-confirm** destructive guardrails (`confirmation_token`).
+  - `search_identifier`, `get_cluster`, `get_golden_profile`, `validate_unified_profile`, `generate_profile_verification_sql`, `diff_lenses_summary`, `get_activation_delta`, `list_skipped_groups`, `get_metrics_summary`, `dry_run_pipeline`, `config_snapshot`, `run_history`, `latest_run`, `list_rules`, `list_sources`, `get_system_status`, `export_dbt_seeds`.
 
 ## Quick Start
 
