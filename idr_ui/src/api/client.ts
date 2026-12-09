@@ -216,6 +216,23 @@ export const api = {
             rule_id: string
         }>
         golden_profile?: Record<string, unknown> | null
+        golden_profile_provenance?: Record<string, {
+            strategy: string
+            winning_source_id?: string | null
+            winning_record_key?: string | null
+            winning_recency_ts?: string | null
+            non_null_candidates: number
+            distinct_values: number
+            has_conflict: boolean
+        }> | null
+        golden_profile_quality?: {
+            total_attributes: number
+            populated_attributes: number
+            completeness_score: number
+            contributing_sources: number
+            conflicting_attributes: number
+            has_conflicts: boolean
+        } | null
         crosswalk_history?: Array<{
             previous_resolved_id: string
             current_resolved_id: string
@@ -794,6 +811,23 @@ export const api = {
             rule_id: string
         }>
         golden_profile?: Record<string, unknown> | null
+        golden_profile_provenance?: Record<string, {
+            strategy: string
+            winning_source_id?: string | null
+            winning_record_key?: string | null
+            winning_recency_ts?: string | null
+            non_null_candidates: number
+            distinct_values: number
+            has_conflict: boolean
+        }> | null
+        golden_profile_quality?: {
+            total_attributes: number
+            populated_attributes: number
+            completeness_score: number
+            contributing_sources: number
+            conflicting_attributes: number
+            has_conflicts: boolean
+        } | null
         crosswalk_history?: Array<{
             previous_resolved_id: string
             current_resolved_id: string

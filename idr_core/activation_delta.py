@@ -119,13 +119,13 @@ def build_activation_delta_insert_sql(
         if has_backup_membership:
             old_m_sql = f"SELECT entity_key, resolved_id FROM idr_work._backup_identity_resolved_membership_current{scope_pred}"
         else:
-            old_m_sql = f"SELECT CAST(NULL AS {str_type}) AS entity_key, CAST(NULL AS {str_type}) AS resolved_id WHERE 1=0"
+            old_m_sql = f"SELECT CAST(NULL AS {str_type}) AS entity_key, CAST(NULL AS {str_type}) AS resolved_id FROM (SELECT 1 AS _dummy) _empty WHERE 1=0"
     else:
         new_m_sql = f"SELECT entity_key, resolved_id FROM idr_out.identity_lens_membership_current WHERE lens_id = '{safe_lens}'"
         if has_backup_membership:
             old_m_sql = f"SELECT entity_key, resolved_id FROM idr_work._backup_identity_lens_membership_current WHERE lens_id = '{safe_lens}'"
         else:
-            old_m_sql = f"SELECT CAST(NULL AS {str_type}) AS entity_key, CAST(NULL AS {str_type}) AS resolved_id WHERE 1=0"
+            old_m_sql = f"SELECT CAST(NULL AS {str_type}) AS entity_key, CAST(NULL AS {str_type}) AS resolved_id FROM (SELECT 1 AS _dummy) _empty WHERE 1=0"
 
     new_attrs = [validate_identifier(c, "profile attribute") for c in profile_attr_cols]
     old_attrs = (
@@ -180,9 +180,9 @@ def build_activation_delta_insert_sql(
             """
     else:
         profile_diff_sql = (
-            f"SELECT CAST(NULL AS {str_type}) AS resolved_id, CAST(FALSE AS BOOLEAN) AS is_changed WHERE 1=0"
+            f"SELECT CAST(NULL AS {str_type}) AS resolved_id, CAST(FALSE AS BOOLEAN) AS is_changed FROM (SELECT 1 AS _dummy) _empty WHERE 1=0"
             if dialect != "bigquery"
-            else "SELECT CAST(NULL AS STRING) AS resolved_id, CAST(FALSE AS BOOL) AS is_changed WHERE 1=0"
+            else "SELECT CAST(NULL AS STRING) AS resolved_id, CAST(FALSE AS BOOL) AS is_changed FROM (SELECT 1 AS _dummy) _empty WHERE 1=0"
         )
 
     if safe_lens == "default" and has_clusters_table:

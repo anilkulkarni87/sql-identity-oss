@@ -116,6 +116,8 @@ class ClusterDetail(BaseModel):
     entities: List[EntityInfo]
     edges: List[EdgeInfo]
     golden_profile: Optional[Dict[str, Any]] = None
+    golden_profile_provenance: Optional[Dict[str, Dict[str, Any]]] = None
+    golden_profile_quality: Optional[Dict[str, Any]] = None
     crosswalk_history: Optional[List[Dict[str, Any]]] = None
     truncated: bool = False
 

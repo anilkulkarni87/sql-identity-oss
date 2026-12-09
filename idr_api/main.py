@@ -39,7 +39,17 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from idr_api.dependencies import get_manager
-from idr_api.routers import ai, connection, dashboard, explorer, lenses, runs, schema, setup
+from idr_api.routers import (
+    ai,
+    connection,
+    dashboard,
+    explorer,
+    lenses,
+    runs,
+    schema,
+    semantic,
+    setup,
+)
 
 REQUEST_COUNT = Counter(
     "idr_http_requests_total",
@@ -185,7 +195,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="IDR API",
     description="Identity Resolution Dashboard & Explorer API",
-    version="0.7.0",
+    version="0.8.0",
     lifespan=lifespan,
 )
 
@@ -226,6 +236,7 @@ app.include_router(lenses.router)
 app.include_router(runs.router)
 app.include_router(schema.router)
 app.include_router(ai.router)
+app.include_router(semantic.router)
 
 # Mount Remote MCP (Streamable HTTP) before SPA catch-all
 try:

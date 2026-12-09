@@ -78,7 +78,16 @@ def selection_order(rule, val_expr, source_id_lookup):
     return order
 
 
-def _ordered_value(attr, rule, dialect, source_id_lookup, strict_source=False):
+def _ordered_value(
+    attr,
+    rule,
+    dialect,
+    source_id_lookup,
+    strict_source=False,
+    select_expr: Optional[str] = None,
+    alias: Optional[str] = None,
+    cast_type: Optional[str] = None,
+):
     value = attr
     priority = _parse_priority_list(rule)
     if strict_source and priority:
@@ -92,11 +101,13 @@ def _ordered_value(attr, rule, dialect, source_id_lookup, strict_source=False):
     string_type = "STRING" if dialect in ("bigquery", "databricks") else "VARCHAR"
     order.append((f"CAST({value} AS {string_type})", False, False))
     sql_order = ", ".join(expr + (" DESC" if desc else " ASC") for expr, desc, _ in order)
+    out_alias = alias or attr
+    proj = f"CASE WHEN {value} IS NOT NULL THEN {select_expr} ELSE NULL END" if select_expr else value
     if dialect == "bigquery":
-        return f"ARRAY_AGG({value} IGNORE NULLS ORDER BY {sql_order} LIMIT 1)[SAFE_OFFSET(0)] AS {attr}"
-    if dialect == "snowflake":
-        return f"GET(ARRAY_AGG({value}) WITHIN GROUP (ORDER BY {sql_order}), 0) AS {attr}"
-    if dialect in ("duckdb", "databricks"):
+        expr_body = f"ARRAY_AGG({proj} IGNORE NULLS ORDER BY {sql_order} LIMIT 1)[SAFE_OFFSET(0)]"
+    elif dialect == "snowflake":
+        expr_body = f"GET(ARRAY_AGG({proj}) WITHIN GROUP (ORDER BY {sql_order}), 0)"
+    elif dialect in ("duckdb", "databricks"):
         keys = [f"CASE WHEN {value} IS NULL THEN 1 ELSE 0 END AS missing"]
         for i, (expr, desc, timestamp) in enumerate(order):
             key = (
@@ -109,10 +120,37 @@ def _ordered_value(attr, rule, dialect, source_id_lookup, strict_source=False):
             packed = ", ".join(
                 part.rsplit(" AS ", 1)[1] + ":=" + part.rsplit(" AS ", 1)[0] for part in keys
             )
-            return f"arg_min({value}, STRUCT_PACK({packed})) AS {attr}"
-        return f"MIN_BY({value}, STRUCT({', '.join(keys)})) AS {attr}"
-    return (
-        f"(ARRAY_AGG({value} ORDER BY {sql_order}) FILTER (WHERE {value} IS NOT NULL))[1] AS {attr}"
+            expr_body = f"arg_min({proj}, STRUCT_PACK({packed}))"
+        else:
+            expr_body = f"MIN_BY({proj}, STRUCT({', '.join(keys)}))"
+    else:
+        expr_body = f"(ARRAY_AGG({proj} ORDER BY {sql_order}) FILTER (WHERE {value} IS NOT NULL))[1]"
+    effective_cast = cast_type or (rule.get("_cast_type") if dialect == "snowflake" else None)
+    if effective_cast:
+        return f"CAST({expr_body} AS {effective_cast}) AS {out_alias}"
+    return f"{expr_body} AS {out_alias}"
+
+
+def build_ordered_winner_expr(
+    attr: str,
+    select_expr: str,
+    alias: str,
+    rule: Dict[str, Any],
+    dialect: str,
+    source_id_lookup: Dict[str, str],
+    strict_source: bool = False,
+    cast_type: Optional[str] = None,
+) -> str:
+    """Return a SQL expression selecting `select_expr` from the exact winning survivorship row for `attr`."""
+    return _ordered_value(
+        attr,
+        rule,
+        dialect,
+        source_id_lookup,
+        strict_source=strict_source,
+        select_expr=select_expr,
+        alias=alias,
+        cast_type=cast_type,
     )
 
 

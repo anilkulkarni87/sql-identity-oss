@@ -133,4 +133,8 @@ def validate_config(config: Dict[str, Any]) -> bool:
         from ..activation_delta import validate_activation_delta
 
         validate_activation_delta(config["activation_delta"])
+    if config.get("golden_profile_options") is not None:
+        from ..profile_provenance import validate_golden_profile_options
+
+        validate_golden_profile_options(config["golden_profile_options"], config)
     return True

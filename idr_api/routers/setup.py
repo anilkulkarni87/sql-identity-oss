@@ -217,6 +217,7 @@ class IDRConfig(BaseModel):
     grouped_outputs: Optional[List[Dict[str, Any]]] = None
     evaluation: Optional[Dict[str, Any]] = None
     activation_delta: Optional[Dict[str, Any]] = None
+    golden_profile_options: Optional[Dict[str, Any]] = None
     generate_evidence: Optional[bool] = None
     use_default_exclusions: Optional[bool] = False
 
@@ -429,6 +430,8 @@ class RunRequest(BaseModel):
     lens: Optional[str] = None
     skip_lenses: bool = False
     emit_activation_delta: Optional[bool] = None
+    emit_profile_provenance: Optional[bool] = None
+    emit_profile_quality: Optional[bool] = None
     config: Optional[Dict[str, Any]] = None
     ground_truth: Optional[Dict[str, Any]] = None
 
@@ -598,6 +601,8 @@ async def run_pipeline(
             lens=request.lens,
             skip_lenses=request.skip_lenses,
             emit_activation_delta=request.emit_activation_delta,
+            emit_profile_provenance=request.emit_profile_provenance,
+            emit_profile_quality=request.emit_profile_quality,
         )
 
         skip_lenses = request.skip_lenses or (request.lens or "").strip().lower() in ("__none__", "none")

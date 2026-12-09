@@ -225,7 +225,9 @@ def get_cluster(
         for e in edges_raw
     ]
 
-    # Golden Profile (if generated)
+    # Golden Profile & opt-in provenance/quality (if generated)
+    from idr_core.profile_provenance import fetch_profile_provenance_and_quality
+
     golden_profile = None
     for profile_table in ("idr_out.golden_profiles", "idr_out.golden_profile_current"):
         try:
@@ -244,6 +246,9 @@ def get_cluster(
                     break
         except Exception:
             pass
+    golden_profile_provenance, golden_profile_quality = fetch_profile_provenance_and_quality(
+        adapter, resolved_id
+    )
 
     # Crosswalk history (retired or split resolved_ids involving this cluster)
     crosswalk_history = []
@@ -316,6 +321,8 @@ def get_cluster(
         entities=entities,
         edges=edges,
         golden_profile=golden_profile,
+        golden_profile_provenance=golden_profile_provenance,
+        golden_profile_quality=golden_profile_quality,
         crosswalk_history=crosswalk_history,
         truncated=truncated,
     )

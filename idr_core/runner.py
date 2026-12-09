@@ -70,6 +70,8 @@ class RunConfig:
     lens: Optional[str] = None
     skip_lenses: bool = False
     emit_activation_delta: Optional[bool] = None
+    emit_profile_provenance: Optional[bool] = None
+    emit_profile_quality: Optional[bool] = None
     generate_evidence: Optional[bool] = None
     lock_ttl_seconds: int = 3600
     force_unlock: bool = False

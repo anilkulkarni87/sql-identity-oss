@@ -193,9 +193,35 @@ export interface ActivationDeltaRow {
     emitted_at: string;
 }
 
+export interface GoldenProfileOptions {
+    emit_provenance: boolean;
+    emit_quality: boolean;
+    lenses?: string[];
+}
+
+export interface GoldenProfileAttributeProvenance {
+    strategy: string;
+    winning_source_id?: string | null;
+    winning_record_key?: string | null;
+    winning_recency_ts?: string | null;
+    non_null_candidates: number;
+    distinct_values: number;
+    has_conflict: boolean;
+}
+
+export interface GoldenProfileQuality {
+    total_attributes: number;
+    populated_attributes: number;
+    completeness_score: number;
+    contributing_sources: number;
+    conflicting_attributes: number;
+    has_conflicts: boolean;
+}
+
 export interface IDRConfig {
     grouped_outputs?: Array<{id:string;kind?:'grouped_state';dimensions:string[];fields:string[];sources:Array<{source_id:string;dimensions:Record<string,string>;fields:Record<string,string>;recency_field?:string}>;strategy?:'RECENCY'|'PRIORITY_RECENCY';source_priority?:string[];conflict_policy?:'error'|'mark';null_dimensions?:'error'|'keep'}>;
     activation_delta?: ActivationDeltaConfig;
+    golden_profile_options?: GoldenProfileOptions;
     evaluation?: EvaluationOptions;
     sources: SourceConfig[];
     ai_assistance?: AIConfigContext;

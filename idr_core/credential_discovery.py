@@ -239,6 +239,8 @@ def discover_from_databrickscfg(config_path: Optional[Path] = None) -> List[Dict
 
         for section in sections:
             sec_name = str(section).strip("'\" ")
+            if sec_name.startswith("__") and sec_name.endswith("__"):
+                continue
             sec_dict = dict(parser[section])
             raw_host = (
                 sec_dict.get("host")
@@ -302,36 +304,75 @@ def discover_from_snowflake_config(config_dir: Optional[Path] = None) -> List[Di
 
     base_dir = config_dir or (Path.home() / ".snowflake")
     candidates = [base_dir / "connections.toml", base_dir / "config.toml"]
+    preferred = os.environ.get("SNOWFLAKE_DEFAULT_CONNECTION_NAME", "").strip()
+    seen_ids = set()
 
     for candidate in candidates:
         if not _safe_exists(candidate):
             continue
         try:
             data = tomllib.loads(candidate.read_text())
+            default_name = preferred or str(data.get("default_connection_name") or "").strip()
+            entries: List[tuple[str, Dict[str, Any]]] = []
+            conns_section = data.get("connections")
+            if isinstance(conns_section, dict):
+                for name, cfg in conns_section.items():
+                    if isinstance(cfg, dict):
+                        entries.append((str(name), cfg))
             for name, cfg in data.items():
-                if isinstance(cfg, dict) and ("account" in cfg or "user" in cfg):
-                    account = str(cfg.get("account", ""))
-                    user = str(cfg.get("user", ""))
-                    password = str(cfg.get("password", ""))
-                    warehouse = str(cfg.get("warehouse", ""))
-                    database = str(cfg.get("database", ""))
-                    schema = str(cfg.get("schema", "PUBLIC"))
-                    results.append({
-                        "id": f"cli_snowflake_{name.lower().replace('.', '_')}",
-                        "source": "cli_config",
-                        "platform": "snowflake",
-                        "name": f"Snowflake CLI Connection [{name}]",
-                        "description": f"Account: {account}" + (f" | User: {user}" if user else ""),
-                        "params": {
-                            "account": account,
-                            "user": user,
-                            "password": password,
-                            "warehouse": warehouse,
-                            "database": database,
-                            "schema": schema,
-                        },
-                        "masked_summary": f"Account: {account} | User: {user} | Pass: {_mask(password)}",
-                    })
+                if name != "connections" and isinstance(cfg, dict):
+                    entries.append((str(name), cfg))
+
+            if default_name:
+                entries.sort(key=lambda item: (0 if item[0] == default_name else 1))
+
+            for name, cfg in entries:
+                if "account" not in cfg and "user" not in cfg:
+                    continue
+                uid = f"cli_snowflake_{name.lower().replace('.', '_')}"
+                if uid in seen_ids:
+                    continue
+                seen_ids.add(uid)
+                account = str(cfg.get("account", ""))
+                user = str(cfg.get("user", ""))
+                password = str(cfg.get("password", ""))
+                warehouse = str(cfg.get("warehouse", ""))
+                database = str(cfg.get("database", ""))
+                schema = str(cfg.get("schema", "PUBLIC"))
+                params: Dict[str, Any] = {
+                    "account": account,
+                    "user": user,
+                    "password": password,
+                    "warehouse": warehouse,
+                    "database": database,
+                    "schema": schema,
+                }
+                for opt_key in (
+                    "role",
+                    "authenticator",
+                    "private_key_file",
+                    "private_key_path",
+                    "private_key",
+                    "private_key_file_pwd",
+                    "private_key_passphrase",
+                    "token",
+                ):
+                    if cfg.get(opt_key):
+                        params[opt_key] = str(cfg[opt_key])
+                auth_hint = params.get("authenticator") or (
+                    "key-pair"
+                    if (params.get("private_key_file") or params.get("private_key_path"))
+                    else ("password" if password else "default")
+                )
+                results.append({
+                    "id": uid,
+                    "source": "cli_config",
+                    "platform": "snowflake",
+                    "name": f"Snowflake CLI Connection [{name}]",
+                    "description": f"Account: {account}" + (f" | User: {user}" if user else ""),
+                    "params": params,
+                    "masked_summary": f"Account: {account} | User: {user} | Auth: {auth_hint}",
+                })
         except Exception:
             pass
 
@@ -529,16 +570,16 @@ def discover_all_connections() -> List[Dict[str, Any]]:
     Run all discovery providers and return deduplicated list of available warehouse configurations.
     Priority order:
     1. Active Environment Variables
-    2. dbt Profiles (~/.dbt/profiles.yml)
-    3. Platform CLI configs (Databricks / Snowflake)
+    2. Platform CLI configs (~/.snowflake/connections.toml, ~/.databrickscfg)
+    3. dbt Profiles (~/.dbt/profiles.yml)
     4. Google Cloud ADC
     5. Local database files
     """
     all_conns: List[Dict[str, Any]] = []
     all_conns.extend(discover_from_env())
-    all_conns.extend(discover_from_dbt_profiles())
-    all_conns.extend(discover_from_databrickscfg())
     all_conns.extend(discover_from_snowflake_config())
+    all_conns.extend(discover_from_databrickscfg())
+    all_conns.extend(discover_from_dbt_profiles())
     all_conns.extend(discover_from_gcloud_adc())
     all_conns.extend(discover_local_duckdb_files())
 
@@ -547,17 +588,33 @@ def discover_all_connections() -> List[Dict[str, Any]]:
     seen = set()
 
     for item in all_conns:
-        # Create composite fingerprint
+        # Create composite fingerprint preserving distinct named CLI profiles per host/account
         p = item.get("platform")
         params = item.get("params", {})
-        fingerprint = (
-            p,
-            params.get("server_hostname")
-            or params.get("account")
-            or params.get("project")
-            or params.get("path")
-            or item.get("id"),
-        )
+        cli_id = item.get("id") if item.get("source") == "cli_config" else ""
+        if p == "databricks":
+            fingerprint = (
+                p,
+                params.get("server_hostname") or item.get("id"),
+                params.get("http_path") or "",
+                cli_id,
+            )
+        elif p == "snowflake":
+            fingerprint = (
+                p,
+                params.get("account") or item.get("id"),
+                params.get("user") or "",
+                cli_id,
+            )
+        else:
+            fingerprint = (
+                p,
+                params.get("server_hostname")
+                or params.get("account")
+                or params.get("project")
+                or params.get("path")
+                or item.get("id"),
+            )
         if fingerprint in seen:
             continue
         seen.add(fingerprint)

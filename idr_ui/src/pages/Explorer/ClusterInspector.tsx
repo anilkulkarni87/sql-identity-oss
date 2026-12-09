@@ -179,6 +179,22 @@ export default function ClusterInspector({
                     </div>
 
                     <div className="flex-1 overflow-y-auto">
+                        {clusterDetail.golden_profile_quality && (
+                            <div className="px-3 py-2 bg-subtle/70 border-b border-line flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                <span className="font-mono text-ink-secondary">
+                                    {Math.round(clusterDetail.golden_profile_quality.completeness_score * 100)}% complete ({clusterDetail.golden_profile_quality.populated_attributes}/{clusterDetail.golden_profile_quality.total_attributes})
+                                    {' · '}
+                                    {clusterDetail.golden_profile_quality.contributing_sources} source(s)
+                                </span>
+                                {clusterDetail.golden_profile_quality.conflicting_attributes > 0 ? (
+                                    <span className="badge-warning font-mono">
+                                        {clusterDetail.golden_profile_quality.conflicting_attributes} conflict(s)
+                                    </span>
+                                ) : (
+                                    <span className="badge-success font-mono">No conflicts</span>
+                                )}
+                            </div>
+                        )}
                         {!goldenProfileCategories ? (
                             <div className="p-8 text-center text-xs text-ink-muted">
                                 No golden profile attributes available for this cluster.
@@ -201,6 +217,7 @@ export default function ClusterInspector({
                                                         attr.value === '-' ||
                                                         attr.value === '—'
                                                     const display = isEmpty ? '—' : String(attr.value)
+                                                    const prov = clusterDetail.golden_profile_provenance?.[attr.key]
                                                     return (
                                                         <tr key={attr.key} className="hover:bg-subtle/60">
                                                             <td className="px-3 py-1.5 text-xs text-ink-muted w-[44%] align-top">
@@ -223,6 +240,22 @@ export default function ClusterInspector({
                                                                 >
                                                                     {display}
                                                                 </span>
+                                                                {prov && (
+                                                                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-ink-muted">
+                                                                        {prov.winning_source_id && (
+                                                                            <span className="px-1.5 py-0.5 rounded bg-subtle border border-line">
+                                                                                {prov.winning_source_id === '__AGGREGATED__'
+                                                                                    ? `${prov.strategy}`
+                                                                                    : `From ${prov.winning_source_id}${prov.winning_record_key ? ` · ${prov.winning_record_key}` : ''}`}
+                                                                            </span>
+                                                                        )}
+                                                                        {prov.has_conflict && (
+                                                                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                                                                {prov.distinct_values} values
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                )}
                                                             </td>
                                                         </tr>
                                                     )

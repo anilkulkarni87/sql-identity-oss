@@ -1,59 +1,73 @@
-# SQL Identity Resolution (`sql-identity-oss`)
+# SQL Identity Resolution (`sql-identity-oss` v0.8.0)
 
-> Headless, warehouse-native deterministic & fuzzy identity resolution for DuckDB, Snowflake, BigQuery, and Databricks. Zero data movement. 100% SQL-auditable.
+> Headless, warehouse-native deterministic & fuzzy entity resolution, Golden Layer v2, Zero-PII Semantic Publishing, and Governed Segments for DuckDB, Snowflake, BigQuery, and Databricks. Zero data movement. 100% SQL-auditable.
 
 ## Docs Index
-- Home & Overview: https://anilkulkarni87.github.io/sql-identity-oss/
-- Quickstart: https://anilkulkarni87.github.io/sql-identity-oss/getting-started/
-- Architecture & 8-Stage Pipeline: https://anilkulkarni87.github.io/sql-identity-oss/concepts-and-architecture/
-- Algorithm & Graph Engine: https://anilkulkarni87.github.io/sql-identity-oss/algorithm-and-graph-engine/
-- Configuration & Governance: https://anilkulkarni87.github.io/sql-identity-oss/configuration-and-governance/
-- CLI, UI, MCP & dbt: https://anilkulkarni87.github.io/sql-identity-oss/interfaces-and-dbt/
-- Databricks App Deployment: https://anilkulkarni87.github.io/sql-identity-oss/databricks-app/
-- Warehouses, Schema & Benchmarks: https://anilkulkarni87.github.io/sql-identity-oss/warehouses-and-schema/
-- Agent Skill (`SKILL.md`): https://github.com/anilkulkarni87/sql-identity-oss/blob/main/skills/sql-identity-resolution/SKILL.md
+- Home & Interactive Explorer: https://anilkulkarni87.github.io/sql-identity-oss/
+- Quickstart: https://anilkulkarni87.github.io/sql-identity-oss/#docs/getting-started.md
+- Semantic Context & Governed Segments: https://anilkulkarni87.github.io/sql-identity-oss/#docs/semantic-and-segments.md
+- Architecture & 8-Stage Pipeline: https://anilkulkarni87.github.io/sql-identity-oss/#docs/concepts-and-architecture.md
+- Algorithm & Graph Engine: https://anilkulkarni87.github.io/sql-identity-oss/#docs/algorithm-and-graph-engine.md
+- Configuration & Governance: https://anilkulkarni87.github.io/sql-identity-oss/#docs/configuration-and-governance.md
+- CLI, UI, MCP & dbt: https://anilkulkarni87.github.io/sql-identity-oss/#docs/interfaces-and-dbt.md
+- Zero-PII AI Configuration & Review: https://anilkulkarni87.github.io/sql-identity-oss/#docs/ai-configuration-and-review.md
+- Output Previews & Evaluation: https://anilkulkarni87.github.io/sql-identity-oss/#docs/output-previews-and-evaluation.md
+- Engine Safeguards: https://anilkulkarni87.github.io/sql-identity-oss/#docs/engine-safeguards.md
+- Databricks App Deployment: https://anilkulkarni87.github.io/sql-identity-oss/#docs/databricks-app.md
+- Warehouses, Schema & Benchmarks: https://anilkulkarni87.github.io/sql-identity-oss/#docs/warehouses-and-schema.md
+- Autonomous Agent Skill (`SKILL.md`): https://github.com/anilkulkarni87/sql-identity-oss/blob/main/skills/sql-identity-resolution/SKILL.md
 
 ## Headless Interfaces
-- **CLI**: `idr init`, `idr doctor`, `idr bootstrap`, `idr config apply|history|rollback` (`idr apply-config`), `idr run --mode FULL|INCR [--config <file> --dry-run [--critique]]`, `idr evaluate`, `idr privacy forget`, `idr plugins list`, `idr ai test|models|ask|generate-config|review|compare|profile-preview`, `idr explain`, `idr triage`
+- **CLI (`idr`, all commands support `--json`)**:
+  - Lifecycle: `idr init`, `idr doctor`, `idr bootstrap`, `idr config apply|validate|history|rollback|export-dbt`, `idr run --mode FULL|INCR [--config <file> --dry-run [--critique]] [--emit-profile-provenance --emit-profile-quality --activation-delta]`, `idr evaluate`, `idr privacy forget`, `idr plugins list`, `idr capabilities --json`
+  - Discovery & Stewardship: `idr discover tables|columns`, `idr clusters list|get|search`, `idr profiles get|quality|provenance`, `idr overrides add|list|remove`, `idr exclusions add|list|remove`, `idr runs list|get|delta`, `idr lenses list|create|delete|diff`
+  - Semantic & Segments: `idr semantic inspect|export|publish`, `idr segments suggest|create|list|preview|materialize|delete`
+  - AI & Prompt Evals: `idr ai test|models|ask|generate-config|review|profile-preview|compare|eval [--live]`, `idr explain`, `idr triage`
 - **AI Assistant (Warehouse-Native + Ollama + BYOK)**: `IDR_LLM_PROVIDER` (`warehouse` | `ollama` | `openai` | `anthropic` | `gemini` | `openai_compatible`), `IDR_LLM_MODEL`, `IDR_LLM_BASE_URL`, `IDR_LLM_API_KEY`, `IDR_LLM_MASK_PII` (auto-enabled for non-local endpoints; `warehouse` uses Snowflake Cortex, Databricks `ai_query`, BigQuery ML, or local Ollama on DuckDB)
 - **Python SDK**: `from idr_core.runner import IDRRunner, RunConfig`
 - **Plugin Entry Points**: `idr.canonicalizers`, `idr.survivorship_strategies`, `idr.adapters`
-- **dbt Package**: `dbt_idr` (7 seed CSVs via `idr dbt export`)
-- **MCP Server**: `idr-mcp` (`stdio`) or FastAPI `POST /mcp` (`streamable-http`) — includes `run_tiered_triage`, `get_triage_queue`, `resolve_customer_360`, `generate_idr_rules`, `explain_cluster_bridge`
+- **dbt Package**: `dbt_idr` (7 seed CSVs via `idr dbt export` or `idr config export-dbt`)
+- **MCP Server (38 tools)**: `idr mcp` (`stdio`) or FastAPI `POST /mcp` (`streamable-http`) — includes `resolve_entity_360`, `forget_entity_identity` (2-step token), `get_semantic_catalog`, `export_semantic_spec`, `suggest_segments`, `preview_segment`, `materialize_segment`, `run_tiered_triage`, `get_activation_delta`, `generate_idr_rules`, `explain_cluster_bridge`, plus resource `idr://semantic/golden-catalog`
 - **Webhooks**: set `IDR_WEBHOOK_URL` (+ optional `IDR_WEBHOOK_SECRET`) for `run.completed`, `run.failed`, `guardrail.skipped_groups_spike`, `crosswalk.cluster_changes`, `privacy.erasure_completed`
 
-## Config Modeling Workflow for Agents
-1. `get_system_status()` (MCP) or `idr doctor` (CLI)
-2. `discover_and_suggest_rules(schema=...)` (MCP) or `idr bootstrap --schema ... --output idr_config.yaml` (CLI)
-3. `simulate_rule_impact(...)` (MCP) to check supernode risk
-4. `dry_run_pipeline()` (MCP) or `idr run --config idr_config.yaml --dry-run` (CLI ephemeral draft preview without saving config)
-5. `idr config apply --file idr_config.yaml` + `idr run --mode FULL` (or `idr config rollback` to revert)
+## Autonomous Agent End-to-End Workflow
+1. `idr capabilities --json` and `idr doctor -p <platform> ...`
+2. `idr init --json -p <platform> ...` and `idr discover tables|columns --json`
+3. Author & validate YAML (`idr config validate -f idr_config.yaml --json`), then `idr run --config idr_config.yaml --dry-run --json`
+4. Apply & execute Golden Layer v2 (`idr config apply -f idr_config.yaml --json`, `idr run --mode FULL --emit-profile-provenance --emit-profile-quality --json`)
+5. Inspect semantic context & materialize segments (`idr semantic inspect --json`, `idr semantic export --format snowflake|databricks|dbt`, `idr segments suggest --goal "..." --json`, `idr segments materialize <segment_id> --json`)
 
-## Minimal Config Structure (YAML/JSON)
+## Minimal Config Structure (YAML/JSON, Domain-Neutral)
 ```yaml
 sources:
-  - id: customers
-    table: db.schema.customers
-    entity_type: PERSON
-    entity_key: customer_id # or AUTO with key_columns; supports deduplicate: true + dedup_order_by
-    watermark: updated_at
+  - id: primary_records
+    table: db.schema.records
+    entity_type: PRIMARY        # PRIMARY | EVENT
+    entity_kind: person         # patient | provider | organization | supplier | product | person
+    entity_key: record_id
+    watermark_column: updated_at
     identifiers:
-      - type: email
+      - type: EMAIL
         expr: email
+        issuer: optional_scope  # optional issuer scoping (e.g. facility_id for MRN)
     attributes:
-      - name: first_name
-        expr: first_name
+      - name: tier
+        expr: tier
 use_default_exclusions: true
 rules:
-  - id: "104"
+  - id: r_email
     type: EXACT
-    match_keys: [email]
+    match_keys: [EMAIL]
     priority: 1
     canonicalize: EMAIL_STANDARD
 survivorship:
-  - attribute: first_name
-    strategy: RECENCY # RECENCY | PRIORITY | PRIORITY_RECENCY | LATEST_FROM_SOURCE | FREQUENCY | ANY_TRUE | ALL_TRUE | EARLIEST | AGG_MAX | AGG_MIN | AGG_SUM | COLLECT_DISTINCT
-    source_priority: [customers]
+  - attribute: tier
+    strategy: RECENCY           # RECENCY | PRIORITY | PRIORITY_RECENCY | LATEST_FROM_SOURCE | FREQUENCY | ANY_TRUE | ALL_TRUE | EARLIEST | AGG_MAX | AGG_MIN | AGG_SUM | COLLECT_DISTINCT
+    recency_field: updated_at
+golden_profile_options:
+  emit_provenance: true
+  emit_quality: true
+  lenses: []
 ```
 
 ## Production Benchmarks (6.3M Entities, 15 Source Tables)
@@ -61,4 +75,3 @@ survivorship:
 - **Snowflake**: 170s (2.8 min, ~37k entities/sec)
 - **Databricks SQL Warehouse**: 296s (4.9 min, ~21k entities/sec)
 - **Google BigQuery**: 306s (5.1 min, ~21k entities/sec)
-

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SQL Identity Resolution — Headless, Warehouse-Native Identity Engine</title>
-  <meta name="description" content="Headless, warehouse-native deterministic & fuzzy identity resolution for Snowflake, Databricks, BigQuery, and DuckDB. Zero data movement. 23 MCP agent tools." />
+  <meta name="description" content="Headless, warehouse-native deterministic & fuzzy identity resolution, Golden Layer v2, Zero-PII Semantic Publishing, and Governed Segments for Snowflake, Databricks, BigQuery, and DuckDB. 38 MCP agent tools." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -197,7 +197,7 @@
       <div class="flex items-center gap-2.5">
         <span class="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-mono font-medium text-[#475569]">
           <span class="h-1.5 w-1.5 rounded-full bg-[#059669]"></span>
-          v0.7.0 · Headless
+          v0.8.0 · Headless
         </span>
         <a href="https://github.com/anilkulkarni87/sql-identity-oss" target="_blank" rel="noopener"
            class="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 transition">
@@ -220,13 +220,13 @@
           </div>
 
           <h1 class="text-4xl font-extrabold tracking-[-0.02em] text-[#0F172A] sm:text-5xl leading-[1.08]">
-            Unify Customer Identities <span class="text-[#2563EB]">Inside Your Data Warehouse</span>
+            Unify Entities & Publish Context <span class="text-[#2563EB]">Inside Your Warehouse</span>
           </h1>
 
           <p class="text-base text-[#475569] leading-relaxed max-w-xl">
-            Deterministic star-graph resolution, fuzzy super-clustering, golden profile survivorship, persistent cluster IDs, and GDPR erasure across
+            Deterministic star-graph resolution, fuzzy clustering, Golden Layer v2 survivorship & quality, Zero-PII semantic context publishing, and governed segments across
             <strong class="text-[#0F172A] font-semibold">Snowflake</strong>, <strong class="text-[#0F172A] font-semibold">Databricks</strong>, <strong class="text-[#0F172A] font-semibold">BigQuery</strong>, and <strong class="text-[#0F172A] font-semibold">DuckDB</strong>.
-            Run via CLI, Python, dbt, FastAPI, or Remote MCP (<code class="rounded bg-[#F1F5F9] border border-[#E2E8F0] px-1.5 py-0.5 text-[#0F172A] font-mono text-xs">/mcp</code>).
+            Run via CLI (<code class="rounded bg-[#F1F5F9] border border-[#E2E8F0] px-1.5 py-0.5 text-[#0F172A] font-mono text-xs">--json</code>), Python, dbt, FastAPI, or Remote MCP (<code class="rounded bg-[#F1F5F9] border border-[#E2E8F0] px-1.5 py-0.5 text-[#0F172A] font-mono text-xs">/mcp</code>).
           </p>
 
           <div class="flex flex-wrap gap-3">
@@ -251,6 +251,7 @@
                 <button data-tab="snowflake" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">Snowflake</button>
                 <button data-tab="databricks" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">Databricks</button>
                 <button data-tab="bigquery" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">BigQuery</button>
+                <button data-tab="semantic" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">Semantic</button>
                 <button data-tab="mcp" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">/mcp</button>
               </div>
               <button onclick="copyCode('hero-term-code', this)" class="copy-btn rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-mono text-slate-300 hover:text-white hover:border-slate-600">Copy</button>
@@ -334,7 +335,7 @@
             <div class="text-xs font-medium text-[#475569] mt-1">100% SQL Parity</div>
           </div>
           <div class="p-5 sm:p-6">
-            <div class="font-mono text-2xl sm:text-3xl font-extrabold text-[#059669]">23 Tools</div>
+            <div class="font-mono text-2xl sm:text-3xl font-extrabold text-[#059669]">38 Tools</div>
             <div class="text-xs font-medium text-[#475569] mt-1">MCP + Guardrails</div>
           </div>
           <div class="p-5 sm:p-6">
@@ -529,7 +530,8 @@
       <div class="white-card rounded-2xl overflow-hidden">
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5">
           <div id="int-tabs" class="flex flex-wrap gap-1.5 text-xs font-mono">
-            <button data-int="yaml" class="int-tab px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-medium">Config YAML + Overrides</button>
+            <button data-int="yaml" class="int-tab px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-medium">Config YAML + Lenses</button>
+            <button data-int="semantic" class="int-tab px-3 py-1.5 rounded-lg text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9]">Semantic & Segments</button>
             <button data-int="mcp" class="int-tab px-3 py-1.5 rounded-lg text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9]">Remote /mcp + Guardrails</button>
             <button data-int="dbt" class="int-tab px-3 py-1.5 rounded-lg text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9]">dbt (dbt_idr)</button>
             <button data-int="python" class="int-tab px-3 py-1.5 rounded-lg text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9]">Python SDK</button>
@@ -577,9 +579,12 @@
               <tr class="hover:bg-[#F8FAFC]"><td class="py-2.5 px-5 text-[#2563EB] font-semibold whitespace-nowrap">idr init</td><td class="py-2.5 px-5 font-sans text-[#475569]">Create idr_meta/work/out</td></tr>
               <tr class="hover:bg-[#F8FAFC]"><td class="py-2.5 px-5 text-[#2563EB] font-semibold whitespace-nowrap">idr doctor</td><td class="py-2.5 px-5 font-sans text-[#475569]">Verify creds & schemas</td></tr>
               <tr class="hover:bg-[#F8FAFC]"><td class="py-2.5 px-5 text-[#2563EB] font-semibold whitespace-nowrap">idr bootstrap</td><td class="py-2.5 px-5 font-sans text-[#475569]">Auto-model YAML config</td></tr>
-              <tr class="hover:bg-[#F8FAFC]"><td class="py-2.5 px-5 text-[#2563EB] font-semibold whitespace-nowrap">idr apply-config</td><td class="py-2.5 px-5 font-sans text-[#475569]">Batched MERGE metadata</td></tr>
-              <tr class="hover:bg-[#F8FAFC]"><td class="py-2.5 px-5 text-[#2563EB] font-semibold whitespace-nowrap">idr run --mode INCR</td><td class="py-2.5 px-5 font-sans text-[#475569]">Delta + state-diff run</td></tr>
-              <tr class="hover:bg-[#F8FAFC]"><td class="py-2.5 px-5 text-[#2563EB] font-semibold whitespace-nowrap">idr evaluate</td><td class="py-2.5 px-5 font-sans text-[#475569]">Confidence & audit sample</td></tr>
+              <tr class="hover:bg-[#F8FAFC]"><td class="py-2.5 px-5 text-[#2563EB] font-semibold whitespace-nowrap">idr config apply</td><td class="py-2.5 px-5 font-sans text-[#475569]">Batched MERGE metadata</td></tr>
+              <tr class="hover:bg-[#F8FAFC]"><td class="py-2.5 px-5 text-[#2563EB] font-semibold whitespace-nowrap">idr run --mode INCR</td><td class="py-2.5 px-5 font-sans text-[#475569]">Delta + Golden Layer v2</td></tr>
+              <tr class="hover:bg-[#F8FAFC]"><td class="py-2.5 px-5 text-[#2563EB] font-semibold whitespace-nowrap">idr semantic export</td><td class="py-2.5 px-5 font-sans text-[#475569]">Snowflake / DBX / dbt specs</td></tr>
+              <tr class="hover:bg-[#F8FAFC]"><td class="py-2.5 px-5 text-[#2563EB] font-semibold whitespace-nowrap">idr segments materialize</td><td class="py-2.5 px-5 font-sans text-[#475569]">Quality-gated cohorts</td></tr>
+              <tr class="hover:bg-[#F8FAFC]"><td class="py-2.5 px-5 text-[#2563EB] font-semibold whitespace-nowrap">idr capabilities --json</td><td class="py-2.5 px-5 font-sans text-[#475569]">Agent CLI manifest</td></tr>
+              <tr class="hover:bg-[#F8FAFC]"><td class="py-2.5 px-5 text-[#2563EB] font-semibold whitespace-nowrap">idr ai eval</td><td class="py-2.5 px-5 font-sans text-[#475569]">Prompt contract benchmark</td></tr>
               <tr class="hover:bg-[#F8FAFC]"><td class="py-2.5 px-5 text-[#2563EB] font-semibold whitespace-nowrap">idr privacy forget</td><td class="py-2.5 px-5 font-sans text-[#475569]">GDPR purge + suppression</td></tr>
             </tbody>
           </table>
@@ -648,42 +653,50 @@ pip install "sql-identity-resolution[duckdb,api,mcp]"
 # 2. Run 10,000-row synthetic quickstart
 idr quickstart --rows 10000 --output demo.duckdb
 
-# 3. Inspect or launch optional Explorer UI (+ /mcp)
-idr evaluate --platform duckdb --db demo.duckdb
-idr ui --platform duckdb --db demo.duckdb`,
+# 3. Inspect or launch optional Explorer + Semantic UI
+idr profiles quality -p duckdb --db demo.duckdb --json
+idr ui -p duckdb --db demo.duckdb`,
       snowflake: `export IDR_PLATFORM=snowflake
 export SNOWFLAKE_ACCOUNT="xy12345.us-east-1"
 export SNOWFLAKE_USER="IDR_SERVICE_USER"
 export SNOWFLAKE_WAREHOUSE="COMPUTE_WH"
 export SNOWFLAKE_DATABASE="IDR_TEST"
 
-idr init --platform snowflake
-idr bootstrap --platform snowflake --schema ECOMMERCE_SYNTH --output idr.yaml --apply
-idr run --platform snowflake --mode FULL
+idr init -p snowflake
+idr bootstrap -p snowflake --schema ECOMMERCE_SYNTH -o idr.yaml --apply
+idr run -p snowflake --mode FULL --emit-profile-provenance --emit-profile-quality
 # ✓ 6,297,049 entities -> 1,544,042 clusters in 170s`,
       databricks: `export DATABRICKS_HOST="adb-123456.azuredatabricks.net"
 export DATABRICKS_TOKEN="dapi..."
 export DATABRICKS_HTTP_PATH="/sql/1.0/warehouses/abc123"
 export DATABRICKS_CATALOG="main"
 
-idr init --platform databricks
-idr apply-config --platform databricks --config idr.yaml
-idr run --platform databricks --mode FULL
+idr init -p databricks
+idr config apply -p databricks --file idr.yaml
+idr run -p databricks --mode FULL --emit-profile-provenance --emit-profile-quality
 # ✓ 6,297,049 entities -> 1,544,042 clusters in 296s`,
       bigquery: `gcloud auth application-default login
 
-idr init --platform bigquery --project my-gcp-project --location US
-idr apply-config --platform bigquery --project my-gcp-project --config idr.yaml
-idr run --platform bigquery --project my-gcp-project --mode FULL
+idr init -p bigquery --project my-gcp-project --location US
+idr config apply -p bigquery --project my-gcp-project --file idr.yaml
+idr run -p bigquery --project my-gcp-project --mode FULL --emit-profile-quality
 # ✓ 6,297,049 entities -> 1,544,042 clusters in 306s`,
+      semantic: `# Zero-PII Semantic Publishing & Governed Segments (any industry domain)
+idr semantic inspect -p snowflake --json
+idr semantic export -p snowflake --format snowflake -o semantic_view.yaml --json
+idr semantic publish -p snowflake --apply-comments --json
+
+# Zero-PII AI discovery + quality-gated materialization
+idr segments suggest -p snowflake --goal "High-completeness conflict-free cohort" --json
+idr segments materialize high_value_clean -p snowflake --json`,
       mcp: `# Start FastAPI with Remote MCP mounted at POST /mcp (Streamable HTTP)
 uvicorn idr_api.main:app --host 0.0.0.0 --port 8000
 
-# Or standalone Streamable HTTP MCP server
+# Or standalone Streamable HTTP MCP server (38 tools)
 IDR_MCP_TRANSPORT=streamable-http idr-mcp
 
-# Agent tools: resolve_customer_360, discover_and_suggest_rules,
-# get_triage_queue, submit_evaluation_label, forget_customer_identity (2-step)`
+# Agent tools: resolve_entity_360, get_semantic_catalog, export_semantic_spec,
+# suggest_segments, materialize_segment, run_tiered_triage, forget_entity_identity`
     };
 
     const termEl = document.getElementById('hero-term-code');
@@ -747,10 +760,10 @@ IDR_MCP_TRANSPORT=streamable-http idr-mcp
       const extra = estPlat === 'bigquery' ? ' --project my-gcp-project' : (estPlat === 'duckdb' ? ' --db warehouse.duckdb' : '');
       document.getElementById('est-cmd').textContent =
 `# Headless run for ${rows.toLocaleString()} entities on ${estPlat}
-idr init --platform ${estPlat}${extra}
-idr apply-config --platform ${estPlat}${extra} --config idr_config.yaml
-idr run --platform ${estPlat}${extra} --mode FULL --strict
-idr evaluate --platform ${estPlat}${extra}`;
+idr init -p ${estPlat}${extra}
+idr config apply -p ${estPlat}${extra} --file idr_config.yaml
+idr run -p ${estPlat}${extra} --mode FULL --emit-profile-provenance --emit-profile-quality --strict
+idr semantic inspect -p ${estPlat}${extra} --json`;
     }
     document.getElementById('est-slider').addEventListener('input', updateEstimator);
     document.querySelectorAll('.est-plat').forEach(b => b.addEventListener('click', () => {
@@ -766,18 +779,23 @@ idr evaluate --platform ${estPlat}${extra}`;
 
     // Schema Browser
     const schemaTables = [
-      { schema: 'idr_meta', name: 'source_table', desc: 'Registered source tables, entity keys, and watermarks.', cols: [['table_id','STRING'],['table_fqn','STRING'],['entity_key_expr','STRING'],['watermark_column','STRING'],['is_active','BOOL']] },
+      { schema: 'idr_meta', name: 'source_table', desc: 'Registered source tables, structural role, domain entity_kind, and watermarks.', cols: [['table_id','STRING'],['table_fqn','STRING'],['entity_type','STRING'],['entity_kind','STRING'],['entity_key_expr','STRING'],['is_active','BOOL']] },
       { schema: 'idr_meta', name: 'rule', desc: 'Deterministic matching rules, canonicalizers, and max_group_size.', cols: [['rule_id','STRING'],['identifier_type','STRING'],['canonicalize','STRING'],['max_group_size','INT'],['is_active','BOOL']] },
       { schema: 'idr_meta', name: 'identity_override', desc: 'Manual FORCE_LINK, DO_NOT_LINK, and ISOLATE overrides.', cols: [['override_type','STRING'],['entity_key_a','STRING'],['entity_key_b','STRING'],['is_active','BOOL'],['created_at','TIMESTAMP']] },
+      { schema: 'idr_meta', name: 'lens_definition', desc: 'Policy-scoped identity lenses (e.g. strict_person, email_only, org_parent).', cols: [['lens_id','STRING'],['include_types_json','STRING'],['exclude_types_json','STRING'],['max_group_size','INT'],['is_active','BOOL']] },
+      { schema: 'idr_meta', name: 'segment_definition', desc: 'Saved domain-neutral segment definitions with read-only SQL predicates & quality gates.', cols: [['segment_id','STRING'],['entity_kind','STRING'],['lens_id','STRING'],['filter_sql','STRING'],['min_completeness','DOUBLE'],['exclude_conflicts','BOOL']] },
       { schema: 'idr_meta', name: 'privacy_suppression', desc: 'SHA-256 suppressed entity keys blocked from re-ingestion.', cols: [['entity_key_hash','STRING'],['request_id','STRING'],['suppressed_at','TIMESTAMP']] },
       { schema: 'idr_meta', name: 'privacy_audit_log', desc: 'Zero-PII GDPR / CCPA right-to-be-forgotten compliance ledger.', cols: [['request_id','STRING'],['target_hash','STRING'],['entities_purged','INT'],['executed_at','TIMESTAMP']] },
       { schema: 'idr_work', name: 'entities_delta', desc: 'Delta + candidate-expanded entities staged for current run.', cols: [['table_id','STRING'],['entity_key','STRING'],['watermark_value','TIMESTAMP']] },
-      { schema: 'idr_work', name: 'edges_new', desc: 'Anchor-based star edges (N-1 per group) after overrides.', cols: [['left_entity_key','STRING'],['right_entity_key','STRING'],['identifier_type','STRING'],['score','DOUBLE']] },
+      { schema: 'idr_work', name: 'edges_new', desc: 'Anchor-based star edges (N-1 per group) after overrides and entity_kind isolation.', cols: [['left_entity_key','STRING'],['right_entity_key','STRING'],['identifier_type','STRING'],['score','DOUBLE']] },
       { schema: 'idr_out', name: 'identity_resolved_membership_current', desc: 'Canonical mapping of every entity_key to persistent resolved_id.', cols: [['entity_key','STRING'],['resolved_id','STRING'],['updated_at','TIMESTAMP']] },
-      { schema: 'idr_out', name: 'identity_clusters_current', desc: 'Cluster confidence, edge diversity, and fan-out metrics.', cols: [['resolved_id','STRING'],['cluster_size','INT'],['confidence_score','DOUBLE'],['max_fanout','INT'],['updated_at','TIMESTAMP']] },
-      { schema: 'idr_out', name: 'golden_profiles', desc: 'Consolidated Customer 360 profile via survivorship rules.', cols: [['resolved_id','STRING'],['run_id','STRING'],['updated_at','TIMESTAMP']] },
+      { schema: 'idr_out', name: 'identity_clusters_current', desc: 'Cluster confidence, edge diversity, and subject_fanout metrics.', cols: [['resolved_id','STRING'],['cluster_size','INT'],['confidence_score','DOUBLE'],['subject_fanout','INT'],['updated_at','TIMESTAMP']] },
+      { schema: 'idr_out', name: 'golden_profiles', desc: 'Consolidated Entity 360 profile via type-reconciled survivorship rules.', cols: [['resolved_id','STRING'],['run_id','STRING'],['updated_at','TIMESTAMP']] },
+      { schema: 'idr_out', name: 'golden_profile_provenance', desc: 'Per-attribute winning source lineage and conflict detection.', cols: [['resolved_id','STRING'],['attribute_name','STRING'],['strategy','STRING'],['winning_source_id','STRING'],['has_conflict','BOOL']] },
+      { schema: 'idr_out', name: 'golden_profile_quality', desc: 'Per-entity completeness score and conflicting attribute counts.', cols: [['resolved_id','STRING'],['completeness_score','DOUBLE'],['populated_attributes','INT'],['has_conflicts','BOOL']] },
+      { schema: 'idr_out', name: 'identity_activation_delta', desc: 'Opt-in Reverse-ETL cluster transition feed (NEW, MERGED, SPLIT, PROFILE_CHANGED).', cols: [['run_id','STRING'],['resolved_id','STRING'],['change_type','STRING'],['profile_changed','BOOL'],['emitted_at','TIMESTAMP']] },
       { schema: 'idr_out', name: 'evaluation_sample', desc: 'Stratified audit pairs for precision/recall & LLM-as-a-judge labeling.', cols: [['sample_id','STRING'],['confidence_score','DOUBLE'],['human_label','STRING'],['sampled_at','TIMESTAMP']] },
-      { schema: 'idr_out', name: 'resolved_id_crosswalk', desc: 'Historical ledger of cluster merges and splits across runs.', cols: [['run_id','STRING'],['old_resolved_id','STRING'],['new_resolved_id','STRING'],['changed_at','TIMESTAMP']] },
+      { schema: 'idr_out', name: 'resolved_id_crosswalk', desc: 'Historical ledger of cluster merges and splits across runs.', cols: [['previous_resolved_id','STRING'],['current_resolved_id','STRING'],['change_type','STRING'],['entities_moved','INT'],['run_id','STRING'],['updated_at','TIMESTAMP']] },
     ];
     const pillClass = { STRING: 'pill-string', TIMESTAMP: 'pill-ts', INT: 'pill-int', DOUBLE: 'pill-float', BOOL: 'pill-bool' };
     let activeSchema = 'all';
@@ -818,35 +836,48 @@ idr evaluate --platform ${estPlat}${extra}`;
     // Integrations tabs
     const intSnippets = {
       yaml: `sources:
-  - id: customers
-    table: IDR_TEST.ECOMMERCE_SYNTH.CUSTOMERS
-    entity_type: PERSON
-    entity_key: customer_id
-    watermark: created_at
+  - id: ehr_patients
+    table: RAW_HEALTH.EHR_PATIENTS
+    entity_type: PRIMARY
+    entity_kind: patient     # Isolates graph edges from other kinds (e.g. provider, organization)
+    entity_key: pid
+    watermark_column: updated_at
     identifiers:
+      - { type: mrn, expr: mrn, issuer: facility_id }
       - { type: email, expr: email }
-      - { type: phone, expr: phone }
-    attributes:
-      - { name: first_name, expr: first_name }
-      - { name: last_name, expr: last_name }
 
-use_default_exclusions: true
-rules:
-  - { id: "104", type: EXACT, match_keys: [email], priority: 1, canonicalize: EMAIL_STANDARD, max_group_size: 50 }
-overrides:
-  - { type: DO_NOT_LINK, entity_key_a: "crm:101", entity_key_b: "crm:102", reason: "Shared household phone" }`,
-      mcp: `# 1. Remote Streamable HTTP endpoint mounted inside FastAPI at /mcp
-#    Plus stdio (idr-mcp) and standalone HTTP (IDR_MCP_TRANSPORT=streamable-http idr-mcp)
+golden_profile_options:
+  emit_provenance: true
+  emit_quality: true
+  lenses: ["email_strict"]
 
-# 2. Agent-native tools & two-step safety guardrails:
-preview = forget_customer_identity(identifier_value="alice@example.com", dry_run=True)
-# -> returns blast_radius_summary + 5-min confirmation_token
-forget_customer_identity(identifier_value="alice@example.com", dry_run=False, confirmation_token=preview["confirmation_token"])
+lenses:
+  - { id: email_strict, include_types: [EMAIL] }`,
+      semantic: `# 1. Build Zero-PII catalog & export Snowflake Semantic View / Databricks Metric View / dbt
+idr semantic inspect -p snowflake --json
+idr semantic export -p snowflake --format snowflake --schema idr_out -o semantic_view.yaml --json
+idr semantic export -p databricks --format databricks --catalog prod --schema idr_out -o metric_view.yaml --json
+idr semantic publish -p snowflake --apply-comments --json
 
-# 3. Quality triage loop & self-discovery:
-get_triage_queue(max_confidence=0.45, limit=20)
-submit_evaluation_label(sample_id="smp_1", label="NON_MATCH", rationale="Shared store phone")
-# Resources: idr://spec/config-schema | idr://spec/cli-commands | idr://spec/canonicalizers`,
+# 2. Discover & materialize quality-gated segments in any industry domain
+idr segments suggest -p snowflake --goal "High-risk conflict-free entities" --json
+idr segments create high_risk_clean -p snowflake --entity-kind patient \\
+  --filter "risk_tier = 'HIGH' AND annual_claim_cost >= 20000" \\
+  --min-completeness 0.7 --exclude-conflicts --min-confidence 0.8 --json
+idr segments materialize high_risk_clean -p snowflake --json`,
+      mcp: `# 1. Remote Streamable HTTP endpoint mounted inside FastAPI at /mcp (38 agent tools)
+#    Plus stdio (idr mcp) and standalone HTTP (IDR_MCP_TRANSPORT=streamable-http idr-mcp)
+
+# 2. Domain-neutral resolution, semantic discovery & governed segments:
+get_semantic_catalog(lens_id="default")
+export_semantic_spec(format="snowflake", schema="idr_out")
+suggest_segments(goal="Priority tier without survivorship conflicts", max_suggestions=5)
+materialize_segment(segment_id="priority_clean", filter_sql="tier = 'GOLD'", exclude_conflicts=True)
+
+# 3. Two-step safety guardrails & 3-tier triage:
+preview = forget_entity_identity(identifier_value="alice@example.com", dry_run=True)
+forget_entity_identity(identifier_value="alice@example.com", dry_run=False, confirmation_token=preview["confirmation_token"])
+# Resources: idr://semantic/golden-catalog | idr://spec/config-schema | idr://spec/cli-commands`,
       dbt: `# Export live warehouse metadata or YAML directly to 7 dbt_idr seed CSVs
 idr dbt export --file idr_config.yaml --output-dir dbt_idr/seeds
 
@@ -916,11 +947,15 @@ idr run --platform bigquery --project my-gcp-project --mode FULL`
     // In-page Docs Reader
     const docPages = [
       { file: 'getting-started.md', label: 'Getting Started' },
+      { file: 'semantic-and-segments.md', label: 'Semantic & Segments' },
       { file: 'concepts-and-architecture.md', label: 'Concepts & Architecture' },
       { file: 'algorithm-and-graph-engine.md', label: 'Algorithm & Graph Engine' },
       { file: 'configuration-and-governance.md', label: 'Config & Governance' },
       { file: 'warehouses-and-schema.md', label: 'Warehouses & Schema' },
       { file: 'interfaces-and-dbt.md', label: 'Interfaces, MCP & dbt' },
+      { file: 'ai-configuration-and-review.md', label: 'Zero-PII AI & Review' },
+      { file: 'output-previews-and-evaluation.md', label: 'Output Previews & Eval' },
+      { file: 'engine-safeguards.md', label: 'Engine Safeguards' },
       { file: 'databricks-app.md', label: 'Databricks App' },
       { file: 'llms.txt', label: 'Agent Spec (llms.txt)' }
     ];

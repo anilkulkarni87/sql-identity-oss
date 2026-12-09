@@ -320,7 +320,7 @@ export default function Settings() {
                 <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line text-xs">
                     <div className="px-4 py-3">
                         <div className="text-ink-muted">UI / Engine Version</div>
-                        <div className="font-mono font-semibold text-ink mt-0.5">v0.7.0</div>
+                        <div className="font-mono font-semibold text-ink mt-0.5">v0.8.0</div>
                     </div>
                     <div className="px-4 py-3">
                         <div className="text-ink-muted">License</div>

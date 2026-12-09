@@ -39,6 +39,7 @@ _EXPECTED_PROMPT_IDS = frozenset(
         "lens.draft",
         "copilot.router",
         "copilot.runtime_trend",
+        "segment.suggest",
     }
 )
 _USER_FACING_PROMPT_IDS = (
@@ -47,6 +48,7 @@ _USER_FACING_PROMPT_IDS = (
     "lens.draft",
     "copilot.router",
     "copilot.runtime_trend",
+    "segment.suggest",
 )
 
 

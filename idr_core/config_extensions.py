@@ -2,7 +2,13 @@
 
 import json
 
-EXTENSION_KEYS = ("evaluation", "grouped_outputs", "activation_delta", "generate_evidence")
+EXTENSION_KEYS = (
+    "evaluation",
+    "grouped_outputs",
+    "activation_delta",
+    "generate_evidence",
+    "golden_profile_options",
+)
 
 
 def read_extensions(adapter):

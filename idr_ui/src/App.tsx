@@ -3,7 +3,7 @@ import { Routes, Route, Link, useLocation } from 'react-router-dom'
 import {
     LayoutDashboard, Network, History, Settings as SettingsIcon,
     Database, SlidersHorizontal, PanelLeftClose, PanelLeftOpen,
-    Menu, X, Sun, Moon, Play, Bot, Loader2
+    Menu, X, Sun, Moon, Play, Bot, Loader2, Layers
 } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, setTokenGetter } from './api/client'
@@ -19,10 +19,12 @@ const Runs = lazy(() => import('./pages/Runs'))
 const Settings = lazy(() => import('./pages/Settings'))
 const SetupWizard = lazy(() => import('./pages/Setup/SetupWizard'))
 const DataModel = lazy(() => import('./pages/DataModel'))
+const SemanticPage = lazy(() => import('./pages/Semantic'))
 
 const NAV_ITEMS = [
     { to: '/', label: 'Dashboard', icon: LayoutDashboard, section: 'Observe' },
     { to: '/explorer', label: 'Explorer', icon: Network, section: 'Observe' },
+    { to: '/semantic', label: 'Semantic & Segments', icon: Layers, section: 'Observe' },
     { to: '/runs', label: 'Run History', icon: History, section: 'Observe' },
     { to: '/model', label: 'Data Model', icon: Database, section: 'Configure' },
     { to: '/setup', label: 'Identity Studio', icon: SlidersHorizontal, section: 'Configure' },
@@ -104,6 +106,8 @@ function AppShell() {
             queryClient.invalidateQueries({ queryKey: ['cluster'] })
             queryClient.invalidateQueries({ queryKey: ['distribution'] })
             queryClient.invalidateQueries({ queryKey: ['rules'] })
+            queryClient.invalidateQueries({ queryKey: ['semanticCatalog'] })
+            queryClient.invalidateQueries({ queryKey: ['segments'] })
         }
         wasRunningRef.current = isRunActive
     }, [isRunActive, queryClient])
@@ -150,7 +154,7 @@ function AppShell() {
                                     SQL-IDR
                                 </div>
                                 <div className="text-[10px] font-mono text-ink-muted truncate">
-                                    v0.7.0
+                                    v0.8.0
                                 </div>
                             </div>
                         )}
@@ -344,6 +348,7 @@ function AppShell() {
                             <Route path="/" element={<Dashboard />} />
                             <Route path="/setup" element={<SetupWizard />} />
                             <Route path="/explorer" element={<Explorer />} />
+                            <Route path="/semantic" element={<SemanticPage />} />
                             <Route path="/runs" element={<Runs />} />
                             <Route path="/model" element={<DataModel />} />
                             <Route path="/settings" element={<Settings />} />

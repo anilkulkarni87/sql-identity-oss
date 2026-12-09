@@ -243,23 +243,33 @@ idr privacy forget --platform duckdb --db demo.duckdb \
    - `idr_out.identity_identifiers_current`
    - `idr_out.resolved_id_crosswalk`
    - `idr_work.entities_delta`, `idr_work.identifiers_extracted`, `idr_work.identifiers_all`, `idr_work.entity_attributes`, `idr_work.edges_new`, `idr_work.lp_labels`
-3. Recomputes or removes affected cluster summaries in `idr_out.identity_clusters_current` and `idr_out.golden_profile_current`.
-4. Inserts an immutable audit record (`request_id`, `request_type`, `target_value`, `affected_entities_count`, `affected_clusters_count`, `tables_purged`, `requested_by`, `reason`, `executed_at`, `status`) into `idr_meta.privacy_audit_log`.
+3. Recomputes or removes affected cluster summaries in `idr_out.identity_clusters_current` and `idr_out.golden_profiles`.
+4. Inserts an immutable Zero-PII audit record (`request_id`, `search_type`, `target_hash`, `resolved_id_hash`, `entities_purged`, `edges_purged`, `profiles_purged`, `status`, `requested_by`, `reason`, `executed_at`) into `idr_meta.privacy_audit_log`.
 
 ---
 
 ## 6. Multi-Lens Identity Views (`lenses:`)
 
-Different downstream teams often need different definitions of "who is the same customer" over the **exact same source data** — for example:
-- **Compliance / Login (`strict_person`)**: merge only on high-precision keys (`EMAIL`, `CUSTOMER_ID`) so family members sharing a phone or home address never merge.
-- **Marketing / Attribution (`household`)**: merge on `EMAIL`, `PHONE`, and `ADDRESS_ID` to see household-level reach.
-- **Brand / Channel Isolation (`instore_only`)**: restrict the graph to a subset of sources via glob patterns (`*instore*`, `crm*`).
+### Why Lenses Matter: The "One Golden Graph" Trap
 
-Instead of maintaining separate config files or re-scanning your warehouse tables N times, **Multi-Lens Identity** (also referred to as **Identity Lenses** or **Policy Views**) runs Stages 1–5 (entity extraction, canonicalization, exclusions, and superset edge building into `idr_work.edges_new`) **once**, and then projects each lens's policy over that superset edge graph in **Stage 8 (`Multi-Lens Views`)**.
+Most identity engines force an entire organization into a single definition of identity—a compromise that satisfies nobody:
+- **Too aggressive** for Fraud, Compliance, or Auth teams (merging two family members or colleagues because they shared a phone or office address breaks access control and clinical/financial safety).
+- **Too strict** for Analytics, Attribution, or Care-Coordination teams (under-counting household reach or multi-channel behavior when only exact government/account IDs are allowed).
 
-### Configuration (`lenses:`)
+Historically, teams worked around this by duplicating ETL pipelines across multiple projects—multiplying warehouse compute costs $N\times$ and causing cluster IDs to drift out of sync.
 
-Add an optional `lenses:` list to your `config.yaml` (or configure it via the dropdowns in **Identity Studio → 2. Matching Rules → Multi-Lens Identity Views**):
+**Multi-Lens Identity Views** solve this in a **single warehouse pass**: Stages 1–5 (extraction, canonicalization, exclusions, and superset edge building into `idr_work.edges_new`) execute **once**, and **Stage 8** projects each lens's policy independently over that superset edge graph—giving every team its own isolated membership, stabilized `resolved_id`s, lens-scoped Golden Profiles (`idr_out.golden_profiles_<lens>`), Semantic Views, and Governed Segments.
+
+| Domain | High-Precision Lens | Broader Grouping Lens |
+| :--- | :--- | :--- |
+| **Retail / Commerce** | `strict_person` (`[EMAIL, CUSTOMER_ID]`) — Loyalty, Auth, Privacy | `household` (`[EMAIL, PHONE, ADDRESS_ID]`) — Attribution, Household Reach |
+| **Healthcare** | `clinical_patient` (`[MRN, SSN]`) — EHR Care & HIPAA Boundaries | `family_billing` (`[MRN, GUARANTOR_PHONE, ADDRESS_ID]`) — Billing & Outreach |
+| **B2B / Enterprise** | `contact_individual` (`[WORK_EMAIL, CONTACT_ID]`) — User Seat / ABM | `buying_committee` (`[DOMAIN, EIN]`) — Account-Level Rollups |
+| **Financial / Fintech** | `kyc_verified` (`[GOV_ID, ACCOUNT_ID]`) — Risk & Compliance | `counterparty_network` (`[EMAIL, PHONE, DEVICE_ID]`) — Fraud Ring Signals |
+
+### Configuration (`lenses:`) & Materialized Lens Profiles
+
+Add an optional `lenses:` list (plus `golden_profile_options.lenses` if you want lens-specific surviving golden profile tables) to your `config.yaml`, create lenses via `idr lenses create`, or configure them in **Identity Studio → 2. Matching Rules → Multi-Lens Views**:
 
 ```yaml
 lenses:
@@ -274,6 +284,11 @@ lenses:
     include_types: [PHONE, INSTORE_ACCOUNT_ID, CUSTOMER_ID]
     exclude_types: [ADDRESS_ID]
     source_filter: ["*instore*"]
+
+golden_profile_options:
+  emit_provenance: true
+  emit_quality: true
+  lenses: ["strict_person", "household"]   # Materializes idr_out.golden_profiles_<lens>
 ```
 
 | Field | Description |
@@ -290,26 +305,31 @@ lenses:
 3. **Materialized Outputs**:
    - `idr_out.identity_lens_membership_current` (`lens_id`, `entity_key`, `resolved_id`, `updated_at`, `run_id`)
    - `idr_out.identity_lens_clusters_current` (`lens_id`, `resolved_id`, `cluster_size`, `updated_at`, `run_id`)
+   - `idr_out.golden_profiles_<lens>` (when listed under `golden_profile_options.lenses`)
 
-### CLI & UI Usage
+### CLI, Semantic & UI Usage
 
 ```bash
 # Run all configured lenses in one pass (default)
-idr run --platform duckdb --db warehouse.duckdb --mode FULL
+idr run -p duckdb --db warehouse.duckdb --mode FULL
 
-# Run a single lens only
-idr run --platform duckdb --db warehouse.duckdb --mode INCR --lens strict_person
+# Create or manage lenses declaratively from CLI
+idr lenses create strict_person -p duckdb --db warehouse.duckdb --include EMAIL,CUSTOMER_ID --json
+idr lenses list -p duckdb --db warehouse.duckdb --json
 
-# List configured lenses
-idr lenses list --platform duckdb --db warehouse.duckdb
+# Compare cluster boundaries between two lenses (merged-in-A-only vs merged-in-B-only)
+idr lenses diff strict_person household -p duckdb --db warehouse.duckdb --limit 25 --json
 
-# Compare clusterings between two lenses (shows merged-in-A-only vs merged-in-B-only)
-idr lenses diff strict_person household --platform duckdb --db warehouse.duckdb --limit 25
+# Publish Zero-PII Semantic Views or materialize Governed Segments scoped to a specific lens
+idr semantic inspect -p duckdb --db warehouse.duckdb --lens strict_person --json
+idr semantic export -p duckdb --db warehouse.duckdb --lens strict_person --format snowflake --json
+idr segments create strict_high_tier -p duckdb --db warehouse.duckdb --lens strict_person --filter "tier = 'GOLD'" --json
 ```
 
 In the Web UI:
 - **Identity Studio → 2. Matching Rules**: Configure lenses using the **Include types**, **Exclude types**, and **Source filter** dropdowns.
 - **Identity Studio → 4. Run & Verify**: Optionally select a single **Target Lens**, and monitor Stage 8 (**Multi-Lens Views**) runtime and row counts.
-- **Explorer**: Switch between **Primary Graph** and any lens using the **Lens** dropdown, or click **Compare Lenses** to inspect cross-lens merge differences.
+- **Explorer (`/explorer`)**: Switch between **Primary Graph** and any lens using the **Lens** dropdown, or click **Compare Lenses** (`diff_lenses_summary` in MCP) to audit cross-lens merge differences.
+- **Semantic & Segments (`/semantic`)**: Switch the top-right **Lens selector** to inspect catalog stats, export semantic YAML, or materialize governed segments per lens.
 
 
