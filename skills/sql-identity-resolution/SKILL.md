@@ -1,164 +1,235 @@
 ---
 name: sql-identity-resolution
-description: Warehouse-native deterministic identity resolution and Customer 360 context grounding across DuckDB, Snowflake, BigQuery, and Databricks. Use when resolving duplicate customer records, profiling tables for PII/identifiers, simulating match rules, exporting dbt_idr seeds, or grounding AI agents with unified Customer 360 profiles.
+description: Headless warehouse-native identity resolution and Golden Layer v2 CLI/MCP workflow across DuckDB, Snowflake, BigQuery, and Databricks. Use when the user already has raw tables loaded and wants an autonomous agent to securely authenticate (via local default configs or env vars), discover schemas, author/validate `idr_config.yaml`, preview `--dry-run` impact, execute `FULL`/`INCR` resolution runs with provenance & quality, inspect clusters/profiles, or steward exclusions, overrides, and lenses.
 ---
 
-# SQL Identity Resolution (`sql-identity-oss`) Agent Skill
+# SQL Identity Resolution (`idr`) — 4-Platform Operator Skill
 
-Use this skill whenever the user wants to:
-1. **Discover & Configure Identity Resolution:** Profile warehouse tables (`DuckDB`, `Snowflake`, `BigQuery`, `Databricks`) to identify entity keys, matchable identifiers (`EMAIL`, `PHONE`, `LOYALTY_ID`, etc.), and survivorship rules.
-2. **Simulate & Prevent Supernodes:** Preview the impact of matching rules (`max_group_size` guardrails, skipped identifier groups, dry-run cluster movement) before touching production tables.
-3. **Export to Governed `dbt` Production (`dbt_idr`):** Compile discovered or active YAML/metadata configurations directly into the 7 standard `dbt_idr` seed CSVs.
-4. **Resolve Customer 360 Context (Agent Grounding):** Look up any customer identifier (`email`, `phone`, `entity_key`) to retrieve the deterministic Golden Profile, linked cross-system accounts, and Spanning Tree confidence score before taking downstream actions.
+Drive end-to-end deterministic + fuzzy identity resolution across **DuckDB, Snowflake, BigQuery, and Databricks** strictly through `idr` CLI commands (or `idr mcp`) on tables the user has already loaded.
 
 ---
 
-## Standard Agentic Workflow (MCP Tools)
+## 1. Security, Authentication & Isolation Guardrails
 
-When connected to the `idr` FastMCP server (`idr-mcp` or `python -m idr_mcp.server`), always follow this state-machine sequence:
+### Non-Negotiable Security Rules
+1. **Never print, echo, log, or embed secrets.** Do not inspect or output contents of passwords, PATs, OAuth client secrets, private key files, `~/.snowflake/connections.toml`, `~/.databrickscfg`, `~/.dbt/profiles.yml`, or `~/.config/gcloud` JSON files.
+2. **Rely on `idr`'s native local credential discovery first** (precedence: `Environment Variables` → `Platform CLI Configs` → `dbt Profiles` → `gcloud ADC` → `Local DuckDB files`):
 
-### Step 1: Check System State (`get_system_status`)
-Call `get_system_status()` first. It returns one of four explicit states:
-- `DISCONNECTED`: No active warehouse adapter. Set `IDR_PLATFORM` / `IDR_DATABASE` or connect via the Setup API.
-- `CONNECTED_UNINITIALIZED`: Connected to the warehouse, but `idr_meta` tables or rules are not yet initialized. Proceed to Step 2.
-- `CONNECTED_READY`: Metadata and rules exist. Check `has_runs` to see if clusters are populated.
-- `STALE`: Connection dropped; `get_adapter()` will auto-heal from saved credentials.
+| Platform | Default Local Config / Auth Mechanism | Recommended Connection Flags | Notes |
+|---|---|---|---|
+| **DuckDB** | File path (`*.duckdb`) or `IDR_DATABASE` | `-p duckdb --db <path>` | Purely local; zero network/auth required |
+| **Snowflake** | `~/.snowflake/connections.toml` (supports `SNOWFLAKE_JWT` key-pair, `role`, `default_connection_name`), `SNOWFLAKE_*` env vars, or dbt profile | `-p snowflake [--connection <name>]` | Use `--connection <name>` (or `IDR_SNOWFLAKE_CONNECTION`) if multiple profiles exist; `connections.toml` takes precedence over stale `~/.dbt/profiles.yml` |
+| **BigQuery** | `gcloud auth application-default login` (ADC) + GCP project | `-p bigquery --project <gcp_project> [--location US]` | Or set `IDR_PROJECT` / `GOOGLE_CLOUD_PROJECT`; match `--location` to the region of the user's raw datasets |
+| **Databricks** | `~/.databrickscfg` (`[DEFAULT]` or named profile) or `DATABRICKS_HOST` + `DATABRICKS_HTTP_PATH` + `DATABRICKS_TOKEN` / OAuth M2M (`DATABRICKS_CLIENT_ID` + `DATABRICKS_CLIENT_SECRET`) | `-p databricks [--connection <profile>]` | Use `--connection <profile>` (e.g. `token`) if `[DEFAULT]` omits `http_path`; optionally set `DATABRICKS_CATALOG` for Unity Catalog |
 
-### Step 2: Zero-Config Discovery (`discover_and_suggest_rules`)
-Call `discover_and_suggest_rules(schema="<schema>", sample_size=500, output_file="idr_config.yaml")` to:
-- Statistically scan candidate tables.
-- Auto-detect primary keys, watermarks, PII columns (`EMAIL`, `PHONE`), and survivorship attributes.
-- Produce a validated `suggested_config` YAML structure.
-
-### Step 3: Pre-Flight Simulation (`simulate_rule_impact` & `dry_run_pipeline`)
-Never run unverified rules in production without checking for giant-cluster snowballs:
-1. Call `simulate_rule_impact(rule={"id": "email_exact", "match_keys": ["email"], "max_group_size": 50})` to detect placeholder values (`test@example.com`, `0000000000`) that exceed `max_group_size`.
-2. Call `apply_config(config_yaml=..., initialize_schema=True)` followed by `dry_run_pipeline(run_mode="FULL")` to inspect `new_entities` and `moved_entities` without mutating production tables.
-
-### Step 4: Execute or Export to `dbt_idr`
-Choose the target runtime:
-- **In-Place Warehouse Execution:** Call `trigger_pipeline_run(run_mode="FULL")` (or `"INCR"` for incremental watermark processing).
-- **Governed `dbt` Handoff:** Call `export_dbt_seeds(output_dir="dbt_idr/seeds", config_yaml=...)` (or CLI `idr dbt export --file idr_config.yaml --output-dir dbt_idr/seeds`) to generate:
-  - `idr_sources.csv`
-  - `idr_identifier_mappings.csv`
-  - `idr_attribute_mappings.csv`
-  - `idr_rules.csv`
-  - `idr_exclusions.csv`
-  - `idr_survivorship_rules.csv`
-  - `idr_overrides.csv`
-
-### Step 5: Deterministic Customer 360 Grounding (`resolve_customer_360`)
-Before executing customer-facing actions (support tickets, billing adjustments, CRM merges):
-1. Call `resolve_customer_360(identifier_value="<email_or_phone>")`.
-2. Inspect `confidence_score` and `risk_flags`:
-   - If `confidence_score >= 0.90` and `risk_flags` is empty: safe for automated agent execution.
-   - If `LOW_CONFIDENCE_CLUSTER` or `HIGH_CARDINALITY_CLUSTER` is present: call `explain_cluster(resolved_id)` or `explain_edge(entity_key_a, entity_key_b)` and request human confirmation.
+3. **Always isolate staging/test runs when requested:**
+   - Set `IDR_SCHEMA_PREFIX=<prefix>_` on every command to redirect `idr_meta`, `idr_work`, and `idr_out` into `<prefix>_idr_meta`, `<prefix>_idr_work`, `<prefix>_idr_out` without touching existing tables.
+   - When using `IDR_SCHEMA_PREFIX` on BigQuery, omit default `--dataset idr_out` / `--meta-dataset idr_meta` / `--work-dataset idr_work` flags (only pass explicit `--dataset` names if overriding them directly).
+4. **Prevent destructive accidents:**
+   - **Never run `idr init --reset`** against an existing environment without explicit user confirmation (it drops and recreates `idr_*` metadata/output tables). Use `idr init --json` without `--reset` to initialize safely/idempotently.
+   - **Always run `--dry-run`** before committing risky rule changes (`idr run --config idr_config.yaml --dry-run --json`) and before purging data (`idr privacy forget ... --dry-run`).
 
 ---
 
-## CLI Quick Reference
+## 2. Autonomous End-to-End CLI Workflow
 
+Store connection args cleanly in your command pattern (abbreviated `<CONN>` below = e.g. `-p snowflake --connection default`, `-p bigquery --project my-proj --location US`, `-p databricks --connection token`, or `-p duckdb --db path.duckdb`).
+
+### Step 0: Self-Discover Live Capabilities
+Inspect the live CLI option schemas, valid survivorship strategies, YAML `config_schema`, and recommended workflows before generating config:
 ```bash
-# Launch interactive Studio UI + API in browser (zero Node.js required):
-idr ui
-
-# Run 60-second local DuckDB demo:
-idr quickstart
-
-# Run IDR pipeline (platform auto-detected from --db, --project, or env):
-idr run --db my_warehouse.duckdb --config idr_config.yaml --mode FULL
-
-# Export YAML or live warehouse metadata to dbt_idr seed CSVs:
-idr dbt export --file idr_config.yaml --output-dir dbt_idr/seeds
-
-# Start FastMCP server over stdio or Streamable HTTP:
-idr-mcp
-IDR_MCP_TRANSPORT=streamable-http idr-mcp
-
-# Headless CLI lifecycle:
-idr init --platform <duckdb|snowflake|bigquery|databricks>
-idr doctor --platform <platform>
-idr bootstrap --platform <platform> --schema <schema> --output idr_config.yaml [--apply]
-idr apply-config --platform <platform> --config idr_config.yaml
-idr run --platform <platform> --mode <FULL|INCR> [--dry-run] [--strict]
-idr evaluate --platform <platform>
-idr privacy forget --platform <platform> --identifier <val> [--dry-run]
-idr plugins list
-
-# Built-in AI Assistant (local Ollama or BYOK with automatic PII masking):
-idr ai models
-idr ai test --provider ollama --model llama3.2
-idr ai ask --platform <platform> "Why did cluster sizes spike?"
-idr explain <resolved_id> --platform <platform>
-idr triage --platform <platform>
+idr capabilities --json
 ```
 
----
+### Step 1: Initialize Metadata & Discover User Tables
+```bash
+# Safe idempotent init (omit --reset unless starting a fresh scratch schema)
+idr init <CONN> --json
 
-## Config Modeling Reference (`idr_config.yaml` / `.json`)
+# Discover user tables (excludes idr_* system schemas by default)
+idr discover tables <CONN> [--schema <raw_schema>] --json
 
-> **Handling Duplicate or Keyless `entity_key`s**:
-> - **Composite key**: Use a SQL expression, e.g. `entity_key: "CONCAT(tenant_id, '_', id)"`.
-> - **Keyless tables**: Set `entity_key: AUTO` (with optional `key_columns: [email, session_id]`) to synthesize a deterministic dialect-aware SHA-256 key.
-> - **Duplicate keys**: Set `deduplicate: true` and `dedup_order_by: "updated_at DESC"` on the source to deduplicate with `ROW_NUMBER()` before extraction. `NULL` entity keys are filtered automatically.
+# Inspect exact column names and SQL types per candidate table
+idr discover columns <table> <CONN> --json
+```
 
+### Step 2: Author, Validate, Preview & Apply Configuration
+You can either author `idr_config.yaml` directly from `capabilities --json` (`config_schema`) or auto-generate a starting draft:
+- **Zero-PII AI Draft (optional):** `idr ai generate-config <CONN> [--schema <raw_schema>] -o idr_config.yaml --reasoning-out report.json`
+- **Statistical Bootstrap Draft (optional):** `idr bootstrap <CONN> [--schema <raw_schema>] -o idr_config.yaml --json`
+
+#### Verified `idr_config.yaml` Template
 ```yaml
 sources:
-  - id: customers                    # Unique logical source ID
-    table: db.schema.customers       # FQN (db.schema.table for Snowflake, project.dataset.table for BQ, schema.table for Databricks/DuckDB)
-    entity_type: PERSON
-    entity_key: customer_id          # Primary row key expression, or AUTO
-    deduplicate: false               # Optional: true to dedup duplicate entity_key rows
-    dedup_order_by: "updated_at DESC" # Optional: ORDER BY for deduplicate: true
-    watermark: updated_at            # Optional incremental timestamp column
-    watermark_lookback: 60           # Optional lookback minutes
+  - id: crm                              # Short SQL identifier; engine builds entity_key as "crm:<key>"
+    table: raw_schema.raw_crm            # FQN matching `idr discover tables`
+    entity_type: PRIMARY                 # PRIMARY (profiled subject) | EVENT (linked child record)
+    entity_kind: person                  # Domain isolation scope (default: person)
+    entity_key: customer_id              # Raw column or SQL expression (NEVER pre-prefix with 'crm:')
+    watermark_column: updated_at         # Monotonic column for INCR mode
     identifiers:
-      - type: email
+      - type: EMAIL
         expr: email
-      - type: phone
-        expr: phone_number
+      - type: PHONE
+        expr: phone
     attributes:
       - name: first_name
         expr: first_name
+      - name: last_name
+        expr: last_name
+      - name: email
+        expr: email
+      - name: phone
+        expr: phone
+      - name: loyalty_score              # Cross-source types (e.g. INT vs DOUBLE) reconcile automatically
+        expr: loyalty_score
+      - name: updated_at                 # Shared alias allows RECENCY across crm.updated_at & ecom.modified_at
+        expr: updated_at
+
+  - id: ecom
+    table: raw_schema.raw_ecom
+    entity_type: PRIMARY
+    entity_key: account_id
+    watermark_column: modified_at
+    identifiers:
+      - type: EMAIL
+        expr: user_email
+      - type: PHONE
+        expr: mobile_phone
+    attributes:
+      - name: first_name
+        expr: given_name
+      - name: loyalty_score
+        expr: loyalty_score
+      - name: updated_at
+        expr: modified_at
+
+  - id: orders
+    table: raw_schema.raw_orders
+    entity_type: EVENT                   # Links to clusters without diluting primary profiles
+    entity_key: order_id
+    watermark_column: ordered_at
+    identifiers:
+      - type: EMAIL
+        expr: buyer_email
+    attributes: []
 
 use_default_exclusions: true
 
 rules:
-  - id: "104"
+  - id: r_email
     type: EXACT
-    match_keys: [email]
+    match_keys: [EMAIL]
+    canonicalize: EMAIL_STANDARD         # EMAIL_STANDARD | EMAIL_STRIP_PLUS | PHONE_DIGITS | PHONE_US_10 | LOWERCASE | UPPERCASE | ALPHANUMERIC_UPPER | NONE
+    max_group_size: 1000
     priority: 1
-    canonicalize: EMAIL_STANDARD     # EMAIL_STANDARD | EMAIL_STRIP_PLUS | PHONE_DIGITS | PHONE_US_10 | LOWERCASE | UPPERCASE | ALPHANUMERIC_UPPER | custom {val} SQL
-    max_group_size: 50               # Optional supernode circuit breaker
+  - id: r_phone
+    type: EXACT
+    match_keys: [PHONE]
+    canonicalize: PHONE_DIGITS
+    max_group_size: 500
+    priority: 2
 
 survivorship:
+  # Supported strategies from `idr capabilities --json`:
+  # RECENCY | PRIORITY | PRIORITY_RECENCY | LATEST_FROM_SOURCE | FREQUENCY |
+  # EARLIEST | AGG_MAX | AGG_MIN | AGG_SUM | ANY_TRUE | ALL_TRUE | COLLECT_DISTINCT
   - attribute: first_name
-    strategy: RECENCY                # RECENCY | PRIORITY | PRIORITY_RECENCY | LATEST_FROM_SOURCE | FREQUENCY | ANY_TRUE | ALL_TRUE | EARLIEST | AGG_MAX | AGG_MIN | AGG_SUM | COLLECT_DISTINCT | plugin
-    source_priority: [customers]
+    strategy: PRIORITY
+    source_priority: [crm, ecom]
+  - attribute: last_name
+    strategy: FREQUENCY
+  - attribute: email
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: phone
+    strategy: PRIORITY
+    source_priority: [ecom, crm]
+  - attribute: loyalty_score
+    strategy: RECENCY
+    recency_field: updated_at
 
-exclusions:                          # Optional custom poison-pill exclusions
-  - identifier_type: email           # email | phone | ANY
-    pattern: "%@example.com"
-    match_type: LIKE                 # EXACT | LIKE
-    reason: "Synthetic test domain"
+golden_profile_options:
+  emit_provenance: true                  # Materialize idr_out.golden_profile_provenance
+  emit_quality: true                     # Materialize idr_out.golden_profile_quality
+  lenses: []                             # Optional list of lens IDs for idr_out.golden_profiles_<lens>
 
-overrides:                           # Optional manual stewardship overrides
-  - type: DO_NOT_LINK                # FORCE_LINK | DO_NOT_LINK | ISOLATE
-    entity_key_a: "crm:101"
-    entity_key_b: "crm:102"          # Required for FORCE_LINK / DO_NOT_LINK; omit for ISOLATE
-    reason: "Shared household phone"
+activation_delta:
+  enabled: true                          # Emit idr_out.identity_activation_delta for downstream Reverse-ETL
+  seed_initial_full: true                # Emit NEW rows on initial FULL run
+  include_lenses: false
+  retention_days: 30
 ```
 
-### Agentic Safety & Triage Tools (MCP)
-- **Remote MCP**: FastAPI mounts Streamable HTTP at `POST /mcp` (shared OAuth/SSO & `ConnectionManager`).
-- **Two-Step Guardrails**: `forget_customer_identity` defaults to `dry_run=True` and issues a 5-minute `confirmation_token` + `blast_radius_summary` required for `dry_run=False`. `manage_identity_override` also supports `dry_run=True` preview tokens.
-- **Triage Loop & 3-Tier Cascade Judge**: `get_triage_queue(max_confidence=0.75)` (SQL Tier 0, $0) + `run_tiered_triage(provider="warehouse", escalate_model="claude-3-5-sonnet-latest")` (Tier 1 -> Tier 2 cascade with structural disagreement calibration) + `submit_evaluation_label(sample_id, label, rationale)`.
-- **Bounded Payloads**: `get_cluster` and `explain_cluster` cap members/edges (`max_entities`, `max_edges`) and return `truncated: true` when exceeded.
-- **Resources & Prompts**: `idr://spec/config-schema`, `idr://spec/cli-commands`, `idr://spec/canonicalizers`, and prompt `model_config_from_tables`.
+Validate, preview without mutating production tables, apply, and verify round-trip export:
+```bash
+idr config validate -f idr_config.yaml --json
+idr run <CONN> --config idr_config.yaml --dry-run --json
+idr config apply <CONN> -f idr_config.yaml --json
+idr config export <CONN> --json
+```
 
-### Warehouse Env Vars
-- **DuckDB**: `IDR_PLATFORM=duckdb`, `IDR_DATABASE=demo.duckdb`
-- **Snowflake**: `IDR_PLATFORM=snowflake`, `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_PASSWORD`, `SNOWFLAKE_WAREHOUSE`, `SNOWFLAKE_DATABASE`, `SNOWFLAKE_SCHEMA`
-- **BigQuery**: `IDR_PLATFORM=bigquery`, `IDR_PROJECT`
-- **Databricks**: `IDR_PLATFORM=databricks`, `DATABRICKS_HOST`, `DATABRICKS_TOKEN`, `DATABRICKS_HTTP_PATH`, `DATABRICKS_CATALOG`
+### Step 3: Execute Live Resolution & Materialize Golden Layer v2
+```bash
+# Initial full build with opt-in provenance, quality, and activation changelog
+idr run <CONN> --mode FULL --activation-delta --emit-profile-provenance --emit-profile-quality --json
 
+# Subsequent incremental runs
+idr run <CONN> --mode INCR --activation-delta --emit-profile-provenance --emit-profile-quality --json
+```
+
+### Step 4: Inspect Telemetry, Clusters & Golden Profiles
+```bash
+idr runs list <CONN> --limit 10 --json
+idr runs get <run_id> <CONN> --json
+idr runs delta <CONN> [--run-id <run_id>] --json
+
+idr clusters list <CONN> --min-size 2 --limit 25 --json
+idr clusters search "<email_or_key>" <CONN> --json
+idr clusters get <resolved_id> <CONN> --json
+
+idr profiles get <resolved_id> <CONN> --json
+idr profiles quality <CONN> --conflicts-only --limit 25 --json
+```
+
+### Step 5: Stewardship Loop (Exclusions, Overrides & Multi-Lens Graphs)
+Look for oversized clusters (`subject_fanout >= 4`, `conflicting_attributes` spike) or false positives:
+```bash
+# 1. Suppress a toxic/shared identifier (EXACT or LIKE)
+idr exclusions add <CONN> --type EMAIL --pattern "support@company.com" --match-type EXACT --reason "Shared support inbox" --json
+idr exclusions list <CONN> --json
+
+# 2. Enforce a manual pair override (DO_NOT_LINK, FORCE_LINK, or ISOLATE)
+idr overrides add <CONN> --type DO_NOT_LINK --entity-a "crm:C1" --entity-b "crm:C2" --reason "Distinct individuals" --json
+idr overrides list <CONN> --json
+
+# 3. Create an alternative identity view (lens), re-run, and compare cluster boundaries
+idr lenses create email_only <CONN> --include EMAIL --json
+idr run <CONN> --mode FULL --activation-delta --emit-profile-provenance --emit-profile-quality --json
+idr lenses diff default email_only <CONN> --json
+```
+
+---
+
+## 3. Platform Notes & Agent Guardrails (Verified Live Across All 4 Warehouses)
+
+- **Separate `stdout` vs `stderr` when parsing JSON:** `idr ... --json` routes connection banners, `INFO` stage logs, and progress output to `stderr` so `stdout` is pure JSON. When executing in shell wrappers that merge streams, read `stdout` separately or parse from the JSON payload start.
+- **Entity key formatting:** Define `sources[].entity_key` as the raw table key expression (e.g. `customer_id`). The engine automatically prefixes `<source_id>:<key>` (`crm:C1`) across cluster memberships, overrides, and profiles.
+- **Cross-source types & recency attributes:** Mixed numeric (`INT`/`INT64` + `DOUBLE`/`FLOAT64`) or temporal (`DATE` + `TIMESTAMP`) source columns are automatically reconciled across `UNION ALL`. Mapping a helper `updated_at` attribute across sources for `RECENCY` works cleanly; `preflight` will emit an informational warning that `updated_at` has no survivorship rule of its own (expected when omitted from `golden_profiles`).
+- **Cloud latency & concurrency:**
+  - **BigQuery:** Match `--location` (`US`, `EU`, etc.) to the raw datasets; DDL-heavy steps (`init`, `FULL`) typically take `1–4 minutes`.
+  - **Databricks:** Run read-only CLI inspection commands (`runs delta`, `clusters list`, `profiles quality`) **sequentially**, not in parallel, to avoid transient SQL Connector Thrift contention; allow `2–3 minutes` for `init` / warehouse cold starts.
+  - **Snowflake:** `golden_profiles` automatically casts survivorship results to native Snowflake scalar columns (`VARCHAR`, `FLOAT`, `TIMESTAMP_NTZ`).
+
+---
+
+## 4. MCP Server & Governed `dbt_idr` Handoff
+
+- **Start FastMCP Server (33 tools):** `idr mcp` (stdio) or `IDR_MCP_TRANSPORT=streamable-http idr mcp`.
+  - Use `resolve_entity_360` / `get_golden_profile` / `get_triage_queue` / `run_tiered_triage` / `explain_cluster_bridge` / `get_activation_delta`.
+  - Destructive MCP tools (`forget_entity_identity`, `manage_identity_override`) require 2-step confirmation tokens (`idr_conf_...`) after `dry_run=True`.
+- **Export pure-Jinja `dbt_idr` seeds:**
+  ```bash
+  idr config export-dbt --file idr_config.yaml --output-dir dbt_idr/seeds
+  # or from live metadata: idr dbt export <CONN> --output-dir dbt_idr/seeds
+  ```
