@@ -386,12 +386,27 @@ class BigQueryAdapter(IDRAdapter):
                     cache = {}
                     self._table_descriptions = cache
                 cache[table_fqn] = tbl_desc.strip()[:240]
-            cols: List[Dict[str, str]] = []
+            tbl_labels = getattr(table, "labels", None)
+            if isinstance(tbl_labels, dict) and tbl_labels:
+                lcache = getattr(self, "_table_tags", None)
+                if lcache is None:
+                    lcache = {}
+                    self._table_tags = lcache
+                lcache[table_fqn] = [f"{k}={v}" for k, v in sorted(tbl_labels.items()) if k]
+            cols: List[Dict[str, Any]] = []
             for field in table.schema:
-                entry: Dict[str, str] = {"name": field.name.lower(), "type": field.field_type}
+                entry: Dict[str, Any] = {"name": field.name.lower(), "type": field.field_type}
                 f_desc = getattr(field, "description", None)
                 if isinstance(f_desc, str) and f_desc.strip():
                     entry["description"] = f_desc.strip()[:200]
+                pt = getattr(field, "policy_tags", None)
+                pt_names = getattr(pt, "names", None) if pt is not None else None
+                if pt_names:
+                    entry["tags"] = [
+                        f"policy_tag:{str(n).rstrip('/').split('/')[-1]}"
+                        for n in pt_names
+                        if n
+                    ]
                 cols.append(entry)
             return cols
         except Exception:
@@ -400,6 +415,10 @@ class BigQueryAdapter(IDRAdapter):
     def get_table_description(self, table_fqn: str) -> Optional[str]:
         """Return cached table-level description when present in BigQuery metadata."""
         return getattr(self, "_table_descriptions", {}).get(table_fqn)
+
+    def get_table_tags(self, table_fqn: str) -> List[str]:
+        """Return cached BigQuery table labels when present."""
+        return list(getattr(self, "_table_tags", {}).get(table_fqn, []))
 
     def list_tables(self, schema: Optional[str] = None) -> List[str]:
         """List tables in a dataset, default_dataset, or all non-IDR datasets if neither is set."""

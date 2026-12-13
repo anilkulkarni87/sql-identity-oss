@@ -609,6 +609,7 @@ Examples:
     explain_parser.add_argument("--model", help="Model name")
     explain_parser.add_argument("--base-url", help="Custom base URL")
     explain_parser.add_argument("--prompt", help="Optional custom question/prompt about this cluster")
+    explain_parser.add_argument("--inspect-prompt", action="store_true", help="Print assembled prompt JSON without invoking LLM")
 
     # === idr triage ===
     triage_parser = subparsers.add_parser("triage", help="3-Tier AI-assisted triage of borderline clusters")
@@ -624,6 +625,7 @@ Examples:
     triage_parser.add_argument("--escalate-provider", help="Optional Tier-2 escalation LLM provider")
     triage_parser.add_argument("--escalate-model", help="Optional Tier-2 escalation model name")
     triage_parser.add_argument("--escalation-threshold", type=float, default=0.80, help="Escalate Tier-1 verdicts below this confidence (default: 0.80)")
+    triage_parser.add_argument("--inspect-prompt", action="store_true", help="Print assembled Tier-1 prompt JSON without invoking LLM")
     triage_parser.add_argument("--json", action="store_true", dest="json_output", help="Emit JSON output")
 
     # === idr lenses ===

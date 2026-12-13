@@ -261,12 +261,17 @@ def handle_explain(args) -> int:
     adapter = _cli_get_adapter(args)
     try:
         client = _cli_build_llm_client(args, adapter=adapter)
+        inspect_mode = bool(getattr(args, "inspect_prompt", False))
         res = explain_cluster_with_ai(
             adapter,
             args.resolved_id,
             client=client,
             custom_prompt=getattr(args, "prompt", None),
+            inspect_prompt=inspect_mode,
         )
+        if inspect_mode:
+            print(json.dumps(res, default=str, indent=2))
+            return 0
         print(
             f"Cluster {res['resolved_id']} ({res['provider']}:{res['model']} | "
             f"pii_masked={res['pii_masked']})"
@@ -285,6 +290,7 @@ def handle_triage(args) -> int:
     adapter = _cli_get_adapter(args)
     try:
         client = _cli_build_llm_client(args, adapter=adapter)
+        inspect_mode = bool(getattr(args, "inspect_prompt", False))
         res = triage_with_ai(
             adapter,
             client=client,
@@ -294,8 +300,9 @@ def handle_triage(args) -> int:
             escalate_model=getattr(args, "escalate_model", None),
             escalation_threshold=getattr(args, "escalation_threshold", 0.80),
             min_subject_fanout=getattr(args, "min_subject_fanout", 4),
+            inspect_prompt=inspect_mode,
         )
-        if getattr(args, "json_output", False):
+        if inspect_mode or getattr(args, "json_output", False):
             print(json.dumps(res, default=str, indent=2))
             return 0
 

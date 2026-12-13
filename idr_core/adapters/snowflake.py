@@ -195,10 +195,36 @@ class SnowflakeAdapter(IDRAdapter):
         except Exception:
             return False
 
+    def _fetch_column_tags(self, table_fqn: str) -> Dict[str, List[str]]:
+        """Best-effort fetch of Snowflake column tags via INFORMATION_SCHEMA.TAG_REFERENCES."""
+        parts = [p.strip().strip('"') for p in table_fqn.split(".") if p.strip()]
+        tbl_name = parts[-1] if parts else table_fqn
+        db_prefix = f"{parts[0]}." if len(parts) == 3 else ""
+        safe_fqn = table_fqn.replace("'", "''")
+        sql = (
+            f"SELECT COLUMN_NAME, TAG_NAME, TAG_VALUE "
+            f"FROM TABLE({db_prefix}INFORMATION_SCHEMA.TAG_REFERENCES('{safe_fqn}', 'TABLE')) "
+            f"WHERE LEVEL = 'COLUMN'"
+        )
+        tags_by_col: Dict[str, List[str]] = {}
+        try:
+            rows = self.query(sql)
+            for row in rows:
+                col_n = str(row.get("column_name") or row.get("COLUMN_NAME") or "").strip().lower()
+                t_name = str(row.get("tag_name") or row.get("TAG_NAME") or "").strip()
+                t_val = str(row.get("tag_value") or row.get("TAG_VALUE") or "").strip()
+                if col_n and t_name and tbl_name:
+                    lbl = f"{t_name}={t_val}" if t_val else t_name
+                    tags_by_col.setdefault(col_n, []).append(lbl)
+        except Exception:
+            return {}
+        return tags_by_col
+
     def get_table_columns(self, table_fqn: str) -> List[Dict[str, Any]]:
-        """Get column names, types, and optional PK/comment metadata for a table (lowercase)."""
+        """Get column names, types, and optional PK/comment/tag metadata for a table (lowercase)."""
         # DESCRIBE returns: name (0), type (1), kind (2), null? (3), default (4),
         # primary key (5), unique key (6), check (7), expression (8), comment (9)
+        raw_fqn = table_fqn
         table_fqn = self._rewrite_table_fqn(table_fqn)
         if self.is_snowpark:
             result = self.conn_obj.sql(f"DESCRIBE TABLE {table_fqn}").collect()
@@ -206,15 +232,51 @@ class SnowflakeAdapter(IDRAdapter):
             with self.conn_obj.cursor() as cur:
                 cur.execute(f"DESCRIBE TABLE {table_fqn}")
                 result = cur.fetchall()
+        col_tags = self._fetch_column_tags(table_fqn) if result else {}
         cols: List[Dict[str, Any]] = []
         for row in result:
-            entry: Dict[str, Any] = {"name": row[0].lower(), "type": row[1]}
+            cname = row[0].lower()
+            entry: Dict[str, Any] = {"name": cname, "type": row[1]}
             if len(row) > 5 and isinstance(row[5], str) and row[5].strip().upper() == "Y":
                 entry["is_pk"] = True
             if len(row) > 9 and isinstance(row[9], str) and row[9].strip():
                 entry["description"] = row[9].strip()[:200]
+            if cname in col_tags:
+                entry["tags"] = col_tags[cname]
             cols.append(entry)
+        self._table_descriptions_source = getattr(self, "_table_descriptions", {})
+        if raw_fqn not in self._table_descriptions_source:
+            self.get_table_description(raw_fqn)
         return cols
+
+    def get_table_description(self, table_fqn: str) -> Optional[str]:
+        """Best-effort fetch of Snowflake table COMMENT from INFORMATION_SCHEMA.TABLES."""
+        cache = getattr(self, "_table_descriptions", None)
+        if cache is None:
+            cache = {}
+            self._table_descriptions = cache
+        if table_fqn in cache:
+            return cache[table_fqn]
+        rewritten = self._rewrite_table_fqn(table_fqn)
+        parts = [p.strip().strip('"') for p in rewritten.split(".") if p.strip()]
+        tbl_name = parts[-1] if parts else rewritten
+        schema_name = parts[-2] if len(parts) >= 2 else None
+        db_prefix = f"{parts[0]}." if len(parts) == 3 else ""
+        try:
+            where_parts = [f"UPPER(TABLE_NAME) = UPPER('{tbl_name.replace(chr(39), '')}')"]
+            if schema_name:
+                where_parts.append(f"UPPER(TABLE_SCHEMA) = UPPER('{schema_name.replace(chr(39), '')}')")
+            rows = self.query(
+                f"SELECT COMMENT FROM {db_prefix}INFORMATION_SCHEMA.TABLES WHERE {' AND '.join(where_parts)} LIMIT 1"
+            )
+            if rows:
+                comment = rows[0].get("comment") or rows[0].get("COMMENT")
+                if isinstance(comment, str) and comment.strip():
+                    cache[table_fqn] = comment.strip()[:240]
+                    return cache[table_fqn]
+        except Exception:
+            pass
+        return None
 
     def list_tables(self, schema: Optional[str] = None) -> List[str]:
         """List tables in a schema (case-insensitive, supports optional db.schema)."""

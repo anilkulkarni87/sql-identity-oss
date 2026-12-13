@@ -19,39 +19,16 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+from idr_core.pii_governance import (
+    assemble_warehouse_prompt,
+    mask_pii_payload,  # noqa: F401
+    mask_pii_text,
+    normalize_mask_sentinels,  # noqa: F401
+)
 
 Tuple_Provider_Model = Tuple[str, str]
-
-_UUID_RE = re.compile(
-    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
-)
-_EMAIL_RE = re.compile(r"\b([A-Za-z0-9._%+-])([A-Za-z0-9._%+-]*)(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
-_PHONE_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?:\+?1[-.\s]?)?\(?(\d{3})\)?[-.\s]?(\d{3})[-.\s]?(\d{4})(?![A-Za-z0-9])"
-)
-_SSN_RE = re.compile(r"\b\d{3}-\d{2}-(\d{4})\b")
-
-_SENSITIVE_KEY_TOKENS = (
-    "email",
-    "phone",
-    "mobile",
-    "ssn",
-    "tax_id",
-    "address",
-    "street",
-    "first_name",
-    "last_name",
-    "full_name",
-    "identifier_value",
-    "raw_value",
-    "dob",
-    "date_of_birth",
-    "birth_date",
-    "ip_address",
-    "zip_code",
-    "postal_code",
-)
 
 
 def is_local_endpoint(provider: str, base_url: Optional[str] = None) -> bool:
@@ -121,66 +98,6 @@ def api_key_for_provider(provider: str) -> Optional[str]:
     if prov == "openai_compatible":
         return generic_key or os.environ.get("OPENAI_API_KEY", "").strip() or None
     return generic_key if env_prov == prov else None
-
-
-def mask_pii_text(text: str) -> str:
-    """Redact emails, phone numbers, and SSNs inside free-form text."""
-    if not text:
-        return text
-
-    def _mask_email_match(m: re.Match[str]) -> str:
-        first, _, domain = m.group(1), m.group(2), m.group(3)
-        dom_parts = domain.lstrip("@").split(".", 1)
-        dom_head = dom_parts[0][0] + "***" if dom_parts[0] else "***"
-        dom_tail = f".{dom_parts[1]}" if len(dom_parts) > 1 else ""
-        return f"{first}***@{dom_head}{dom_tail}"
-
-    uuids: List[str] = []
-
-    def _stash_uuid(m: re.Match[str]) -> str:
-        idx = len(uuids)
-        uuids.append(m.group(0))
-        return f"__IDR_UUID_{idx}__"
-
-    masked = _UUID_RE.sub(_stash_uuid, text)
-    masked = _EMAIL_RE.sub(_mask_email_match, masked)
-    masked = _SSN_RE.sub(r"***-**-\1", masked)
-    masked = _PHONE_RE.sub(r"***-***-\3", masked)
-    for idx, tok in enumerate(uuids):
-        masked = masked.replace(f"__IDR_UUID_{idx}__", tok)
-    return masked
-
-
-def mask_pii_payload(
-    obj: Any,
-    parent_key: str = "",
-    extra_sensitive_keys: Optional[Iterable[str]] = None,
-) -> Any:
-    """Recursively mask PII fields in dicts/lists before sending to a remote LLM."""
-    extra_set = (
-        {str(k).strip().lower() for k in extra_sensitive_keys if str(k).strip()}
-        if extra_sensitive_keys
-        else set()
-    )
-
-    def _walk(val: Any, key: str) -> Any:
-        if isinstance(val, dict):
-            return {k: _walk(v, str(k).lower()) for k, v in val.items()}
-        if isinstance(val, list):
-            return [_walk(item, key) for item in val]
-        if isinstance(val, str):
-            masked = mask_pii_text(val)
-            is_sensitive = any(tok in key for tok in _SENSITIVE_KEY_TOKENS) or (
-                key in extra_set
-            )
-            if masked == val and is_sensitive:
-                if len(val) <= 2:
-                    return "***"
-                return f"{val[0]}***{val[-1]}"
-            return masked
-        return val
-
-    return _walk(obj, parent_key.lower())
 
 
 def _ollama_root_url(base_url: Optional[str]) -> str:
@@ -339,6 +256,25 @@ class LLMClient:
         self.config = config or LLMConfig.from_env()
         self.adapter = adapter
 
+    def preview_prompt(
+        self,
+        messages: List[Dict[str, str]],
+        json_mode: bool = False,
+        normalize_sentinels: bool = True,
+    ) -> Dict[str, Any]:
+        """Assemble and return the exact redacted prompt text + SHA-256 without invoking any LLM."""
+        dialect = getattr(self.adapter, "dialect", "duckdb") if self.adapter is not None else "duckdb"
+        assembled = assemble_warehouse_prompt(
+            messages,
+            json_mode=json_mode,
+            mask_pii=self.config.effective_mask_pii,
+            normalize_sentinels=normalize_sentinels,
+        )
+        assembled["provider"] = self.config.provider
+        assembled["model"] = self.config.resolved_model(dialect=dialect)
+        assembled["dialect"] = dialect
+        return assembled
+
     def chat(
         self,
         messages: List[Dict[str, str]],
@@ -355,11 +291,16 @@ class LLMClient:
         model = self.config.resolved_model(dialect=dialect)
         base_url = self.config.resolved_base_url()
 
-        safe_messages = messages
-        if self.config.effective_mask_pii:
-            safe_messages = [
-                {"role": m["role"], "content": mask_pii_text(m["content"])} for m in messages
-            ]
+        safe_messages = (
+            assemble_warehouse_prompt(
+                messages,
+                json_mode=False,
+                mask_pii=True,
+                normalize_sentinels=True,
+            )["messages"]
+            if self.config.effective_mask_pii
+            else messages
+        )
 
         if prov == "warehouse":
             return self._call_warehouse(model, safe_messages, temperature, json_mode)
@@ -390,14 +331,12 @@ class LLMClient:
                 ollama_url.rstrip("/"), model or "llama3.2", messages, temperature, json_mode
             )
 
-        prompt_parts = []
-        for msg in messages:
-            role = str(msg.get("role", "user")).upper()
-            content = str(msg.get("content", ""))
-            prompt_parts.append(f"{role}:\n{content}")
-        if json_mode:
-            prompt_parts.append("SYSTEM:\nReturn valid JSON only with no markdown fences.")
-        full_prompt = "\n\n".join(prompt_parts)
+        full_prompt = assemble_warehouse_prompt(
+            messages,
+            json_mode=json_mode,
+            mask_pii=False,
+            normalize_sentinels=False,
+        )["prompt_text"]
         escaped_prompt = full_prompt.replace("'", "''")
         escaped_model = (model or "").strip().replace("'", "''")
 

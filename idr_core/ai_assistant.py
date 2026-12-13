@@ -74,9 +74,9 @@ def get_configured_pii_keys(adapter: Any) -> Set[str]:
 
 def _apply_pii_mask(adapter: Any, payload: Any, client: LLMClient) -> Any:
     if not client.config.effective_mask_pii:
-        return payload
+        return mask_pii_payload(payload, extra_sensitive_keys=(), normalize_sentinels=True) if isinstance(payload, (dict, list)) else payload
     extra = get_configured_pii_keys(adapter)
-    return mask_pii_payload(payload, extra_sensitive_keys=extra)
+    return mask_pii_payload(payload, extra_sensitive_keys=extra, normalize_sentinels=True)
 
 
 def test_llm_connection(client: Optional[LLMClient] = None) -> Dict[str, Any]:
@@ -137,6 +137,7 @@ def explain_cluster_with_ai(
     resolved_id: str,
     client: Optional[LLMClient] = None,
     custom_prompt: Optional[str] = None,
+    inspect_prompt: bool = False,
 ) -> Dict[str, Any]:
     """Generate a plain-English explanation of why a cluster merged and any risks."""
     client = client or LLMClient()
@@ -178,12 +179,15 @@ def explain_cluster_with_ai(
 
     explain_spec = get_prompt("explain.cluster")
     prompt = render_explain_cluster_user(compact_summary, custom_prompt=custom_prompt)
-    explanation = client.chat(
-        [
-            {"role": "system", "content": explain_spec.system},
-            {"role": "user", "content": prompt},
-        ]
-    )
+    messages = [
+        {"role": "system", "content": explain_spec.system},
+        {"role": "user", "content": prompt},
+    ]
+    if inspect_prompt:
+        preview = client.preview_prompt(messages, json_mode=False)
+        preview["resolved_id"] = resolved_id
+        return preview
+    explanation = client.chat(messages)
     return {
         "resolved_id": resolved_id,
         "pii_masked": client.config.effective_mask_pii,
@@ -263,6 +267,7 @@ def triage_with_ai(
     escalate_model: Optional[str] = None,
     escalation_threshold: float = 0.80,
     min_subject_fanout: int = 4,
+    inspect_prompt: bool = False,
 ) -> Dict[str, Any]:
     """
     3-Tier Confidence-Routed Cascade Judge for borderline identity clusters.
@@ -339,6 +344,15 @@ def triage_with_ai(
     }
 
     if not candidates:
+        if inspect_prompt:
+            judge_spec = get_prompt("triage.judge")
+            return client.preview_prompt(
+                [
+                    {"role": "system", "content": judge_spec.system},
+                    {"role": "user", "content": render_triage_user([])},
+                ],
+                json_mode=True,
+            )
         return {
             "status": "CLEAN",
             "pii_masked": client.config.effective_mask_pii,
@@ -385,6 +399,17 @@ def triage_with_ai(
         ctx["structural_signals"] = meta_by_id[rid]
         enriched.append(ctx)
         enriched_by_id[rid] = ctx
+
+    if inspect_prompt:
+        judge_spec = get_prompt("triage.judge")
+        payload = _apply_pii_mask(adapter, enriched, client)
+        return client.preview_prompt(
+            [
+                {"role": "system", "content": judge_spec.system},
+                {"role": "user", "content": render_triage_user(payload)},
+            ],
+            json_mode=True,
+        )
 
     def _run_judge_batch(judge_client: LLMClient, batch: List[Dict[str, Any]], tier_label: str) -> List[Dict[str, Any]]:
         payload = _apply_pii_mask(adapter, batch, judge_client)

@@ -138,6 +138,31 @@ def _check_pass_b_lens_rule_alignment() -> tuple[bool, str]:
     return True, "Pass B sanitizer prunes unruled lens include_types."
 
 
+def _check_metadata_and_prompt_equivalence() -> tuple[bool, str]:
+    from .llm import LLMConfig, mask_pii_payload
+    from .pii_governance import classify_column_sensitivity
+
+    is_pii_desc, r1 = classify_column_sensitivity("attr_x1", description="HIPAA Patient SSN")
+    is_pii_tag, r2 = classify_column_sensitivity("attr_x2", tags=["policy_tag:pii_mrn"])
+    if not (is_pii_desc and r1 == "catalog_description" and is_pii_tag and r2 == "governance_tag"):
+        return False, "Cryptic column was not flagged via catalog description or governance tag."
+
+    sf_payload = mask_pii_payload(
+        {"nested": json.dumps({"mrn": "***MASKED***", "note": "Reach alice@hospital.org"})},
+        normalize_sentinels=True,
+    )
+    dbx_payload = mask_pii_payload(
+        {"nested": json.dumps({"mrn": "REDACTED", "note": "Reach alice@hospital.org"})},
+        normalize_sentinels=True,
+    )
+    client = LLMClient(LLMConfig(provider="openai", model="gpt-4o-mini", mask_pii=True))
+    p_sf = client.preview_prompt([{"role": "user", "content": json.dumps(sf_payload, sort_keys=True)}])
+    p_dbx = client.preview_prompt([{"role": "user", "content": json.dumps(dbx_payload, sort_keys=True)}])
+    if p_sf["prompt_sha256"] != p_dbx["prompt_sha256"] or "alice@hospital.org" in p_sf["prompt_text"]:
+        return False, "Cross-warehouse sentinel normalization or nested JSON masking failed."
+    return True, "Metadata PII classification, nested JSON masking, and cross-warehouse prompt equivalence verified."
+
+
 def run_offline_prompt_evals() -> Dict[str, Any]:
     """Run deterministic $0 prompt contract, injection, JSON, and sanitizer checks."""
     checks: List[tuple[str, Callable[[], tuple[bool, str]]]] = [
@@ -146,6 +171,7 @@ def run_offline_prompt_evals() -> Dict[str, Any]:
         ("variant_and_fenced_json_extraction", _check_json_extraction),
         ("row_group_harmonization", _check_row_group_harmonization),
         ("pass_b_lens_rule_alignment", _check_pass_b_lens_rule_alignment),
+        ("metadata_pii_and_prompt_equivalence", _check_metadata_and_prompt_equivalence),
     ]
     results = []
     passed = 0

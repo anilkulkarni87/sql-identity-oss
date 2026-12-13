@@ -244,8 +244,37 @@ class DatabricksAdapter(IDRAdapter):
         except Exception:
             return False
 
-    def get_table_columns(self, table_fqn: str) -> List[Dict[str, str]]:
-        """Get column names, types, and optional Unity Catalog comments for a table (lowercase)."""
+    def _fetch_column_tags(self, rewritten_fqn: str) -> Dict[str, List[str]]:
+        """Best-effort fetch of Unity Catalog column_tags for PII/governance awareness."""
+        parts = [p.strip().strip("`") for p in rewritten_fqn.split(".") if p.strip()]
+        if len(parts) < 2:
+            return {}
+        tbl_name = parts[-1].replace("'", "''")
+        schema_name = parts[-2].replace("'", "''")
+        info_tbl = (
+            f"{parts[0]}.information_schema.column_tags"
+            if len(parts) == 3
+            else "information_schema.column_tags"
+        )
+        tags_by_col: Dict[str, List[str]] = {}
+        try:
+            rows = self.query(
+                f"SELECT column_name, tag_name, tag_value FROM {info_tbl} "
+                f"WHERE LOWER(schema_name) = LOWER('{schema_name}') AND LOWER(table_name) = LOWER('{tbl_name}')"
+            )
+            for row in rows:
+                col_n = str(row.get("column_name") or "").strip().lower()
+                t_name = str(row.get("tag_name") or "").strip()
+                t_val = str(row.get("tag_value") or "").strip()
+                if col_n and t_name:
+                    lbl = f"{t_name}={t_val}" if t_val else t_name
+                    tags_by_col.setdefault(col_n, []).append(lbl)
+        except Exception:
+            return {}
+        return tags_by_col
+
+    def get_table_columns(self, table_fqn: str) -> List[Dict[str, Any]]:
+        """Get column names, types, and optional Unity Catalog comments/tags for a table (lowercase)."""
         # DESCRIBE returns col_name (0), data_type (1), comment (2)
         table_fqn = self._rewrite_table_fqn(table_fqn)
         if self.is_spark:
@@ -254,15 +283,52 @@ class DatabricksAdapter(IDRAdapter):
             with self.conn_obj.cursor() as cur:
                 cur.execute(f"DESCRIBE TABLE {table_fqn}")
                 result = cur.fetchall()
-        columns: List[Dict[str, str]] = []
+        col_tags = self._fetch_column_tags(table_fqn) if result else {}
+        columns: List[Dict[str, Any]] = []
         for row in result:
             col_name = row[0]
             if col_name and not col_name.startswith("#"):
-                entry: Dict[str, str] = {"name": col_name.lower(), "type": row[1]}
+                cname = col_name.lower()
+                entry: Dict[str, Any] = {"name": cname, "type": row[1]}
                 if len(row) > 2 and isinstance(row[2], str) and row[2].strip():
                     entry["description"] = row[2].strip()[:200]
+                if cname in col_tags:
+                    entry["tags"] = col_tags[cname]
                 columns.append(entry)
         return columns
+
+    def get_table_description(self, table_fqn: str) -> Optional[str]:
+        """Best-effort fetch of Unity Catalog table comment from information_schema.tables."""
+        cache = getattr(self, "_table_descriptions", None)
+        if cache is None:
+            cache = {}
+            self._table_descriptions = cache
+        if table_fqn in cache:
+            return cache[table_fqn]
+        rewritten = self._rewrite_table_fqn(table_fqn)
+        parts = [p.strip().strip("`") for p in rewritten.split(".") if p.strip()]
+        if len(parts) < 2:
+            return None
+        tbl_name = parts[-1].replace("'", "''")
+        schema_name = parts[-2].replace("'", "''")
+        info_tbl = (
+            f"{parts[0]}.information_schema.tables"
+            if len(parts) == 3
+            else "information_schema.tables"
+        )
+        try:
+            rows = self.query(
+                f"SELECT comment FROM {info_tbl} "
+                f"WHERE LOWER(table_schema) = LOWER('{schema_name}') AND LOWER(table_name) = LOWER('{tbl_name}') LIMIT 1"
+            )
+            if rows:
+                comment = rows[0].get("comment")
+                if isinstance(comment, str) and comment.strip():
+                    cache[table_fqn] = comment.strip()[:240]
+                    return cache[table_fqn]
+        except Exception:
+            pass
+        return None
 
     def list_schemas(self) -> List[str]:
         """List available schemas/databases in the active catalog."""

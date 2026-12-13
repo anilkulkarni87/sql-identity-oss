@@ -12,6 +12,7 @@ import json
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from idr_core.adapters.base import get_dialect_config
+from idr_core.pii_governance import normalize_tag_list
 from idr_core.semantic_models import (
     AttributeSpec,
     EntityKindSpec,
@@ -46,13 +47,16 @@ _HIGH_CARDINALITY_MAX_DISTINCT = 50
 _HIGH_CARDINALITY_MAX_RATIO = 0.25
 
 
-def _load_sources(adapter) -> Tuple[List[SourceLineageSpec], Set[str], Dict[str, List[str]]]:
+def _load_sources(
+    adapter,
+) -> Tuple[List[SourceLineageSpec], Set[str], Dict[str, List[str]], Dict[str, Dict[str, Any]]]:
     sources: List[SourceLineageSpec] = []
     mapped_id_tokens: Set[str] = set()
     attr_sources: Dict[str, List[str]] = {}
+    attr_meta: Dict[str, Dict[str, Any]] = {}
 
     if not adapter.table_exists("idr_meta.source_table"):
-        return sources, mapped_id_tokens, attr_sources
+        return sources, mapped_id_tokens, attr_sources, attr_meta
 
     src_rows = adapter.query(
         """
@@ -78,30 +82,58 @@ def _load_sources(adapter) -> Tuple[List[SourceLineageSpec], Set[str], Dict[str,
             mapped_id_tokens.update(extract_identifier_tokens(iexpr))
 
     attr_by_table: Dict[str, List[str]] = {}
+    attr_exprs_by_table: Dict[str, List[Tuple[str, str]]] = {}
     if adapter.table_exists("idr_meta.entity_attribute_mapping"):
         attr_rows = adapter.query(
-            "SELECT table_id, attribute_name FROM idr_meta.entity_attribute_mapping"
+            "SELECT table_id, attribute_name, attribute_expr FROM idr_meta.entity_attribute_mapping"
         )
         for r in attr_rows:
             tid = str(row_get(r, "table_id") or "")
             aname = str(row_get(r, "attribute_name") or "").strip().lower()
+            aexpr = str(row_get(r, "attribute_expr") or aname).strip()
             if aname:
                 attr_by_table.setdefault(tid, []).append(aname)
+                attr_exprs_by_table.setdefault(tid, []).append((aname, aexpr))
                 attr_sources.setdefault(aname, [])
                 if tid and tid not in attr_sources[aname]:
                     attr_sources[aname].append(tid)
 
     for r in src_rows:
         tid = str(row_get(r, "table_id") or "")
+        tfqn = str(row_get(r, "table_fqn") or "")
         ekind = str(row_get(r, "entity_kind") or "person").strip().lower() or "person"
         etype = str(row_get(r, "entity_type") or "PRIMARY").strip().upper() or "PRIMARY"
         ekey = str(row_get(r, "entity_key_expr") or "")
         if ekey:
             mapped_id_tokens.update(extract_identifier_tokens(ekey))
+        if tfqn and tid in attr_exprs_by_table and hasattr(adapter, "get_table_columns"):
+            try:
+                src_col_map = {
+                    str(c.get("name") or "").strip().lower(): c
+                    for c in adapter.get_table_columns(tfqn)
+                    if c.get("name")
+                }
+                for aname, aexpr in attr_exprs_by_table[tid]:
+                    cand_tokens = extract_identifier_tokens(aexpr) or {aname}
+                    if aname in src_col_map:
+                        cand_tokens.add(aname)
+                    for tok in cand_tokens:
+                        cinfo = src_col_map.get(tok)
+                        if not cinfo:
+                            continue
+                        bucket = attr_meta.setdefault(aname, {"descriptions": [], "tags": []})
+                        cdesc = str(cinfo.get("description") or "").strip()
+                        if cdesc and cdesc not in bucket["descriptions"]:
+                            bucket["descriptions"].append(cdesc)
+                        for t in normalize_tag_list(cinfo.get("tags")):
+                            if t not in bucket["tags"]:
+                                bucket["tags"].append(t)
+            except Exception:
+                pass
         sources.append(
             SourceLineageSpec(
                 table_id=tid,
-                table_fqn=str(row_get(r, "table_fqn") or ""),
+                table_fqn=tfqn,
                 entity_type=etype,
                 entity_kind=ekind,
                 identifier_types=sorted(set(id_by_table.get(tid, []))),
@@ -109,7 +141,7 @@ def _load_sources(adapter) -> Tuple[List[SourceLineageSpec], Set[str], Dict[str,
             )
         )
 
-    return sources, mapped_id_tokens, attr_sources
+    return sources, mapped_id_tokens, attr_sources, attr_meta
 
 
 def _load_survivorship(adapter) -> Dict[str, Dict[str, Any]]:
@@ -374,6 +406,7 @@ def _profile_attribute(
     contrib_sources: List[str],
     conflict_rate: Optional[float],
     max_categorical_values: int,
+    col_tags: Optional[List[str]] = None,
 ) -> AttributeSpec:
     dialect_cfg = get_dialect_config(adapter.dialect)
     float_type = dialect_cfg.get("float_type", "DOUBLE")
@@ -510,6 +543,7 @@ def _profile_attribute(
         max_value=max_val,
         avg_value=avg_val,
         top_values=top_values,
+        tags=col_tags or [],
         description=desc,
     )
 
@@ -528,7 +562,7 @@ def build_semantic_catalog(
             f"Golden profile table '{golden_table}' does not exist. Run 'idr run' first."
         )
 
-    sources, mapped_id_tokens, attr_sources = _load_sources(adapter)
+    sources, mapped_id_tokens, attr_sources, attr_meta = _load_sources(adapter)
     surv_map = _load_survivorship(adapter)
     lenses = _load_lenses(adapter)
 
@@ -545,10 +579,20 @@ def build_semantic_catalog(
         ctype = str(col.get("type") or "VARCHAR").strip()
         if not cname:
             continue
+        inherited = attr_meta.get(cname, {})
+        gp_desc = str(col.get("description") or "").strip()
+        combined_desc = " ; ".join(
+            p for p in [gp_desc, *inherited.get("descriptions", [])] if p
+        ) or None
+        combined_tags = normalize_tag_list(
+            list(col.get("tags") or []) + list(inherited.get("tags") or [])
+        )
         is_pii, pii_reason = classify_pii_column(
             cname,
             mapped_identifier_tokens=mapped_id_tokens,
             extra_pii_columns=extra_pii_columns,
+            description=combined_desc,
+            tags=combined_tags,
         )
         if is_pii:
             pii_excluded.append(cname)
@@ -565,6 +609,7 @@ def build_semantic_catalog(
                 contrib_sources=sorted(attr_sources.get(cname, [])),
                 conflict_rate=conflict_by_attr.get(cname),
                 max_categorical_values=max_categorical_values,
+                col_tags=combined_tags,
             )
         )
 
