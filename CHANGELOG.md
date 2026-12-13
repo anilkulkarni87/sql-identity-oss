@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Zero-PII `SemanticCatalog` (`idr semantic inspect`) introspecting dynamic `entity_kind` distributions, survivorship lineage, and safe aggregates across healthcare, B2B, finance, supply chain, and retail without PII/PHI leakage.
   - Multi-platform exporters (`idr semantic export|publish`) for **Snowflake Semantic Views**, **Databricks Metric Views**, **dbt + MetricFlow** (`schema.yml` & `semantic_models.yml`), portable JSON manifests, and single-statement warehouse `COMMENT` / `SET OPTIONS` DDL across DuckDB, Snowflake, BigQuery, and Databricks.
   - Read-only SQL validated segments (`idr_meta.segment_definition`, `idr segments suggest|create|preview|materialize|list|delete`), 5 MCP tools + `idr://semantic/golden-catalog`, FastAPI endpoints (`/api/semantic/*`, `/api/segments/*`), and a modular **Semantic & Segments** React workbench view.
+- **Catalog Metadata/Tag PII Guards & Cross-Warehouse Prompt Inspection**:
+  - Shared governance & masking module (`idr_core/pii_governance.py`) + zero-fail table/column `COMMENT` and native governance-tag extraction across DuckDB, BigQuery (`policy_tags`, `labels`), Snowflake (`TAG_REFERENCES`, `INFORMATION_SCHEMA.TABLES`), and Databricks (`column_tags`, `tables`).
+  - Metadata & mask-sentinel awareness in Zero-PII AI Config (`idr_core/profiler.py`: `hint_entity_kind`, `is_pii_metadata`, `is_masked_metadata`, `>= 50%` sentinel match-key rejection) and source-to-`golden_profiles` metadata/tag inheritance in Semantic Catalog (`idr semantic inspect`).
+  - Recursive nested-JSON masking with `<MASKED>` sentinel normalization, `LLMClient.preview_prompt()`, `--inspect-prompt` on `idr explain` & `idr triage`, and a 6th offline prompt-equivalence contract check in `idr ai eval`.
 
 ## [0.7.0] - 2026-11-13
 

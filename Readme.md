@@ -39,7 +39,7 @@ That's it! The engine will:
 
 - **Unified Core Package (`v0.8.0`)** — Headless-first execution via `idr_core`, full-parity CLI (`--json`), Python SDK, `dbt_idr`, FastAPI (66 endpoints), and Remote `/mcp`.
 - **🏆 Golden Layer v2** — Consolidated `idr_out.golden_profiles` with per-attribute lineage (`golden_profile_provenance`), completeness & conflict scoring (`golden_profile_quality`), cross-source type reconciliation (`UNION ALL` widening + native Snowflake scalar casting), and lens-scoped profiles (`golden_profiles_<lens>`).
-- **🧭 Domain-Generic Semantic Publishing & Governed Segments** — Zero-PII `SemanticCatalog` (`idr semantic inspect`) across dynamic `entity_kind`s (`patient`/`provider`, `organization`/`supplier`, `person`); native exports (`idr semantic export`) to **Snowflake Semantic Views**, **Databricks Metric Views**, **dbt + MetricFlow**, and JSON manifests; warehouse `COMMENT` / `SET OPTIONS` publishing; read-only SQL validated segments (`idr segments create|preview|materialize`) with quality/confidence gates and Zero-PII AI discovery (`idr segments suggest`).
+- **🧭 Domain-Generic Semantic Publishing & Governed Segments** — Zero-PII `SemanticCatalog` (`idr semantic inspect`) across dynamic `entity_kind`s (`patient`/`provider`, `organization`/`supplier`, `person`), inheriting source catalog `COMMENT` & governance tags (`policy_tags`, `TAG_REFERENCES`, UC `column_tags`); native exports (`idr semantic export`) to **Snowflake Semantic Views**, **Databricks Metric Views**, **dbt + MetricFlow**, and JSON manifests; warehouse `COMMENT` / `SET OPTIONS` publishing; read-only SQL validated segments (`idr segments create|preview|materialize`) with quality/confidence gates and Zero-PII AI discovery (`idr segments suggest`).
 - **🖥️ Full-Parity CLI & Autonomous 4-Platform Agent Skill** — Complete `--json` CLI coverage (`discover`, `clusters`, `profiles`, `overrides`, `exclusions`, `runs`, `lenses`, `semantic`, `segments`, `capabilities`), `idr ai eval` offline/live prompt contract benchmarks, and a live-verified agent runbook in [SKILL.md](skills/sql-identity-resolution/SKILL.md).
 - **🤖 38-Tool Agent-Native MCP Server & Zero-PII AI Architect** — 38 MCP tools + `/mcp` Streamable HTTP (`resolve_entity_360`, `get_semantic_catalog`, `export_semantic_spec`, `suggest_segments`, `preview_segment`, `materialize_segment`, `forget_entity_identity` with 2-step confirmation tokens), built-in **AI Copilot (`⌘K`)**, **AI Suggest Config** (5-step SSE), and **Closed-Loop Dry-Run AI Graph Critique**.
 - **🎨 Daylight / Dark Workbench (`idr ui`)** — 4-tab Identity Studio, `Run Pipeline` slide-over drawer, 7:5 Cytoscape Explorer with Multi-Lens diff & GDPR Forget, and the new **Semantic & Segments** (`/semantic`) workbench.
@@ -128,8 +128,12 @@ idr ui --db demo.duckdb
 Enable your AI assistant (Antigravity, Codex, Cursor, Claude) via the 38-tool FastMCP server, or run prompt contracts & built-in AI triage:
 
 ```bash
-# Prompt contract & injection defense benchmark ($0 offline + optional live cloud benchmark)
+# Prompt contract & cross-warehouse policy-equivalence benchmark ($0 offline + optional live cloud benchmark)
 idr ai eval --json
+
+# Inspect exact masked prompt text & SHA-256 without invoking an LLM (normalizes sentinels to <MASKED>)
+idr explain <resolved_id> --db my_warehouse.duckdb --inspect-prompt
+idr triage --db my_warehouse.duckdb --inspect-prompt
 
 # Local Ollama AI assistant (zero data movement)
 ollama pull llama3.2
