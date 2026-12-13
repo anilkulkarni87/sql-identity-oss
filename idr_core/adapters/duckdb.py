@@ -99,19 +99,73 @@ class DuckDBAdapter(IDRAdapter):
             except Exception:
                 return False
 
+    @staticmethod
+    def _split_fqn(table_fqn: str) -> tuple[Optional[str], str]:
+        parts = [p.strip().strip('"').strip("`").lower() for p in table_fqn.split(".") if p.strip()]
+        if len(parts) >= 2:
+            return parts[-2], parts[-1]
+        return None, (parts[0] if parts else table_fqn.lower())
+
     def get_table_columns(self, table_fqn: str) -> List[Dict[str, Any]]:
-        """Get column names, types, and optional PK metadata for a table (lowercase)."""
+        """Get column names, types, PK metadata, and catalog comments for a table (lowercase)."""
         # DESCRIBE returns: column_name (0), column_type (1), null (2), key (3), default (4), extra (5)
         table_fqn = self._rewrite_table_fqn(table_fqn)
+        schema_name, table_name = self._split_fqn(table_fqn)
         with self._lock:
             result = self.conn.execute(f"DESCRIBE {table_fqn}").fetchall()
+            comments: Dict[str, str] = {}
+            try:
+                if schema_name:
+                    crows = self.conn.execute(
+                        "SELECT LOWER(column_name), comment FROM duckdb_columns() "
+                        "WHERE LOWER(schema_name) = ? AND LOWER(table_name) = ? AND comment IS NOT NULL",
+                        [schema_name, table_name],
+                    ).fetchall()
+                else:
+                    crows = self.conn.execute(
+                        "SELECT LOWER(column_name), comment FROM duckdb_columns() "
+                        "WHERE LOWER(table_name) = ? AND comment IS NOT NULL",
+                        [table_name],
+                    ).fetchall()
+                for cname, comment in crows:
+                    if isinstance(comment, str) and comment.strip():
+                        comments[str(cname).lower()] = comment.strip()[:200]
+            except Exception:
+                pass
             cols: List[Dict[str, Any]] = []
             for row in result:
-                entry: Dict[str, Any] = {"name": row[0].lower(), "type": row[1]}
+                cname = row[0].lower()
+                entry: Dict[str, Any] = {"name": cname, "type": row[1]}
                 if len(row) > 3 and isinstance(row[3], str) and "PRI" in row[3].upper():
                     entry["is_pk"] = True
+                if cname in comments:
+                    entry["description"] = comments[cname]
                 cols.append(entry)
             return cols
+
+    def get_table_description(self, table_fqn: str) -> Optional[str]:
+        """Return optional COMMENT ON TABLE description from DuckDB catalog."""
+        table_fqn = self._rewrite_table_fqn(table_fqn)
+        schema_name, table_name = self._split_fqn(table_fqn)
+        with self._lock:
+            try:
+                if schema_name:
+                    row = self.conn.execute(
+                        "SELECT comment FROM duckdb_tables() "
+                        "WHERE LOWER(schema_name) = ? AND LOWER(table_name) = ? AND comment IS NOT NULL LIMIT 1",
+                        [schema_name, table_name],
+                    ).fetchone()
+                else:
+                    row = self.conn.execute(
+                        "SELECT comment FROM duckdb_tables() "
+                        "WHERE LOWER(table_name) = ? AND comment IS NOT NULL LIMIT 1",
+                        [table_name],
+                    ).fetchone()
+                if row and isinstance(row[0], str) and row[0].strip():
+                    return row[0].strip()[:240]
+            except Exception:
+                pass
+        return None
 
     def list_tables(self, schema: Optional[str] = None) -> List[str]:
         """List tables in a schema."""

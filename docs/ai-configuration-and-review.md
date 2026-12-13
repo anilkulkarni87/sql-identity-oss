@@ -91,13 +91,22 @@ sanitized schema names, declared types, constraints, counts, rates, aggregate
 overlap, structured policy, and aggregate graph/evaluation metrics.
 
 Raw records, identifier values, value hashes, identity/cluster IDs, custom SQL and
-literals, value-specific exclusions, catalog prose, secrets, and warehouse exception
-text are not included. Sensitive schema names are represented by local references.
+literals, value-specific exclusions, raw catalog prose, secrets, and warehouse exception
+text are not included. Local profiling checks column/table governance tags
+(`policy_tag:*`, Snowflake `TAG_REFERENCES`, Databricks `column_tags`) and sanitized
+metadata flags (`is_pii_metadata`, `is_masked_metadata`, inferred `hint_entity_kind`)
+to protect opaque PII/PHI columns and exclude masked, redacted, or `>= 50%` sentinel
+columns (`***MASKED***`, `REDACTED`) from deterministic matching rules. Sensitive schema
+names are represented by local references.
 Source profiling, exclusion discovery, evaluation labels, and retained comparison
 inputs stay within the configured execution environment. These restrictions apply
 to local and remote models. Existing masking remains an additional safeguard.
 
 This contract is specific to configuration generation and review; other Copilot
+features (`idr explain`, `idr triage`) enforce recursive nested-JSON PII masking,
+normalize warehouse-specific mask sentinels to `<MASKED>`, and support `--inspect-prompt`
+to inspect exact assembled messages and `prompt_sha256` without calling an LLM (`idr ai eval`
+verifies 6 offline contracts including cross-warehouse prompt equivalence).
 features retain their existing privacy settings and permissions.
 
 ## Preview and review semantics

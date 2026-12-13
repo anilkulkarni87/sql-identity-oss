@@ -60,6 +60,7 @@ sources:
 1. **Mapped Identifier Shielding**: Every column referenced by `idr_meta.identifier_mapping` (`MRN`, `NPI`, `SSN`, `EMAIL`, `EIN`, `PASSPORT`, etc.) is automatically flagged `PII-PROTECTED`.
 2. **Cross-Industry Pattern Matching & Custom Redactions**: Sensitive attributes (`dob`, `patient_name`, `contact_name`, `address`, `tax_id`, `iban`, plus any user-specified `--exclude-pii` columns) omit raw values.
 3. **High-Cardinality & Value-Shape Guards**: Top-value categorical sampling only runs on low-cardinality non-PII dimensions (`distinct_count <= 50` and `distinct_ratio <= 0.25`) and strips any value containing `@` or `9+` consecutive digits. Numeric measures compute aggregate `min` / `avg` / `max` only.
+4. **Catalog Metadata & Governance-Tag Inheritance**: Source table column `COMMENT` descriptions and native tags (DuckDB comments, BigQuery `policy_tag:*`, Snowflake `TAG_REFERENCES`, Databricks UC `column_tags`) inherit onto `golden_profiles` attributes so opaque columns documented as PII/PHI/PCI are automatically protected (`pii_reason="catalog_description"` or `"governance_tag"`).
 
 ### CLI Usage (`idr semantic`)
 

@@ -1,6 +1,6 @@
 ---
 name: sql-identity-resolution
-description: Headless warehouse-native identity resolution and Golden Layer v2 CLI/MCP workflow across DuckDB, Snowflake, BigQuery, and Databricks. Use when the user already has raw tables loaded and wants an autonomous agent to securely authenticate (via local default configs or env vars), discover schemas, author/validate `idr_config.yaml`, preview `--dry-run` impact, execute `FULL`/`INCR` resolution runs with provenance & quality, inspect clusters/profiles, or steward exclusions, overrides, and lenses.
+description: Headless warehouse-native identity resolution, Golden Layer v2, Zero-PII Semantic Publishing, and Governed Segments CLI/MCP workflow across DuckDB, Snowflake, BigQuery, and Databricks. Use when the user already has raw tables loaded and wants an autonomous agent to securely authenticate (via local default configs or env vars), discover schemas with catalog metadata/tag PII guards, author/validate `idr_config.yaml`, preview `--dry-run` impact, execute `FULL`/`INCR` resolution runs, publish semantic context & segments, audit LLM prompts (`--inspect-prompt`), or steward exclusions, overrides, and lenses.
 ---
 
 # SQL Identity Resolution (`idr`) — 4-Platform Operator Skill
@@ -231,6 +231,21 @@ idr segments preview target_cohort <CONN> --json
 idr segments materialize target_cohort <CONN> --json
 idr segments list <CONN> --json
 ```
+
+### Step 7: AI Stewardship, Metadata PII Guards & Prompt Inspection
+- **Catalog Metadata & Tag Ingestion (`v0.8.0`)**: `idr discover columns`, `idr ai generate-config`, and `idr semantic inspect` automatically extract column/table `COMMENT` descriptions and governance tags across all 4 engines (**DuckDB** comments, **BigQuery** `policy_tag:*` & table labels, **Snowflake** `TAG_REFERENCES`, **Databricks** UC `column_tags`) with zero-fail restricted-role fallbacks.
+  - `idr ai generate-config` infers `hint_entity_kind` from table metadata/tags and rejects masked/redacted/deprecated columns or columns with `>= 50%` mask sentinels (`***MASKED***`, `REDACTED`) as deterministic match keys.
+  - `idr semantic inspect` inherits source column descriptions & tags onto `golden_profiles` attributes so opaque PII/PHI columns (`attr_99` tagged PHI/confidential) are excluded from `top_values` and AI context.
+- **Exact Cross-Warehouse Prompt Inspection & Evals**:
+```bash
+# Audit exact masked prompt text & SHA-256 hash without calling an LLM
+idr explain <resolved_id> <CONN> --inspect-prompt
+idr triage <CONN> --inspect-prompt
+
+# Run 6 offline prompt-contract & cross-warehouse policy-equivalence checks ($0)
+idr ai eval --json
+```
+Nested JSON payloads are recursively masked and warehouse-specific mask sentinels (`***MASKED***`, `[REDACTED]`, `REDACTED`) normalize to `<MASKED>` before prompt hashing (`prompt_sha256`).
 
 ---
 

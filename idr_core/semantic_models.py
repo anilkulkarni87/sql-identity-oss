@@ -10,6 +10,7 @@ from typing import Any, Collection, Dict, List, Optional, Set, Tuple
 from pydantic import BaseModel, Field
 
 from idr_core.config import validate_identifier
+from idr_core.pii_governance import classify_column_sensitivity
 
 _SQL_KEYWORD_OR_FUNC = frozenset(
     {
@@ -61,67 +62,6 @@ _SQL_KEYWORD_OR_FUNC = frozenset(
     }
 )
 
-# Exact tokens (split on underscores) that indicate PII/PHI/PCI across domains.
-_PII_EXACT_TOKENS = frozenset(
-    {
-        "email",
-        "e-mail",
-        "mail",
-        "phone",
-        "mobile",
-        "cell",
-        "telephone",
-        "tel",
-        "fax",
-        "ssn",
-        "sin",
-        "nin",
-        "mrn",
-        "npi",
-        "dob",
-        "birthdate",
-        "birth",
-        "passport",
-        "license",
-        "licence",
-        "drivers_license",
-        "tin",
-        "ein",
-        "iban",
-        "swift",
-        "bic",
-        "routing",
-        "cvv",
-        "cvc",
-        "pan",
-        "secret",
-        "token",
-        "password",
-        "passwd",
-        "pin",
-        "address",
-        "street",
-        "addr",
-        "surname",
-        "firstname",
-        "lastname",
-        "fullname",
-        "givenname",
-        "middlename",
-    }
-)
-
-_PII_COMPOUND_RE = re.compile(
-    r"(^|_)(first_name|last_name|full_name|given_name|middle_name|maiden_name|"
-    r"patient_name|contact_name|person_name|member_name|subscriber_name|user_name|"
-    r"username|date_of_birth|birth_date|tax_id|national_id|government_id|"
-    r"driver_licen[sc]e|account_num(ber)?|card_num(ber)?|routing_num(ber)?|"
-    r"social_security|email_addr(ess)?|phone_num(ber)?|home_addr(ess)?|"
-    r"street_addr(ess)?|mailing_addr(ess)?)($|_)",
-    re.IGNORECASE,
-)
-
-
 class SourceLineageSpec(BaseModel):
     table_id: str
     table_fqn: str
@@ -155,6 +95,7 @@ class AttributeSpec(BaseModel):
     max_value: Optional[Any] = None
     avg_value: Optional[float] = None
     top_values: List[Dict[str, Any]] = Field(default_factory=list)
+    tags: List[str] = Field(default_factory=list)
     description: str = ""
 
 
@@ -235,28 +176,17 @@ def classify_pii_column(
     col_name: str,
     mapped_identifier_tokens: Optional[Collection[str]] = None,
     extra_pii_columns: Optional[Collection[str]] = None,
+    description: Optional[str] = None,
+    tags: Optional[Collection[Any]] = None,
 ) -> Tuple[bool, Optional[str]]:
     """Determine if a column must be PII/PHI-protected across any industry domain."""
-    norm = (col_name or "").strip().lower()
-    if not norm or norm in ("resolved_id", "run_id", "updated_at"):
-        return False, None
-
-    extra_set = {str(c).strip().lower() for c in (extra_pii_columns or ()) if str(c).strip()}
-    if norm in extra_set:
-        return True, "explicit_pii_exclusion"
-
-    mapped_set = {str(c).strip().lower() for c in (mapped_identifier_tokens or ()) if str(c).strip()}
-    if norm in mapped_set:
-        return True, "mapped_identifier"
-
-    parts = [p for p in re.split(r"[^a-z0-9]+", norm) if p]
-    if any(p in _PII_EXACT_TOKENS for p in parts):
-        return True, "pii_pattern"
-
-    if _PII_COMPOUND_RE.search(norm):
-        return True, "pii_pattern"
-
-    return False, None
+    return classify_column_sensitivity(
+        col_name,
+        description=description,
+        tags=tags,
+        mapped_identifier_tokens=mapped_identifier_tokens,
+        extra_pii_columns=extra_pii_columns,
+    )
 
 
 def is_safe_categorical_value(raw_val: Any) -> bool:

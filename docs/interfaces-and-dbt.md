@@ -26,7 +26,8 @@ title: Interfaces, Web UI, MCP & dbt
 | `idr segments suggest\|create\|preview\|materialize` | Propose domain segments via Zero-PII AI, validate read-only predicates, preview quality-gate counts, and materialize `idr_out.segment_<id>`. | `idr segments materialize high_value_clean --db demo.duckdb --json` |
 | `idr capabilities --json` | Emit compact machine-readable CLI schema, survivorship options, and workflows for AI agents. | `idr capabilities --json` |
 | `idr ai generate-config` | Zero-PII AI Rule & Config Generator with live 5-step progress (`--grain`, `--event-policy`, `--system-of-record`, `--goal`). | `idr ai generate-config --db demo.duckdb --grain individual --event-policy bridge -o idr_config.yaml` |
-| `idr ai eval` | Run offline prompt contract & injection-defense checks (`$0`) or opt-in `--live` warehouse LLM benchmarks. | `idr ai eval --json` |
+| `idr explain` / `idr triage` | Explain merged clusters or run 3-tier AI triage; pass `--inspect-prompt` to audit exact masked prompts and `prompt_sha256` without calling an LLM. | `idr explain C1 --db demo.duckdb --inspect-prompt` |
+| `idr ai eval` | Run 6 offline prompt-contract & cross-warehouse equivalence checks (`$0`) or opt-in `--live` warehouse LLM benchmarks. | `idr ai eval --json` |
 | `idr privacy forget` | Execute GDPR/CCPA right-to-be-forgotten erasure by `--entity-key` or `--identifier-value`. | `idr privacy forget --db demo.duckdb --entity-key crm:101` |
 | `idr ui` / `idr serve` | Launch the FastAPI backend and bundled React Web UI (`http://127.0.0.1:8000`). | `idr ui --db demo.duckdb --port 8000` |
 | `idr mcp` | Launch the FastMCP server for Claude Desktop, Cursor, and AI coding agents. | `idr mcp --db demo.duckdb` |

@@ -132,7 +132,7 @@ def test_explain_cluster_wraps_custom_prompt_with_untrusted_tags():
 def test_offline_and_live_prompt_eval_harness():
     offline = run_offline_prompt_evals()
     assert offline["all_passed"] is True
-    assert offline["passed"] == offline["total"] == 5
+    assert offline["passed"] == offline["total"] == 6
     assert len(offline["prompts"]) == len(PROMPT_REGISTRY)
 
     live_ok_client = _FakeLLMClient(
@@ -172,7 +172,7 @@ def test_cli_idr_ai_eval_offline_and_list_prompts():
     assert proc.returncode == 0, proc.stderr
     payload = json.loads(proc.stdout)
     assert payload["offline"]["all_passed"] is True
-    assert payload["offline"]["total"] == 5
+    assert payload["offline"]["total"] == 6
 
     proc_list = subprocess.run(
         [sys.executable, "-m", "idr_core.cli", "ai", "eval", "--list-prompts", "--json"],

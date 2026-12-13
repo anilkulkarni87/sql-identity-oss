@@ -14,6 +14,14 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from idr_core.pii_governance import (
+    extract_column_metadata_hints,
+    extract_table_entity_kind_hint,
+    is_mask_sentinel_value,
+    normalize_tag_list,
+    safe_adapter_table_metadata,
+)
+
 # Pre-compiled regex patterns
 _EMAIL_RE = re.compile(
     r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$"
@@ -114,7 +122,10 @@ class SafeColumnProfile:
     name: str
     declared_type: str = ""
     description: Optional[str] = None
+    tags: List[str] = field(default_factory=list)
     is_declared_pk: bool = False
+    is_pii_metadata: bool = False
+    is_masked_metadata: bool = False
     sample_count: int = 0
     non_null_count: int = 0
     null_rate: float = 1.0
@@ -142,27 +153,23 @@ class SafeColumnProfile:
 
     def to_compact_dict(self, verbose: bool = True) -> Dict[str, Any]:
         """Serialize to a token-efficient dict for LLM prompts (zero raw PII)."""
-        if not verbose:
-            out_min: Dict[str, Any] = {
-                "name": self.name,
-                "type": self.declared_type,
-                "null_rate": round(self.null_rate, 3),
-                "hint_role": self.hint_role,
-            }
-            if self.description:
-                out_min["description"] = self.description[:160]
-            return out_min
         out: Dict[str, Any] = {
             "name": self.name,
             "type": self.declared_type,
             "null_rate": round(self.null_rate, 3),
-            "uniqueness_ratio": round(self.uniqueness_ratio, 3),
-            "max_freq": self.max_frequency_count,
-            "top1_share_pct": round(self.top1_share_pct, 3),
             "hint_role": self.hint_role,
         }
         if self.description:
             out["description"] = self.description[:160]
+        if self.tags:
+            out["tags"] = self.tags[:6]
+        if self.is_pii_metadata:
+            out["pii_metadata"] = True
+        if self.is_masked_metadata:
+            out["masked_metadata"] = True
+        if not verbose:
+            return out
+        out.update({"uniqueness_ratio": round(self.uniqueness_ratio, 3), "max_freq": self.max_frequency_count, "top1_share_pct": round(self.top1_share_pct, 3)})
         if self.is_declared_pk:
             out["declared_pk"] = True
         if self.hint_identifier_type:
@@ -208,6 +215,7 @@ class SafeTableProfile:
     duplicate_entity_keys_detected: bool = False
     null_entity_keys_detected: bool = False
     has_candidate_identifiers: bool = False
+    hint_entity_kind: Optional[str] = None
     table_role: str = "MASTER_ENTITY"  # MASTER_ENTITY | SUB_ENTITY | EVENT_FACT | REFERENCE_LOOKUP
 
     def column_names(self) -> Set[str]:
@@ -247,6 +255,8 @@ class SafeTableProfile:
         }
         if self.description:
             out["description"] = self.description[:240]
+        if self.hint_entity_kind:
+            out["hint_entity_kind"] = self.hint_entity_kind
         return out
 
 
@@ -322,10 +332,12 @@ class ColumnProfile:
         declared_type: str = "",
         description: Optional[str] = None,
         is_declared_pk: bool = False,
+        tags: Optional[List[str]] = None,
     ):
         self.name = name.lower()
         self.declared_type = declared_type.lower()
         self.description = description.strip()[:200] if isinstance(description, str) and description.strip() else None
+        self.tags: List[str] = normalize_tag_list(tags)
         self.is_declared_pk = bool(is_declared_pk)
         self.sample_count: int = 0
         self.non_null_count: int = 0
@@ -412,8 +424,9 @@ class IDRDataProfiler:
             col_name = col_info["name"].lower()
             col_type = col_info.get("type", "").lower()
             col_desc = col_info.get("description") or col_info.get("comment")
+            col_tags = col_info.get("tags") or []
             col_is_pk = bool(col_info.get("is_pk"))
-            prof = ColumnProfile(col_name, col_type, description=col_desc, is_declared_pk=col_is_pk)
+            prof = ColumnProfile(col_name, col_type, description=col_desc, is_declared_pk=col_is_pk, tags=col_tags)
             prof.sample_count = sample_count
 
             if sample_count == 0:
@@ -507,20 +520,11 @@ class IDRDataProfiler:
         if prof.is_temporal:
             return None, 0.0
 
-        # Opportunistic catalog description guardrails (zero penalty when description is absent)
-        desc_l = (prof.description or "").lower()
-        if desc_l and any(
-            bad in desc_l
-            for bad in (
-                "deprecated",
-                "do not use",
-                "internal test",
-                "sales rep",
-                "account executive",
-                "agent email",
-                "employee email",
-            )
-        ):
+        # Metadata & sentinel guards: skip deprecated, masked, or placeholder columns as match keys
+        hints = extract_column_metadata_hints(prof.description, prof.tags)
+        if hints["exclude_from_matching"] or hints["is_masked_metadata"]:
+            return None, 0.0
+        if (sum(1 for v in values if is_mask_sentinel_value(v)) / n) >= 0.5:
             return None, 0.0
 
         # Numeric metric columns are never identifiers (price, cost, amount, quantity, rating, etc.)
@@ -835,11 +839,17 @@ class IDRDataProfiler:
         Raw values are discarded immediately after computing aggregates.
         """
         n = len(raw_values)
+        hints = extract_column_metadata_hints(col_prof.description, col_prof.tags)
+        sentinel_rate = (sum(1 for v in raw_values if is_mask_sentinel_value(v)) / n) if n > 0 else 0.0
+        is_masked = bool(hints["is_masked_metadata"] or sentinel_rate >= 0.5)
         sp = SafeColumnProfile(
             name=col_prof.name,
             declared_type=col_prof.declared_type,
             description=col_prof.description,
+            tags=hints["tags"],
             is_declared_pk=col_prof.is_declared_pk,
+            is_pii_metadata=bool(hints["is_pii_metadata"]),
+            is_masked_metadata=is_masked,
             sample_count=col_prof.sample_count,
             non_null_count=col_prof.non_null_count,
             null_rate=round(col_prof.null_ratio, 4),
@@ -1276,15 +1286,7 @@ class IDRDataProfiler:
                         if max_anchors >= 5 or (max_anchors >= 3 and avg_anchors >= 2.0):
                             local_dimension_fks.add((fqn, cand_col))
 
-            tbl_desc = None
-            if hasattr(self.adapter, "get_table_description"):
-                try:
-                    raw_td = self.adapter.get_table_description(fqn)
-                    if isinstance(raw_td, str) and raw_td.strip():
-                        tbl_desc = raw_td.strip()[:240]
-                except Exception:
-                    tbl_desc = None
-
+            tbl_desc, tbl_tags = safe_adapter_table_metadata(self.adapter, fqn)
             return (
                 SafeTableProfile(
                     table_fqn=fqn,
@@ -1297,6 +1299,7 @@ class IDRDataProfiler:
                     duplicate_entity_keys_detected=has_dup_keys,
                     null_entity_keys_detected=has_null_keys,
                     has_candidate_identifiers=any(c.hint_role == "identifier" for c in safe_cols),
+                    hint_entity_kind=extract_table_entity_kind_hint(fqn, tbl_desc, tbl_tags),
                 ),
                 local_hashes,
                 local_join_hashes,
