@@ -64,7 +64,7 @@ jobs:
           twine check dist/*
 
       - name: Scan Python dist artifacts
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           scan-type: fs
           scan-ref: dist
@@ -218,7 +218,7 @@ jobs:
           labels: ${{ steps.meta_api.outputs.labels }}
 
       - name: Scan API image vulnerabilities
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           image-ref: ghcr.io/${{ github.repository }}/idr-api@${{ steps.build_api.outputs.digest }}
           vuln-type: library,os
@@ -246,7 +246,7 @@ jobs:
           labels: ${{ steps.meta_ui.outputs.labels }}
 
       - name: Scan UI image vulnerabilities
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           image-ref: ghcr.io/${{ github.repository }}/idr-ui@${{ steps.build_ui.outputs.digest }}
           vuln-type: library,os
