@@ -18,13 +18,14 @@ COPY idr_api/ idr_api/
 COPY idr_mcp/ idr_mcp/
 COPY idr_enterprise/ idr_enterprise/
 
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir ".[${IDR_PIP_EXTRAS}]" \
-    && pip uninstall -y setuptools wheel \
+RUN pip install --no-cache-dir ".[${IDR_PIP_EXTRAS}]" \
+    && pip uninstall -y pip setuptools wheel \
     && rm -rf /root/.cache/pip \
        /usr/local/lib/python*/ensurepip \
+       /usr/local/lib/python*/site-packages/pip* \
        /usr/local/lib/python*/site-packages/setuptools* \
-       /usr/local/lib/python*/site-packages/wheel*
+       /usr/local/lib/python*/site-packages/wheel* \
+       /usr/local/bin/pip*
 
 # Create data directory
 RUN mkdir -p /data
