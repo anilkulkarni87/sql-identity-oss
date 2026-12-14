@@ -386,28 +386,40 @@ class TestFourDialectStageSQL:
         assert "idr_work.matched_hist_entities" in joined
         assert "idr_work.expanded_cluster_entities" in joined
 
-    def test_graph_stage_fuzzy_matching_and_dry_run_output_sql(self, dialect):
+    def test_graph_stage_external_edges_and_dry_run_output_sql(self, dialect):
         ctx, adapter = self._make_ctx(dialect)
-        graph = GraphStage(ctx)
+        graph = GraphStage(ctx, config=RunConfig(run_mode="FULL", strict=False, dry_run=True))
 
-        # Configure metadata queries for run_fuzzy_matching
+        # Configure metadata queries for build_edges -> ingest_external_edges + _apply_post_edge_overrides
         adapter.query.side_effect = [
             [
                 {
-                    "rule_id": "fuzzy_1",
-                    "fuzzy_name": "name_sim",
-                    "blocking_key_expr": "email",
-                    "score_expr": "jaro_winkler_similarity(<a>.first_name, <b>.first_name)",
-                    "threshold": 0.85,
-                    "priority": 1,
+                    "edge_source_id": "splink_1",
+                    "table_fqn": "ml.splink_pairs",
+                    "edge_type": "SPLINK_PROB",
+                    "left_entity_key_expr": "unique_id_l",
+                    "right_entity_key_expr": "unique_id_r",
+                    "left_source_id_expr": "source_dataset_l",
+                    "right_source_id_expr": "source_dataset_r",
+                    "score_expr": "match_probability",
+                    "min_score": 0.85,
+                    "max_degree": 25,
+                    "match_reason_expr": "match_key",
                 }
             ],
-            [{"attribute_name": "first_name"}],
-            [{"identifier_type": "email"}],
+            [{"table_id": "crm"}],
         ]
-        adapter.query_one.side_effect = [5, 0, 0, 2]
-        clusters = graph.run_fuzzy_matching(max_iters=5)
-        assert clusters == 2
+        adapter.table_exists.return_value = True
+        adapter.get_table_columns.return_value = [
+            {"name": "unique_id_l"},
+            {"name": "unique_id_r"},
+            {"name": "source_dataset_l"},
+            {"name": "source_dataset_r"},
+            {"name": "match_probability"},
+            {"name": "match_key"},
+        ]
+        adapter.query_one.side_effect = [0, 3, 0, 2, 0]
+        graph.build_edges()
 
         # Dry run output generation
         output = OutputStage(ctx, config=RunConfig(run_mode="FULL", dry_run=True))

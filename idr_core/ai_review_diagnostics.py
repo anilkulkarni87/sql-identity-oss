@@ -472,7 +472,7 @@ def build_large_cluster_findings(
                     "title": "Large clusters need review",
                     "detail": (
                         "Clusters exceed size thresholds without a single dominant exact-rule hub "
-                        "(e.g. fuzzy transitive chaining). Inspect affected clusters locally."
+                        "(e.g. multi-rule or external-edge transitive chaining). Inspect affected clusters locally."
                     ),
                     "metric": f"max_cluster_size={tel.get('max_cluster_size', 0)}",
                     "patch": None,

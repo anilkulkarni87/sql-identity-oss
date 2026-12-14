@@ -77,20 +77,31 @@ CREATE TABLE IF NOT EXISTS idr_meta.survivorship_rule (
   row_group STRING
 );
 
-CREATE TABLE IF NOT EXISTS idr_meta.fuzzy_rule (
-    rule_id STRING NOT NULL,
-    rule_name STRING NOT NULL,
-    blocking_key_expr STRING NOT NULL,
-    score_expr STRING NOT NULL,
-    threshold DOUBLE,
-    priority INTEGER,
+CREATE TABLE IF NOT EXISTS idr_meta.external_edge_source (
+    edge_source_id STRING NOT NULL,
+    table_fqn STRING NOT NULL,
+    edge_type STRING NOT NULL,
+    left_entity_key_expr STRING NOT NULL,
+    right_entity_key_expr STRING NOT NULL,
+    left_source_id_expr STRING,
+    right_source_id_expr STRING,
+    score_expr STRING,
+    min_score DOUBLE,
+    max_degree INT,
+    match_reason_expr STRING,
     is_active BOOLEAN
 );
 
--- Fuzzy Logic Polyfill for Standard SQL Consistency (Returns 0.0-1.0)
-CREATE OR REPLACE FUNCTION idr_meta.jaro_winkler_similarity(s1 STRING, s2 STRING)
-RETURNS DOUBLE
-RETURN jaro_winkler(s1, s2);
+CREATE TABLE IF NOT EXISTS idr_meta.lens_definition (
+  lens_id STRING,
+  include_types_json STRING,
+  exclude_types_json STRING,
+  source_filter_json STRING,
+  max_group_size INT,
+  min_edge_score DOUBLE,
+  is_active BOOLEAN,
+  updated_at TIMESTAMP
+);
 
 CREATE TABLE IF NOT EXISTS idr_meta.identifier_exclusion (
   identifier_type STRING,
@@ -119,6 +130,7 @@ CREATE TABLE IF NOT EXISTS idr_out.identity_edges_current (
   right_entity_key STRING,
   identifier_type STRING,
   identifier_value_norm STRING,
+  edge_score DOUBLE,
   first_seen_ts TIMESTAMP,
   last_seen_ts TIMESTAMP,
   run_id STRING
@@ -130,8 +142,7 @@ CREATE TABLE IF NOT EXISTS idr_out.identity_resolved_membership_current (
   source_id STRING,        -- Parsed source identifier (e.g., 'orders', 'crm')
   source_key STRING,       -- Original key from source table
   updated_ts TIMESTAMP,
-  run_id STRING,
-  super_cluster_id STRING  -- Fuzzy merged ID (nullable)
+  run_id STRING
 );
 
 CREATE TABLE IF NOT EXISTS idr_out.identity_clusters_current (
@@ -144,7 +155,6 @@ CREATE TABLE IF NOT EXISTS idr_out.identity_clusters_current (
   primary_reason STRING,
   updated_ts TIMESTAMP,
   run_id STRING,
-  super_cluster_id STRING,  -- Fuzzy merged ID (nullable)
   subject_count INT,
   child_count INT,
   subject_fanout INT

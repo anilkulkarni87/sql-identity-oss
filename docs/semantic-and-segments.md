@@ -33,7 +33,7 @@ golden_profile_options:
 
 ## 2. Domain-Neutral `entity_kind` Isolation
 
-Every source table carries `entity_kind` (default `person`) independently of its structural role (`entity_type`: `PRIMARY` vs `EVENT`). Exact and fuzzy edges only connect entities sharing the same `entity_kind`, so providers never cross-merge with patients and suppliers never cross-merge with contacts:
+Every source table carries `entity_kind` (default `person`) independently of its structural role (`entity_type`: `PRIMARY` vs `EVENT`). Deterministic and `external_edges` links only connect entities sharing the same `entity_kind`, so providers never cross-merge with patients and suppliers never cross-merge with contacts:
 
 ```yaml
 sources:

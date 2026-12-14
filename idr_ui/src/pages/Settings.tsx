@@ -75,7 +75,7 @@ export default function Settings() {
 
     const sources = config?.sources || []
     const rules = config?.rules || []
-    const fuzzyRules = config?.fuzzy_rules || []
+    const externalEdges = config?.external_edges || []
     const survivorship = config?.survivorship || []
 
     const oidcConfigured = Boolean(
@@ -233,9 +233,9 @@ export default function Settings() {
                                 </div>
                             </div>
                             <div className="px-4 py-3">
-                                <div className="text-ink-muted">Match Rules</div>
+                                <div className="text-ink-muted">Match Rules &amp; External Edges</div>
                                 <div className="text-base font-semibold font-mono tabular-nums text-ink mt-0.5">
-                                    {rules.length + fuzzyRules.length}
+                                    {rules.length + externalEdges.length}
                                 </div>
                             </div>
                             <div className="px-4 py-3">

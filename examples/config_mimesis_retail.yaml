@@ -202,15 +202,6 @@ rules:
     priority: 6
     canonicalize: NONE
 
-# Fuzzy Match Rules (Optional - for typo resolution)
-fuzzy_rules:
-  - id: FR_EMAIL_TYPO
-    name: "Email Typo Match"
-    blocking_key: "SUBSTRING(email, 1, 1)"
-    score_expr: "jaro_winkler_similarity(<a>.email, <b>.email)"
-    threshold: 0.90
-    priority: 100
-
 # Survivorship Rules (Golden Profile)
 survivorship:
   - attribute: first_name

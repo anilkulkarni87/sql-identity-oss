@@ -37,7 +37,7 @@ def test_static_ddl_files_include_core_tables(dialect):
     required_tables = [
         "idr_meta.source_table",
         "idr_meta.rule",
-        "idr_meta.fuzzy_rule",
+        "idr_meta.external_edge_source",
         "idr_meta.identifier_exclusion",
         "idr_out.identity_edges_current",
         "idr_out.identity_resolved_membership_current",

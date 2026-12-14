@@ -44,7 +44,7 @@ export default function AIReviewPanel({ report, config, stale, onUpdate }: {
                 <span>{report.ai_summary}</span>
             </div>
         )}
-        {report.execution_options && <p className="text-ink-muted">Evaluated settings: {report.execution_options.strict ? 'exact only' : 'fuzzy enabled when configured'} · group cap {report.execution_options.max_group_size || 'per rule'} · {report.execution_options.max_iters || 30} maximum iterations</p>}
+        {report.execution_options && <p className="text-ink-muted">Evaluated settings: {report.execution_options.strict ? 'deterministic only' : 'external edges enabled when configured'} · group cap {report.execution_options.max_group_size || 'per rule'} · {report.execution_options.max_iters || 30} maximum iterations</p>}
         <p className="font-mono text-[10px] text-ink-muted break-all">Preview: {report.run_id}</p>
         <p className="tabular-nums">
             {report.telemetry.total_entities.toLocaleString()} entities

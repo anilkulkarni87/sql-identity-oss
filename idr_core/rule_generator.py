@@ -5,7 +5,7 @@ End-to-end pipeline:
 1. Zero-PII Statistical Profiling (`SafeSchemaProfile` + cross-table overlap matrix)
 2. Two-Pass Constrained LLM Synthesis (Ollama / vLLM / OpenAI / Anthropic / Gemini)
    - Pass A: Chunked table & column metadata mapping (with pre-annotated hints)
-   - Pass B: Cross-table matching rules, safe fuzzy templates, survivorship & lenses
+   - Pass B: Cross-table matching rules, survivorship & lenses
 3. Multi-Layer Validation & Self-Repair Loop
    - Pydantic v2 schema + `validate_config()`
    - Grounding & referential integrity (real tables/columns, registered canonicalizers/strategies)
@@ -58,7 +58,6 @@ from .config_schema import (
     SourceSpec,
     SurvivorshipSpec,
     ValidationReport,
-    expand_fuzzy_template,
     harmonize_survivorship_row_groups,
     validate_survivorship_row_groups,
 )
@@ -295,7 +294,7 @@ class AIRuleGenerator:
                     schema_profile,
                 )
 
-            # Stage 2B: Pass B — Cross-Table Rules, Fuzzy Templates, Survivorship & Lenses
+            # Stage 2B: Pass B — Cross-Table Rules, Survivorship & Lenses
             _emit(
                 "pass_b",
                 4,
@@ -873,7 +872,7 @@ class AIRuleGenerator:
                 )
 
     # =========================================================================
-    # Stage 2B: Pass B (Global Rules, Fuzzy Templates, Survivorship & Lenses)
+    # Stage 2B: Pass B (Global Rules, Survivorship & Lenses)
     # =========================================================================
 
     def _run_pass_b(
@@ -938,11 +937,6 @@ class AIRuleGenerator:
             "mapped_attributes_and_sources": {k: v for k, v in list(attr_sources.items())[:30]},
             "allowed_canonicalizers": canonicalizers,
             "allowed_survivorship_strategies": survivorship_strategies,
-            "allowed_fuzzy_templates": [
-                "NAME_SOUNDEX_JW",
-                "NAME_FIRST_LAST_JW",
-                "EMAIL_LOCAL_LEVENSHTEIN",
-            ],
         }
 
         refs = {}
@@ -1097,12 +1091,6 @@ class AIRuleGenerator:
                         f"Lens '{ln_item.lens.id}': source_filter '{sf}' not in valid source IDs {sorted(valid_source_ids)}"
                     )
 
-        for ft in out.fuzzy_templates:
-            try:
-                validate_identifier(ft.id, "fuzzy_rule.id")
-            except ValueError as exc:
-                errors.append(str(exc))
-
         return errors
 
     def _sanitize_pass_b(
@@ -1125,16 +1113,6 @@ class AIRuleGenerator:
                 item.rule.canonicalize = "LOWERCASE"
             clean_rules.append(item)
         out.rules = clean_rules
-
-        clean_fuzzy = []
-        for ft in out.fuzzy_templates:
-            try:
-                validate_identifier(ft.id, "fuzzy_rule.id")
-                clean_fuzzy.append(ft)
-            except ValueError:
-                # Drop hallucinated/corrupted fuzzy rule IDs (e.g. ': 0.034, ' from 3B models)
-                continue
-        out.fuzzy_templates = clean_fuzzy
 
         clean_surv = []
         for sv_item in out.survivorship:
@@ -1193,7 +1171,6 @@ class AIRuleGenerator:
         pass_b: PassBRuleOutput,
         schema_profile: SafeSchemaProfile,
     ) -> Tuple[IDRConfigSpec, ExplanationBundle]:
-        fuzzy_rules_dicts: List[Dict[str, Any]] = []
         rule_explanations: List[ExplanationItem] = []
         final_rules: List[ExactRuleSpec] = []
         covered_id_types: Set[str] = set()
@@ -1298,42 +1275,7 @@ class AIRuleGenerator:
             )
             next_prio += 1
 
-        # Ground fuzzy templates strictly against mapped attribute names
         mapped_attr_names: Set[str] = {a.name.lower() for s in sources for a in s.attributes}
-        for ft in pass_b.fuzzy_templates:
-            try:
-                validate_identifier(ft.id, "fuzzy_rule.id")
-            except ValueError:
-                continue
-            # Ensure template columns exist in mapped attributes
-            req_cols = [c.lower() for c in ft.columns if c.lower() in mapped_attr_names]
-            if not req_cols:
-                continue
-            try:
-                expanded = expand_fuzzy_template(
-                    template=ft.template,
-                    rule_id=ft.id,
-                    name=ft.name,
-                    columns=req_cols,
-                    threshold=ft.threshold,
-                    priority=ft.priority,
-                )
-                fuzzy_rules_dicts.append(expanded)
-                rule_explanations.append(
-                    ExplanationItem(
-                        target=ft.id,
-                        summary=f"Fuzzy matching template {ft.template} with portable prefix blocking on {', '.join(req_cols)} (threshold={ft.threshold}).",
-                        evidence=[f"template={ft.template}", f"threshold={ft.threshold}"],
-                        risks=[
-                            "Probabilistic matching (beta); review false-positive rate in dry run."
-                        ],
-                        confidence="medium",
-                        needs_review=True,
-                    )
-                )
-            except ValueError:
-                continue
-
         final_surv: List[SurvivorshipSpec] = [sv.rule for sv in pass_b.survivorship]
         surv_explanations = [
             ExplanationItem(
@@ -1432,7 +1374,6 @@ class AIRuleGenerator:
             exclusions=merged_exclusions,
             sources=sources,
             rules=final_rules,
-            fuzzy_rules=fuzzy_rules_dicts,
             survivorship=final_surv,
             lenses=[ln.lens for ln in pass_b.lenses],
         )
@@ -1545,12 +1486,6 @@ class AIRuleGenerator:
                     warnings.append(
                         f"Rule '{rule.id}' ({mk}) is only mapped in 1 source; it will only deduplicate within that table."
                     )
-
-        for fr in config_spec.fuzzy_rules:
-            try:
-                validate_identifier(str(fr.get("id") or ""), "fuzzy_rule.id")
-            except ValueError as exc:
-                errors.append(str(exc))
 
         for sv in config_spec.survivorship:
             if not is_registered_survivorship_strategy(sv.strategy):
@@ -1669,12 +1604,12 @@ class AIRuleGenerator:
             candidate = {
                 **copy.deepcopy(base),
                 "rules": candidate.get("rules", []),
-                "fuzzy_rules": candidate.get("fuzzy_rules", []),
             }
         candidate, decisions = enforce_policy(candidate, context, profile)
         if getattr(self, "mode", "config") == "rules":
             for field in (
                 "sources",
+                "external_edges",
                 "survivorship",
                 "exclusions",
                 "overrides",
@@ -1690,7 +1625,7 @@ class AIRuleGenerator:
                 candidate[extension] = copy.deepcopy(base[extension])
         errors = candidate_errors(candidate) + policy_errors(candidate, context, base, profile)
         if not candidate.get("sources") or not (
-            candidate.get("rules") or candidate.get("fuzzy_rules")
+            candidate.get("rules") or candidate.get("external_edges")
         ):
             errors.append(
                 "No usable sources and matching rules; choose identifiers or revise the policy."
@@ -1702,6 +1637,7 @@ class AIRuleGenerator:
         if getattr(self, "mode", "config") == "rules":
             for field in (
                 "sources",
+                "external_edges",
                 "survivorship",
                 "exclusions",
                 "overrides",

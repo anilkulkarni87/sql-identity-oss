@@ -140,7 +140,7 @@ export function getIdentifierBadge(type: string): {
     border: string
 } {
     const lower = (type || '').toLowerCase()
-    if (lower.includes('fuzzy') || lower.includes('prob')) {
+    if (lower.startsWith('ext_') || lower.includes('prob') || lower.includes('splink')) {
         return {
             badgeBg: 'bg-status-warning-soft',
             badgeText: 'text-status-warning',

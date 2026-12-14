@@ -1,6 +1,6 @@
 # SQL Identity Resolution (`sql-identity-oss` v0.8.0)
 
-> Headless, warehouse-native deterministic & fuzzy entity resolution, Golden Layer v2, Zero-PII Semantic Publishing, and Governed Segments for DuckDB, Snowflake, BigQuery, and Databricks. Zero data movement. 100% SQL-auditable.
+> Headless, warehouse-native deterministic & external-edge entity resolution, Golden Layer v2, Zero-PII Semantic Publishing, and Governed Segments for DuckDB, Snowflake, BigQuery, and Databricks. Zero data movement. 100% SQL-auditable.
 
 ## Docs Index
 - Home & Interactive Explorer: https://anilkulkarni87.github.io/sql-identity-oss/
@@ -20,7 +20,7 @@
 ## Headless Interfaces
 - **CLI (`idr`, all commands support `--json`)**:
   - Lifecycle: `idr init`, `idr doctor`, `idr bootstrap`, `idr config apply|validate|history|rollback|export-dbt`, `idr run --mode FULL|INCR [--config <file> --dry-run [--critique]] [--emit-profile-provenance --emit-profile-quality --activation-delta]`, `idr evaluate`, `idr privacy forget`, `idr plugins list`, `idr capabilities --json`
-  - Discovery & Stewardship: `idr discover tables|columns`, `idr clusters list|get|search`, `idr profiles get|quality|provenance`, `idr overrides add|list|remove`, `idr exclusions add|list|remove`, `idr runs list|get|delta`, `idr lenses list|create|delete|diff`
+  - Discovery & Stewardship: `idr discover tables|columns`, `idr clusters list|get|search`, `idr profiles get|quality|provenance`, `idr overrides add|list|remove`, `idr exclusions add|list|remove`, `idr external-edges list|add|remove`, `idr runs list|get|delta`, `idr lenses list|create|delete|diff`
   - Semantic & Segments: `idr semantic inspect|export|publish`, `idr segments suggest|create|list|preview|materialize|delete`
   - AI & Prompt Evals: `idr ai test|models|ask|generate-config|review|profile-preview|compare|eval [--live]`, `idr explain [--inspect-prompt]`, `idr triage [--inspect-prompt]`
 - **Governance & Prompt Boundary (`v0.8.0`)**: Automatic 4-engine catalog `COMMENT` & tag ingestion (DuckDB comments, BigQuery `policy_tags`/`labels`, Snowflake `TAG_REFERENCES`, Databricks `column_tags`) feeds AI Config (`hint_entity_kind`, masked-column exclusion) and Semantic Catalog (`golden_profiles` PII inheritance); nested JSON masking normalizes warehouse mask sentinels (`***MASKED***`, `REDACTED`, `[REDACTED]`) to `<MASKED>`, auditable via `--inspect-prompt` (`prompt_sha256`).
@@ -28,7 +28,7 @@
 - **Python SDK**: `from idr_core.runner import IDRRunner, RunConfig`
 - **Plugin Entry Points**: `idr.canonicalizers`, `idr.survivorship_strategies`, `idr.adapters`
 - **dbt Package**: `dbt_idr` (7 seed CSVs via `idr dbt export` or `idr config export-dbt`)
-- **MCP Server (38 tools)**: `idr mcp` (`stdio`) or FastAPI `POST /mcp` (`streamable-http`) — includes `resolve_entity_360`, `forget_entity_identity` (2-step token), `get_semantic_catalog`, `export_semantic_spec`, `suggest_segments`, `preview_segment`, `materialize_segment`, `run_tiered_triage`, `get_activation_delta`, `generate_idr_rules`, `explain_cluster_bridge`, plus resource `idr://semantic/golden-catalog`
+- **MCP Server (39 tools)**: `idr mcp` (`stdio`) or FastAPI `POST /mcp` (`streamable-http`) — includes `resolve_entity_360`, `forget_entity_identity` (2-step token), `list_external_edges`, `get_semantic_catalog`, `export_semantic_spec`, `suggest_segments`, `preview_segment`, `materialize_segment`, `run_tiered_triage`, `get_activation_delta`, `generate_idr_rules`, `explain_cluster_bridge`, plus resource `idr://semantic/golden-catalog`
 - **Webhooks**: set `IDR_WEBHOOK_URL` (+ optional `IDR_WEBHOOK_SECRET`) for `run.completed`, `run.failed`, `guardrail.skipped_groups_spike`, `crosswalk.cluster_changes`, `privacy.erasure_completed`
 
 ## Autonomous Agent End-to-End Workflow

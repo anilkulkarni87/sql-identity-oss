@@ -560,7 +560,7 @@ def ask_identity_graph(
                 for s in (cfg.get("sources") or [])[:25]
             ],
             "rules": cfg.get("rules") or [],
-            "fuzzy_rules": cfg.get("fuzzy_rules") or [],
+            "external_edges": cfg.get("external_edges") or [],
             "lenses": cfg.get("lenses") or [],
             "exclusions_count": len(cfg.get("exclusions") or []),
             "exclusions_sample": (cfg.get("exclusions") or [])[:15],

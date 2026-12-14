@@ -15,8 +15,10 @@
 ## ⚡ 60-Second Demo
 
 ```bash
-# Install and run
-pip install "sql-identity-resolution[duckdb,api,mcp]"
+# Install pre-built wheel from GitHub Releases (includes bundled Web UI)
+pip install "sql-identity-resolution[duckdb,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
+# Or install headless CLI directly from GitHub source:
+# pip install "sql-identity-resolution[duckdb] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
 idr quickstart
 ```
 
@@ -31,7 +33,7 @@ That's it! The engine will:
 | Challenge | Our Solution |
 |-----------|--------------|
 | **Expensive CDPs** | Open source, runs natively inside your warehouse |
-| **Black-box ML** | Deterministic + audited fuzzy SQL rules, full provenance |
+| **Black-box ML** | Deterministic SQL rules + BYO scored `external_edges`, full provenance |
 | **Vendor lock-in** | Identical SQL semantics across DuckDB, Snowflake, BigQuery, Databricks |
 | **Cross-domain rigidity** | Domain-neutral `entity_kind` isolation for retail, health, B2B, finance |
 

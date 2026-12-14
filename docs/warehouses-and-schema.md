@@ -104,11 +104,11 @@ All tables are defined in `idr_core/schema_defs.py` (`SYSTEM_TABLES`) and mirror
     | `idr_meta.identifier_mapping` | Identifier extraction & scoping mappings | `table_id`, `identifier_type`, `identifier_value_expr`, `is_hashed`, `source_is_hashed`, `issuer_expr` |
     | `idr_meta.entity_attribute_mapping` | Profile attribute mappings | `table_id`, `attribute_name`, `attribute_expr` |
     | `idr_meta.rule` | Deterministic matching rules | `rule_id`, `identifier_type`, `canonicalize`, `max_group_size`, `priority`, `confidence_weight`, `fanout_threshold`, `is_active` |
-    | `idr_meta.fuzzy_rule` | Blocking-based fuzzy rules | `rule_id`, `rule_name`, `blocking_key_expr`, `score_expr`, `threshold`, `priority`, `is_active` |
+    | `idr_meta.external_edge_source` | Registered external scored pair tables (Splink / ML) | `edge_source_id`, `table_fqn`, `edge_type`, `left_entity_key_expr`, `right_entity_key_expr`, `score_expr`, `min_score`, `max_degree`, `is_active` |
     | `idr_meta.survivorship_rule` | Golden profile attribute rules | `attribute_name`, `strategy`, `source_priority_list`, `recency_field`, `row_group`, `is_active` |
     | `idr_meta.identifier_exclusion` | Poison-pill blocklist | `identifier_type` (`EMAIL`, `PHONE`, `ANY`), `identifier_value_pattern`, `match_type` (`EXACT`, `LIKE`), `reason` |
     | `idr_meta.identity_override` | Manual stewardship overrides | `override_type` (`FORCE_LINK`, `DO_NOT_LINK`, `ISOLATE`), `entity_key_a`, `entity_key_b`, `override_id`, `reason`, `created_by`, `is_active` |
-    | `idr_meta.lens_definition` | Policy-scoped identity lenses | `lens_id`, `include_types_json`, `exclude_types_json`, `source_filter_json`, `max_group_size`, `is_active` |
+    | `idr_meta.lens_definition` | Policy-scoped identity lenses | `lens_id`, `include_types_json`, `exclude_types_json`, `source_filter_json`, `max_group_size`, `min_edge_score`, `is_active` |
     | `idr_meta.segment_definition` | Saved domain-neutral segment definitions | `segment_id`, `name`, `entity_kind`, `lens_id`, `filter_sql`, `min_completeness`, `exclude_conflicts`, `min_confidence` |
     | `idr_meta.privacy_audit_log` | Zero-PII GDPR / CCPA erasure ledger | `request_id`, `search_type`, `target_hash`, `resolved_id_hash`, `entities_purged`, `edges_purged`, `profiles_purged`, `status`, `executed_at` |
     | `idr_meta.run_state` | Per-table incremental watermarks | `table_id`, `last_watermark_value`, `last_run_id`, `updated_at` |
@@ -120,15 +120,14 @@ All tables are defined in `idr_core/schema_defs.py` (`SYSTEM_TABLES`) and mirror
     | `idr_work.entities_delta` | New/updated entities extracted in the current run (`watermark_value IS NOT NULL`) plus candidate-expanded historical entities (`watermark_value IS NULL`). |
     | `idr_work.identifiers_extracted` | Canonicalized and exclusion-filtered identifiers for current delta entities. |
     | `idr_work.identifiers_all` | Full working set of identifiers across impacted entities used for anchor edge building. |
-    | `idr_work.entity_attributes` | Extracted attributes for fuzzy blocking (skipped automatically when `0` active fuzzy rules exist). |
-    | `idr_work.edges_new` | Anchor-based star edges ($N-1$ edges per group) after `ISOLATE`, `DO_NOT_LINK`, and `FORCE_LINK` overrides. |
+    | `idr_work.edges_new` | Anchor-based star edges ($N-1$ edges per group) + filtered `external_edges` after `ISOLATE`, `DO_NOT_LINK`, and `FORCE_LINK` overrides. |
     | `idr_work.lp_edges` / `idr_work.lp_labels` | Undirected graph edges and iterative Label Propagation labels (stabilized against historical `resolved_id`s). |
 
 === "`idr_out` (Outputs & Telemetry)"
 
     | Table | Purpose | Key Columns |
     | :--- | :--- | :--- |
-    | `idr_out.identity_resolved_membership_current` | Canonical mapping of every `entity_key` to its persistent `resolved_id`. | `entity_key`, `resolved_id`, `updated_at`, `super_cluster_id` |
+    | `idr_out.identity_resolved_membership_current` | Canonical mapping of every `entity_key` to its persistent `resolved_id`. | `entity_key`, `resolved_id`, `run_id`, `updated_at` |
     | `idr_out.identity_identifiers_current` | Current normalized identifiers per `entity_key` (powers candidate expansion & no-watermark state-diffing). | `entity_key`, `identifier_type`, `identifier_value_norm`, `is_hashed`, `updated_at` |
     | `idr_out.identity_clusters_current` | Cluster-level quality and confidence metrics. | `resolved_id`, `cluster_size`, `confidence_score`, `edge_diversity`, `edge_count`, `max_fanout`, `match_density`, `primary_reason`, `updated_at` |
     | `idr_out.edge_evidence` | Granular match evidence trail for every edge ("why did A match B"). | `run_id`, `entity_key_a`, `entity_key_b`, `rule_id`, `identifier_type`, `match_value`, `score` |
@@ -268,10 +267,9 @@ All four runs executed on the exact same 15-table `ecommerce_synth` dataset (**6
     | **Stage 1** | `preflight` | **0s** | 6.7s | ~24s | 26.0s | 0 | Metadata schema validation, column DDL checks, and run state initialization |
     | **Stage 2** | `entity_extraction` | **2.9s** | 5.3s | ~6s | 5.0s | 6,297,049 | Scans 15 tables, generates composite entity keys, and stages into `idr_work.entities_delta` |
     | **Stage 3** | `identifier_extraction` | **5.0s** | 20.2s | ~52s | 54.0s | 5,710,608 | Normalizes identifiers and applies poison-pill / suppression filters |
-    | **Stage 4** | `attribute_extraction` | **0s** | 0.4s | ~1s | 1.0s | 0 | Extracts attributes for blocking rules (bypassed when no fuzzy blocking rules are active) |
-    | **Stage 5** | `edge_building` | **4.4s** | 11.1s | ~14s | 12.0s | 5,381,635 | Anchor-based star graph reduction ($N-1$ edges per group) avoiding $O(N^2)$ cliques |
-    | **Stage 6** | `label_propagation` | **44.3s** | 58.8s | ~108s | 110.0s | 1,544,042 | Iterative connected components until full cluster convergence |
-    | **Stage 7** | `output_generation` | **37.5s** | **66.7s** | ~85s | 90.0s | 1,544,042 | Wide consolidated golden profiles with survivorship across 15 source feeds, plus crosswalk |
+    | **Stage 4** | `edge_building` | **4.4s** | 11.1s | ~14s | 12.0s | 5,381,635 | Anchor-based star graph reduction ($N-1$ edges per group) + optional `external_edges` ingestion |
+    | **Stage 5** | `label_propagation` | **44.3s** | 58.8s | ~108s | 110.0s | 1,544,042 | Iterative connected components until full cluster convergence |
+    | **Stage 6** | `output_generation` | **37.5s** | **66.7s** | ~85s | 90.0s | 1,544,042 | Wide consolidated golden profiles with survivorship across 15 source feeds, plus crosswalk |
     | **Total** | **Full Pipeline Run** | **94s (1.6 min)** | **170s (2.8 min)** | **296s (4.9 min)** | **306s (5.1 min)** | — | Complete end-to-end warehouse-native execution |
 
 === "Visual Chart"

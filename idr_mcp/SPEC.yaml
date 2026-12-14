@@ -1,6 +1,6 @@
 name: idr-mcp
 version: 0.1
-purpose: Read-only access to IDR outputs (deterministic + fuzzy) for agents.
+purpose: Read-only access to IDR outputs (deterministic + external scored edges) for agents.
 security:
   pii_access: masked_by_default
   require_roles_for_full_pii: true
@@ -28,7 +28,6 @@ tools:
       resolved_id: string
       cluster_size: number
       run_id: string
-      super_cluster_id?: string
       entities?: [{ entity_key, resolved_id, run_id, updated_at }]
       edges?: [{ left_entity_key, right_entity_key, identifier_type, identifier_value_norm?, run_id }]
       pii_access_level: "none|masked|full"

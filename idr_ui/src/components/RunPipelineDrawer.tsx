@@ -353,7 +353,7 @@ function RunPipelineDrawer({ onClose }: { onClose: () => void }) {
                                         onChange={(e) => setStrictMode(e.target.checked)}
                                         className="rounded border-line-strong text-accent focus:ring-accent"
                                     />
-                                    <span>Strict mode (skip probabilistic fuzzy pass)</span>
+                                    <span>Strict deterministic mode (skip external scored edges)</span>
                                 </label>
                                 <label
                                     htmlFor={activationDeltaId}

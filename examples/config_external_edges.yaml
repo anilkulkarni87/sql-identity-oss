@@ -1,0 +1,98 @@
+# ==============================================================================
+# Example Configuration: Deterministic Rules + External Probabilistic Edges
+# ==============================================================================
+# Use this pattern when an external model (Splink, Zingg, dbt, Spark ML, etc.)
+# writes candidate matched pairs with scores into a warehouse table, and IDR
+# reconciles them with deterministic identifiers, overrides, entity_kind scoping,
+# hub-degree limits, Multi-Lens views, and Golden Profiles.
+# ==============================================================================
+
+sources:
+  - id: crm
+    table: raw.crm_customers
+    entity_type: PRIMARY
+    entity_kind: person
+    entity_key: customer_id
+    watermark_column: updated_at
+    identifiers:
+      - type: EMAIL
+        expr: email
+      - type: PHONE
+        expr: phone
+    attributes:
+      first_name: first_name
+      last_name: last_name
+      email: email
+      phone: phone
+
+  - id: orders
+    table: raw.ecom_orders
+    entity_type: EVENT
+    entity_kind: person
+    entity_key: order_id
+    watermark_column: created_at
+    identifiers:
+      - type: EMAIL
+        expr: buyer_email
+      - type: CUSTOMER_ID
+        expr: crm_customer_id
+
+rules:
+  - id: R_EMAIL_EXACT
+    type: EMAIL
+    priority: 1
+    canonicalize: LOWERCASE
+    max_group_size: 5000
+
+  - id: R_PHONE_EXACT
+    type: PHONE
+    priority: 2
+    canonicalize: PHONE_E164
+    max_group_size: 2000
+
+  - id: R_CUSTOMER_ID
+    type: CUSTOMER_ID
+    priority: 3
+    canonicalize: NONE
+    max_group_size: 1000
+
+# External probabilistic / ML / Splink edge tables (Optional)
+# Ignored when running with `--strict` (deterministic-only mode).
+external_edges:
+  - id: splink_person_pairs
+    table: ml_out.splink_candidate_pairs
+    edge_type: SPLINK_PROB
+    left_entity_key: unique_id_l
+    right_entity_key: unique_id_r
+    left_source: source_dataset_l
+    right_source: source_dataset_r
+    score_expr: match_probability
+    min_score: 0.85
+    max_degree: 25
+    match_reason_expr: match_key
+    is_active: true
+
+# Multi-Lens views can slice by edge_type and minimum external score
+lenses:
+  - id: strict_deterministic
+    include_types: [EMAIL, PHONE, CUSTOMER_ID]
+    is_active: true
+
+  - id: high_confidence_all
+    include_types: [EMAIL, PHONE, CUSTOMER_ID, SPLINK_PROB]
+    min_edge_score: 0.90
+    is_active: true
+
+survivorship:
+  - attribute: first_name
+    strategy: PRIORITY
+    order: [crm, orders]
+  - attribute: last_name
+    strategy: PRIORITY
+    order: [crm, orders]
+  - attribute: email
+    strategy: PRIORITY
+    order: [crm, orders]
+  - attribute: phone
+    strategy: PRIORITY
+    order: [crm]

@@ -187,7 +187,6 @@ export const api = {
 
     getCluster: (clusterId: string) => fetchJson<{
         resolved_id: string
-        super_cluster_id?: string | null
         cluster_size: number
         confidence_score: number | null
         confidence_breakdown?: {
@@ -200,7 +199,7 @@ export const api = {
             edge_diversity: number
             edge_count: number
             match_density?: number | null
-            has_fuzzy_bridge: boolean
+            has_external_bridge: boolean
             reason: string
         } | null
         entities: Array<{
@@ -214,6 +213,7 @@ export const api = {
             identifier_type: string
             identifier_value: string
             rule_id: string
+            score?: number | null
         }>
         golden_profile?: Record<string, unknown> | null
         golden_profile_provenance?: Record<string, {
@@ -378,7 +378,7 @@ export const api = {
     getSetupConfig: () => fetchJson<{
         sources: Array<Record<string, unknown>>
         rules?: Array<Record<string, unknown>>
-        fuzzy_rules?: Array<Record<string, unknown>>
+        external_edges?: Array<Record<string, unknown>>
         survivorship?: Array<Record<string, unknown>>
         activation_delta?: ActivationDeltaConfig
     }>('/setup/config'),
@@ -399,16 +399,6 @@ export const api = {
     discoverColumns: (table: string) => fetchJson<{
         columns: Array<{ name: string; type: string }>
     }>(`/setup/discover/columns?table=${encodeURIComponent(table)}`),
-
-    getFuzzyTemplates: () => fetchJson<{
-        templates: Array<{
-            id: string
-            label: string
-            sql_template: string
-            default_threshold: number
-            description: string
-        }>
-    }>('/setup/fuzzy-templates'),
 
     saveSetupConfig: (config: unknown) => fetchJson<{
         status: string
@@ -782,7 +772,6 @@ export const api = {
 
     getLensClusterDetail: (lensId: string, resolvedId: string) => fetchJson<{
         resolved_id: string
-        super_cluster_id?: string | null
         cluster_size: number
         confidence_score: number | null
         confidence_breakdown?: {
@@ -795,7 +784,7 @@ export const api = {
             edge_diversity: number
             edge_count: number
             match_density?: number | null
-            has_fuzzy_bridge: boolean
+            has_external_bridge: boolean
             reason: string
         } | null
         entities: Array<{
@@ -809,6 +798,7 @@ export const api = {
             identifier_type: string
             identifier_value: string
             rule_id: string
+            score?: number | null
         }>
         golden_profile?: Record<string, unknown> | null
         golden_profile_provenance?: Record<string, {

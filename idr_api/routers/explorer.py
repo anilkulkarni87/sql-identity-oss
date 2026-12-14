@@ -202,7 +202,8 @@ def get_cluster(
             left_entity_key,
             right_entity_key,
             identifier_type,
-            identifier_value_norm as identifier_value
+            identifier_value_norm as identifier_value,
+            COALESCE(edge_score, 1.0) as edge_score
         FROM idr_out.identity_edges_current
         WHERE left_entity_key IN (
             SELECT entity_key
@@ -221,6 +222,7 @@ def get_cluster(
             identifier_type=e["identifier_type"],
             identifier_value=e.get("identifier_value") or "",
             rule_id=e.get("rule_id") or f"exact_{e.get('identifier_type', 'unknown')}",
+            score=float(e.get("edge_score")) if e.get("edge_score") is not None else 1.0,
         )
         for e in edges_raw
     ]
@@ -283,17 +285,18 @@ def get_cluster(
     subj_fanout = int(cluster.get("subject_fanout") or cluster.get("max_fanout") or 1)
     edge_div = int(cluster.get("edge_diversity") or 0)
     edge_cnt = int(cluster.get("edge_count") or 0)
-    has_fuzzy = bool(
-        cluster.get("super_cluster_id")
-        and str(cluster.get("super_cluster_id")) != str(cluster.get("resolved_id"))
+    has_external = any(
+        (ed.score is not None and ed.score < 1.0)
+        or ed.identifier_type.upper().startswith("EXT_")
+        for ed in edges
     )
     verdict = (
         "SINGLETON"
         if c_size <= 1
         else "REVIEW_OVERMERGE"
         if subj_fanout >= 20
-        else "REVIEW_FUZZY"
-        if has_fuzzy
+        else "REVIEW_EXTERNAL"
+        if has_external
         else "HIGH_CORROBORATED"
         if edge_div >= 2
         else "SINGLE_RULE"
@@ -308,7 +311,7 @@ def get_cluster(
         "edge_diversity": edge_div,
         "edge_count": edge_cnt,
         "match_density": cluster.get("match_density"),
-        "has_fuzzy_bridge": has_fuzzy,
+        "has_external_bridge": has_external,
         "reason": cluster.get("primary_reason") or "",
     }
 
@@ -317,7 +320,6 @@ def get_cluster(
         cluster_size=cluster["cluster_size"],
         confidence_score=cluster.get("confidence_score"),
         confidence_breakdown=confidence_breakdown,
-        super_cluster_id=cluster.get("super_cluster_id"),
         entities=entities,
         edges=edges,
         golden_profile=golden_profile,

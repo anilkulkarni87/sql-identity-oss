@@ -1,12 +1,13 @@
 import AIConfigPolicy from '../../components/AIConfigPolicy'
 import AIProposalReview from '../../components/AIProposalReview'
+import ExternalEdgesEditor from '../../components/ExternalEdgesEditor'
 import { defaultAIContext, localGoalObjectives } from '../../types'
 import { useEffect, useRef, useState } from 'react'
 import {
-    GitGraph, ArrowUp, ArrowDown, Trash2, Wand2,
+    GitGraph, ArrowUp, ArrowDown, Trash2,
     ShieldAlert, Link2, AlertCircle, Bot, Loader2
 } from 'lucide-react'
-import { ExclusionRule, IDRConfig, LensRule, MatchingRule, OverrideRule } from '../../types'
+import { ExclusionRule, ExternalEdgeSource, IDRConfig, LensRule, MatchingRule, OverrideRule } from '../../types'
 import { api } from '../../api/client'
 import { AiProgressStepper, AiProgressEvent } from '../../components/AiProgressStepper'
 import { CustomSelect } from '../../components/CustomSelect'
@@ -31,28 +32,19 @@ interface StepRulesProps {
     onBack?: () => void
 }
 
-interface FuzzyTemplate {
-    id: string
-    label: string
-    sql_template: string
-    default_threshold: number
-    description: string
-}
-
-type RulesSubTab = 'match' | 'lenses' | 'exclusions' | 'overrides'
+type RulesSubTab = 'match' | 'external' | 'lenses' | 'exclusions' | 'overrides'
 
 export default function StepRules({ config, onChange, onNext, onBack }: StepRulesProps) {
     const { toast } = useToast()
     const [activeSubTab, setActiveSubTab] = useState<RulesSubTab>('match')
 
     const combineFromConfig = (cfg: IDRConfig): MatchingRule[] =>
-        [
-            ...(cfg.rules || []),
-            ...(cfg.fuzzy_rules || []).map((f) => ({ ...f, type: 'FUZZY' })),
-        ].sort((a, b) => (a.priority || 0) - (b.priority || 0))
+        [...(cfg.rules || [])]
+            .map((r) => ({ ...r, type: 'EXACT' }))
+            .sort((a, b) => (a.priority || 0) - (b.priority || 0))
 
     const [rules, setRules] = useState<MatchingRule[]>(() => combineFromConfig(config))
-    const [confirmClearFuzzy, setConfirmClearFuzzy] = useState(false)
+    const [externalEdges, setExternalEdges] = useState<ExternalEdgeSource[]>(config.external_edges || [])
     const [exclusions, setExclusions] = useState<ExclusionRule[]>(config.exclusions || [])
     const [useDefaultExclusions, setUseDefaultExclusions] = useState<boolean>(!!config.use_default_exclusions)
     const [newExclType, setNewExclType] = useState<string>('ANY')
@@ -69,11 +61,10 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
     const [newLensExclude, setNewLensExclude] = useState<string[]>([])
     const [newLensSources, setNewLensSources] = useState<string[]>([])
     const [newLensMaxGroup, setNewLensMaxGroup] = useState<string>('')
+    const [newLensMinEdgeScore, setNewLensMinEdgeScore] = useState<string>('')
     const [openLensDropdown, setOpenLensDropdown] = useState<'include' | 'exclude' | 'sources' | null>(null)
     const [customSourceGlob, setCustomSourceGlob] = useState<string>('')
     const [availableTypes, setAvailableTypes] = useState<string[]>([])
-    const [availableAttributes, setAvailableAttributes] = useState<string[]>([])
-    const [fuzzyTemplates, setFuzzyTemplates] = useState<FuzzyTemplate[]>([])
     const [validationError, setValidationError] = useState<string | null>(null)
 
     // AI Rule Generation state directly inside Rules tab
@@ -95,25 +86,27 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
 
     const applyRuleCandidate = (candidate: IDRConfig) => {
         const nextRules = combineFromConfig(candidate)
+        const nextExt = candidate.external_edges || externalEdges
         setRules(nextRules)
-        lastEmittedSigRef.current = serializeRuleSlice(candidate.rules || [], candidate.fuzzy_rules || [],
+        setExternalEdges(nextExt)
+        lastEmittedSigRef.current = serializeRuleSlice(candidate.rules || [], nextExt,
             exclusions, overrides, useDefaultExclusions, lenses)
-        onChange?.(candidate)
+        onChange?.({ ...candidate, external_edges: nextExt })
     }
 
     const serializeRuleSlice = (
         r: MatchingRule[],
-        f: MatchingRule[],
+        ext: ExternalEdgeSource[],
         e: ExclusionRule[],
         o: OverrideRule[],
         d: boolean,
         l: LensRule[]
-    ) => JSON.stringify({ r, f, e, o, d, l })
+    ) => JSON.stringify({ r, ext, e, o, d, l })
 
     useEffect(() => {
         const incomingSig = serializeRuleSlice(
             config.rules || [],
-            config.fuzzy_rules || [],
+            config.external_edges || [],
             config.exclusions || [],
             config.overrides || [],
             !!config.use_default_exclusions,
@@ -121,6 +114,7 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
         )
         if (incomingSig !== lastEmittedSigRef.current) {
             setRules(combineFromConfig(config))
+            setExternalEdges(config.external_edges || [])
             setExclusions(config.exclusions || [])
             setUseDefaultExclusions(!!config.use_default_exclusions)
             setOverrides(config.overrides || [])
@@ -129,58 +123,33 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
         }
 
         const typeSet = new Set<string>()
-        const attrSet = new Set<string>()
         ;(config.sources || []).forEach((src) => {
             ;(src.identifiers || []).forEach((id) => {
                 if (id.is_match_key !== false && id.type) typeSet.add(id.type)
             })
-            ;(src.attributes || []).forEach((attr) => {
-                if (attr.name) attrSet.add(attr.name)
-            })
         })
         const typesArr = Array.from(typeSet).sort()
-        const attrsArr = Array.from(attrSet).sort()
         setAvailableTypes(typesArr)
-        setAvailableAttributes(attrsArr.length > 0 ? attrsArr : typesArr)
         if (typesArr.length > 0 && newExclType === 'ANY') {
             setNewExclType(typesArr[0])
         }
     }, [config])
-
-    useEffect(() => {
-        api.getFuzzyTemplates()
-            .then((data) => setFuzzyTemplates(data.templates || []))
-            .catch((err) => console.error('Failed to fetch templates', err))
-    }, [])
-
-    const resolveTemplateSql = (templateSql: string, colName: string) => {
-        const safeCol = colName || availableAttributes[0] || availableTypes[0] || 'first_name'
-        return templateSql.replace(/\{col\}/g, safeCol)
-    }
 
     const emitChange = (
         nextRules: MatchingRule[],
         nextExcl: ExclusionRule[] = exclusions,
         nextOv: OverrideRule[] = overrides,
         nextDefExcl: boolean = useDefaultExclusions,
-        nextLenses: LensRule[] = lenses
+        nextLenses: LensRule[] = lenses,
+        nextExt: ExternalEdgeSource[] = externalEdges
     ) => {
-        const exact = nextRules.filter((r) => r.type === 'EXACT')
-        const fuzzy = nextRules
-            .filter((r) => r.type === 'FUZZY')
-            .map((r) => ({
-                ...r,
-                score_expr: resolveTemplateSql(
-                    r.score_expr || '',
-                    r.fuzzy_attribute || availableAttributes[0] || 'first_name'
-                ),
-            }))
-        lastEmittedSigRef.current = serializeRuleSlice(exact, fuzzy, nextExcl, nextOv, nextDefExcl, nextLenses)
+        const exact = nextRules.map((r) => ({ ...r, type: 'EXACT' }))
+        lastEmittedSigRef.current = serializeRuleSlice(exact, nextExt, nextExcl, nextOv, nextDefExcl, nextLenses)
         setValidationError(null)
         onChange?.({
             ...latestConfigRef.current,
             rules: exact,
-            fuzzy_rules: fuzzy,
+            external_edges: nextExt,
             exclusions: nextExcl,
             overrides: nextOv,
             lenses: nextLenses,
@@ -233,11 +202,6 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
         emitChange(numbered)
     }
 
-    const clearAllFuzzyRules = () => {
-        updatePriorities(rules.filter((r) => r.type !== 'FUZZY'))
-        setConfirmClearFuzzy(false)
-    }
-
     const moveRule = (idx: number, direction: 'up' | 'down') => {
         const newRules = [...rules]
         if (direction === 'up' && idx > 0) {
@@ -283,53 +247,16 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
         updatePriorities([...rules, newRule])
     }
 
-    const addFuzzyRule = () => {
-        const defaultAttr = availableAttributes[0] || availableTypes[0] || 'first_name'
-        const tmpl = fuzzyTemplates[0] || {
-            sql_template: 'jaro_winkler_similarity(<a>.{col}, <b>.{col})',
-            default_threshold: 0.85,
-        }
-        const newRule: MatchingRule = {
-            id: buildReadableRuleId('fuzzy', defaultAttr),
-            type: 'FUZZY',
-            match_keys: [],
-            priority: rules.length + 1,
-            blocking_key: availableTypes[0] || '',
-            fuzzy_attribute: defaultAttr,
-            score_expr: resolveTemplateSql(tmpl.sql_template, defaultAttr),
-            threshold: tmpl.default_threshold,
-        }
-        updatePriorities([...rules, newRule])
-    }
-
     const updateRuleField = (idx: number, field: keyof MatchingRule, value: any) => {
         const newRules = [...rules]
-        const current = { ...newRules[idx], [field]: value }
-        if (field === 'fuzzy_attribute' && current.score_expr) {
-            current.score_expr = current.score_expr
-                .replace(/\{col\}/g, value)
-                .replace(/<a>\.[a-zA-Z0-9_]+/g, `<a>.${value}`)
-                .replace(/<b>\.[a-zA-Z0-9_]+/g, `<b>.${value}`)
-        }
-        newRules[idx] = current
+        newRules[idx] = { ...newRules[idx], [field]: value }
         setRules(newRules)
         emitChange(newRules)
     }
 
-    const applyTemplate = (idx: number, tmplId: string) => {
-        const tmpl = fuzzyTemplates.find((t) => t.id === tmplId)
-        if (tmpl) {
-            const newRules = [...rules]
-            const col = newRules[idx].fuzzy_attribute || availableAttributes[0] || availableTypes[0] || 'first_name'
-            newRules[idx] = {
-                ...newRules[idx],
-                fuzzy_attribute: col,
-                score_expr: resolveTemplateSql(tmpl.sql_template, col),
-                threshold: tmpl.default_threshold,
-            }
-            setRules(newRules)
-            emitChange(newRules)
-        }
+    const updateExternalEdges = (nextExt: ExternalEdgeSource[]) => {
+        setExternalEdges(nextExt)
+        emitChange(rules, exclusions, overrides, useDefaultExclusions, lenses, nextExt)
     }
 
     const addExclusion = () => {
@@ -390,25 +317,16 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
     }
 
     const handleNext = () => {
-        if (rules.length === 0) {
-            setValidationError('Define at least one deterministic or fuzzy matching rule to continue.')
+        if (rules.length === 0 && externalEdges.length === 0) {
+            setValidationError('Define at least one deterministic rule or external edge source to continue.')
             return
         }
-        const exact = rules.filter((r) => r.type === 'EXACT')
-        const fuzzy = rules
-            .filter((r) => r.type === 'FUZZY')
-            .map((r) => ({
-                ...r,
-                score_expr: resolveTemplateSql(
-                    r.score_expr || '',
-                    r.fuzzy_attribute || availableAttributes[0] || 'first_name'
-                ),
-            }))
+        const exact = rules.map((r) => ({ ...r, type: 'EXACT' }))
 
         onNext({
             ...config,
             rules: exact,
-            fuzzy_rules: fuzzy,
+            external_edges: externalEdges,
             exclusions,
             overrides,
             lenses,
@@ -420,6 +338,11 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
         const id = newLensId.trim().replace(/\s+/g, '_')
         if (!id) return
         const parsedMax = newLensMaxGroup.trim() ? parseInt(newLensMaxGroup, 10) : undefined
+        const parsedMinScore = newLensMinEdgeScore.trim() ? parseFloat(newLensMinEdgeScore) : undefined
+        const safeMinScore =
+            parsedMinScore !== undefined && !Number.isNaN(parsedMinScore)
+                ? Math.min(1, Math.max(0, parsedMinScore))
+                : undefined
         const nextLenses: LensRule[] = [
             ...lenses.filter((l) => l.id !== id),
             {
@@ -428,6 +351,7 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                 exclude_types: newLensExclude.map((t) => t.toUpperCase()),
                 source_filter: newLensSources,
                 ...(parsedMax && parsedMax > 0 ? { max_group_size: parsedMax } : {}),
+                ...(safeMinScore !== undefined ? { min_edge_score: safeMinScore } : {}),
             },
         ]
         setLenses(nextLenses)
@@ -436,6 +360,7 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
         setNewLensExclude([])
         setNewLensSources([])
         setNewLensMaxGroup('')
+        setNewLensMinEdgeScore('')
         setOpenLensDropdown(null)
         emitChange(rules, exclusions, overrides, useDefaultExclusions, nextLenses)
     }
@@ -480,6 +405,7 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
             ...(config.sources || [])
                 .flatMap((s) => (s.identifiers || []).map((i) => String(i.type || '').trim().toUpperCase()))
                 .filter(Boolean),
+            ...externalEdges.map((e) => String(e.edge_type || '').trim().toUpperCase()).filter(Boolean),
         ])
     ).sort()
 
@@ -489,11 +415,6 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
         emitChange(rules, exclusions, overrides, useDefaultExclusions, nextLenses)
     }
 
-    const blockingKeyOptions = Array.from(new Set([...availableTypes, ...availableAttributes])).map((t) => ({
-        value: t,
-        label: t,
-    }))
-
     const totalExclusionsCount = exclusions.length + (useDefaultExclusions ? 33 : 0)
 
     return (
@@ -501,7 +422,7 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
             <div>
                 <h2 className="text-[15px] font-semibold text-ink">Matching Rules &amp; Guardrails</h2>
                 <p className="text-xs text-ink-muted mt-0.5">
-                    Define deterministic Exact rules, probabilistic Fuzzy rules, Multi-Lens views, blocklists, and stewardship overrides.
+                    Define deterministic Exact rules, external scored edge sources (Splink / Zingg / ML), Multi-Lens views, blocklists, and stewardship overrides.
                 </p>
             </div>
 
@@ -533,6 +454,7 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                 {(
                     [
                         { id: 'match', label: `Match Rules (${rules.length})` },
+                        { id: 'external', label: `External Edges (${externalEdges.length})` },
                         { id: 'lenses', label: `Multi-Lens Views (${lenses.length})` },
                         { id: 'exclusions', label: `Blocklist Exclusions (${totalExclusionsCount})` },
                         { id: 'overrides', label: `Stewardship Overrides (${overrides.length})` },
@@ -579,7 +501,7 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                             type="button"
                             disabled={aiGenerating}
                             onClick={handleAiGenerateRules}
-                            title="Profiles your mapped tables (zero PII) and drafts deterministic rules, fuzzy rules, and multi-lens views"
+                            title="Profiles your mapped tables (zero PII) and drafts deterministic rules and multi-lens views"
                             className="btn-secondary text-xs shrink-0"
                         >
                             {aiGenerating ? (
@@ -635,15 +557,7 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                     )}
 
                     <div className="space-y-2.5">
-                        {rules.map((rule, idx) => {
-                            const matchedTemplate = fuzzyTemplates.find(
-                                (t) =>
-                                    resolveTemplateSql(
-                                        t.sql_template,
-                                        rule.fuzzy_attribute || availableAttributes[0] || 'first_name'
-                                    ) === rule.score_expr
-                            )
-                            return (
+                        {rules.map((rule, idx) => (
                                 <div key={rule.id} className="flex gap-3 p-3.5 bg-surface border border-line rounded-md">
                                     <div className="flex flex-col items-center gap-0.5 pt-0.5 shrink-0">
                                         <button
@@ -672,30 +586,13 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                                     <div className="flex-1 space-y-2.5 min-w-0">
                                         <div className="flex items-center justify-between gap-2">
                                             <div className="flex items-center gap-2">
-                                                <span
-                                                    className={
-                                                        rule.type === 'EXACT'
-                                                            ? 'badge-accent font-mono'
-                                                            : 'badge-warning border-dashed font-mono'
-                                                    }
-                                                >
-                                                    {rule.type}
-                                                </span>
-                                                {rule.type === 'EXACT' ? (
-                                                    <div className="flex items-center gap-1.5">
-                                                        <GitGraph className="w-3.5 h-3.5 text-accent" />
-                                                        <span className="font-semibold text-[13px] text-ink">
-                                                            Match by {rule.match_keys.join(' + ')}
-                                                        </span>
-                                                    </div>
-                                                ) : (
-                                                    <div className="flex items-center gap-1.5">
-                                                        <Wand2 className="w-3.5 h-3.5 text-status-warning" />
-                                                        <span className="font-semibold text-[13px] text-ink">
-                                                            Fuzzy Similarity Rule
-                                                        </span>
-                                                    </div>
-                                                )}
+                                                <span className="badge-accent font-mono">EXACT</span>
+                                                <div className="flex items-center gap-1.5">
+                                                    <GitGraph className="w-3.5 h-3.5 text-accent" />
+                                                    <span className="font-semibold text-[13px] text-ink">
+                                                        Match by {rule.match_keys.join(' + ')}
+                                                    </span>
+                                                </div>
                                             </div>
                                             <button
                                                 type="button"
@@ -707,138 +604,74 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                                             </button>
                                         </div>
 
-                                        {rule.type === 'EXACT' ? (
-                                            <div className="space-y-2">
-                                                <div className="flex flex-wrap items-center gap-2.5">
-                                                    <label className="text-xs text-ink-muted">Normalization:</label>
-                                                    <CustomSelect
-                                                        value={
-                                                            BUILTIN_CANONICALIZERS.includes(
-                                                                (rule.canonicalize || 'LOWERCASE').toUpperCase()
-                                                            )
-                                                                ? (rule.canonicalize || 'LOWERCASE').toUpperCase()
-                                                                : 'CUSTOM_SQL'
+                                        <div className="space-y-2">
+                                            <div className="flex flex-wrap items-center gap-2.5">
+                                                <label className="text-xs text-ink-muted">Normalization:</label>
+                                                <CustomSelect
+                                                    value={
+                                                        BUILTIN_CANONICALIZERS.includes(
+                                                            (rule.canonicalize || 'LOWERCASE').toUpperCase()
+                                                        )
+                                                            ? (rule.canonicalize || 'LOWERCASE').toUpperCase()
+                                                            : 'CUSTOM_SQL'
+                                                    }
+                                                    onChange={(val) => {
+                                                        if (val === 'CUSTOM_SQL') {
+                                                            updateRuleField(idx, 'canonicalize', 'LOWER(TRIM({val}))')
+                                                        } else {
+                                                            updateRuleField(idx, 'canonicalize', val)
                                                         }
-                                                        onChange={(val) => {
-                                                            if (val === 'CUSTOM_SQL') {
-                                                                updateRuleField(idx, 'canonicalize', 'LOWER(TRIM({val}))')
-                                                            } else {
-                                                                updateRuleField(idx, 'canonicalize', val)
-                                                            }
-                                                        }}
-                                                        options={[
-                                                            { value: 'EMAIL_STANDARD', label: 'Email Standard (Trim + Lowercase, keeps +tag)' },
-                                                            { value: 'EMAIL_STRIP_PLUS', label: 'Email Strip +Tag (user+tag@domain -> user@domain)' },
-                                                            { value: 'PHONE_US_10', label: 'Phone US 10-Digit (Strips +1 & punctuation)' },
-                                                            { value: 'PHONE_DIGITS', label: 'Phone Digits Only (Strips non-digits)' },
-                                                            { value: 'ALPHANUMERIC_UPPER', label: 'Alphanumeric Upper (Strips spaces/hyphens)' },
-                                                            { value: 'LOWERCASE', label: 'Lowercase' },
-                                                            { value: 'UPPERCASE', label: 'Uppercase' },
-                                                            { value: 'EXACT', label: 'Exact / None' },
-                                                            { value: 'CUSTOM_SQL', label: 'Custom Warehouse SQL ({val})…' },
-                                                        ]}
-                                                        buttonClassName="text-xs py-1 px-2.5"
-                                                        menuClassName="left-0 right-auto min-w-[330px]"
-                                                    />
-                                                </div>
-                                                {!BUILTIN_CANONICALIZERS.includes((rule.canonicalize || 'LOWERCASE').toUpperCase()) && (
-                                                    <div className="flex items-center gap-2">
-                                                        <span className="text-[11px] font-mono text-accent">SQL Expression:</span>
-                                                        <input
-                                                            type="text"
-                                                            value={rule.canonicalize || ''}
-                                                            onChange={(e) => updateRuleField(idx, 'canonicalize', e.target.value)}
-                                                            placeholder="e.g. LPAD(LTRIM(TRIM({val}), '0'), 8, '0')"
-                                                            className="input-field flex-1 font-mono text-xs py-1"
-                                                        />
-                                                    </div>
-                                                )}
-                                                <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-line">
-                                                    <label className="text-xs text-ink-muted">Max Group Size:</label>
-                                                    <input
-                                                        type="number"
-                                                        min="2"
-                                                        value={rule.max_group_size ?? 10000}
-                                                        onChange={(e) =>
-                                                            updateRuleField(idx, 'max_group_size', parseInt(e.target.value, 10) || 10000)
-                                                        }
-                                                        className="input-field w-24 font-mono tabular-nums text-xs py-1"
-                                                    />
-                                                    <span className="text-[11px] text-ink-muted">
-                                                        Skips identifier values linked to more records than this threshold.
-                                                    </span>
-                                                </div>
+                                                    }}
+                                                    options={[
+                                                        { value: 'EMAIL_STANDARD', label: 'Email Standard (Trim + Lowercase, keeps +tag)' },
+                                                        { value: 'EMAIL_STRIP_PLUS', label: 'Email Strip +Tag (user+tag@domain -> user@domain)' },
+                                                        { value: 'PHONE_US_10', label: 'Phone US 10-Digit (Strips +1 & punctuation)' },
+                                                        { value: 'PHONE_DIGITS', label: 'Phone Digits Only (Strips non-digits)' },
+                                                        { value: 'ALPHANUMERIC_UPPER', label: 'Alphanumeric Upper (Strips spaces/hyphens)' },
+                                                        { value: 'LOWERCASE', label: 'Lowercase' },
+                                                        { value: 'UPPERCASE', label: 'Uppercase' },
+                                                        { value: 'EXACT', label: 'Exact / None' },
+                                                        { value: 'CUSTOM_SQL', label: 'Custom Warehouse SQL ({val})…' },
+                                                    ]}
+                                                    buttonClassName="text-xs py-1 px-2.5"
+                                                    menuClassName="left-0 right-auto min-w-[330px]"
+                                                />
                                             </div>
-                                        ) : (
-                                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-subtle p-3 rounded-md border border-line">
-                                                <div>
-                                                    <label className="text-[11px] text-ink-muted block mb-1">Blocking Key</label>
-                                                    <CustomSelect
-                                                        value={rule.blocking_key || ''}
-                                                        onChange={(val) => updateRuleField(idx, 'blocking_key', val)}
-                                                        options={blockingKeyOptions}
-                                                        className="w-full"
-                                                        buttonClassName="text-xs py-1"
-                                                        menuClassName="left-0 right-auto min-w-[200px]"
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <label className="text-[11px] text-ink-muted block mb-1">Compare Attribute</label>
-                                                    <CustomSelect
-                                                        value={rule.fuzzy_attribute || availableAttributes[0] || ''}
-                                                        onChange={(val) => updateRuleField(idx, 'fuzzy_attribute', val)}
-                                                        options={availableAttributes.map((a) => ({ value: a, label: a }))}
-                                                        className="w-full"
-                                                        buttonClassName="text-xs py-1"
-                                                        menuClassName="left-0 right-auto min-w-[200px]"
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <label className="text-[11px] text-ink-muted block mb-1">Similarity Method</label>
-                                                    <CustomSelect
-                                                        value={matchedTemplate?.id || ''}
-                                                        onChange={(val) => applyTemplate(idx, val)}
-                                                        placeholder="Select template…"
-                                                        options={fuzzyTemplates.map((t) => ({ value: t.id, label: t.label }))}
-                                                        className="w-full"
-                                                        buttonClassName="text-xs py-1"
-                                                        menuClassName="right-0 left-auto min-w-[260px]"
-                                                    />
-                                                </div>
-                                                <div className="sm:col-span-3 pt-1">
-                                                    <div className="flex justify-between text-xs text-ink-muted mb-1">
-                                                        <span>Similarity Threshold</span>
-                                                        <span className="text-status-warning font-mono tabular-nums font-semibold">
-                                                            {rule.threshold}
-                                                        </span>
-                                                    </div>
+                                            {!BUILTIN_CANONICALIZERS.includes((rule.canonicalize || 'LOWERCASE').toUpperCase()) && (
+                                                <div className="flex items-center gap-2">
+                                                    <span className="text-[11px] font-mono text-accent">SQL Expression:</span>
                                                     <input
-                                                        type="range"
-                                                        min="0.5"
-                                                        max="1.0"
-                                                        step="0.01"
-                                                        value={rule.threshold || 0.85}
-                                                        onChange={(e) => updateRuleField(idx, 'threshold', parseFloat(e.target.value))}
-                                                        className="w-full accent-[var(--accent)]"
+                                                        type="text"
+                                                        value={rule.canonicalize || ''}
+                                                        onChange={(e) => updateRuleField(idx, 'canonicalize', e.target.value)}
+                                                        placeholder="e.g. LPAD(LTRIM(TRIM({val}), '0'), 8, '0')"
+                                                        className="input-field flex-1 font-mono text-xs py-1"
                                                     />
                                                 </div>
-                                                {rule.score_expr && (
-                                                    <div className="sm:col-span-3">
-                                                        <span className="text-[11px] font-mono text-ink-muted block truncate" title={rule.score_expr}>
-                                                            SQL: {rule.score_expr}
-                                                        </span>
-                                                    </div>
-                                                )}
+                                            )}
+                                            <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-line">
+                                                <label className="text-xs text-ink-muted">Max Group Size:</label>
+                                                <input
+                                                    type="number"
+                                                    min="2"
+                                                    value={rule.max_group_size ?? 10000}
+                                                    onChange={(e) =>
+                                                        updateRuleField(idx, 'max_group_size', parseInt(e.target.value, 10) || 10000)
+                                                    }
+                                                    className="input-field w-24 font-mono tabular-nums text-xs py-1"
+                                                />
+                                                <span className="text-[11px] text-ink-muted">
+                                                    Skips identifier values linked to more records than this threshold.
+                                                </span>
                                             </div>
-                                        )}
+                                        </div>
                                     </div>
                                 </div>
-                            )
-                        })}
+                        ))}
 
                         {rules.length === 0 && (
                             <div className="text-center p-8 border border-dashed border-line-strong rounded-md text-xs text-ink-muted">
-                                No matching rules defined yet. Add an Exact or Fuzzy rule below or click AI Suggest Rules above.
+                                No exact matching rules defined yet. Add an Exact rule below, configure External Edges, or click AI Suggest Rules above.
                             </div>
                         )}
                     </div>
@@ -846,9 +679,7 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                     <div className="pt-3 border-t border-line flex flex-wrap items-center gap-2">
                         {(() => {
                             const existingKeys = new Set(
-                                rules
-                                    .filter((r) => r.type !== 'FUZZY')
-                                    .flatMap((r) => (r.match_keys || []).map((k) => k.toLowerCase()))
+                                rules.flatMap((r) => (r.match_keys || []).map((k) => k.toLowerCase()))
                             )
                             const unconfigured = availableTypes.filter((t) => !existingKeys.has(t.toLowerCase()))
                             if (unconfigured.length === 0) return null
@@ -870,31 +701,13 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                                 </select>
                             )
                         })()}
-                        <button type="button" onClick={addFuzzyRule} className="btn-secondary text-xs">
-                            <Wand2 className="w-3.5 h-3.5 text-status-warning" /> Add Fuzzy Rule
-                        </button>
-                        {rules.some((r) => r.type === 'FUZZY') && (
-                            confirmClearFuzzy ? (
-                                <div className="inline-flex items-center gap-1.5 ml-auto">
-                                    <button type="button" onClick={clearAllFuzzyRules} className="btn-danger text-xs">
-                                        Confirm Remove Fuzzy
-                                    </button>
-                                    <button type="button" onClick={() => setConfirmClearFuzzy(false)} className="btn-ghost text-xs">
-                                        Cancel
-                                    </button>
-                                </div>
-                            ) : (
-                                <button
-                                    type="button"
-                                    onClick={() => setConfirmClearFuzzy(true)}
-                                    className="btn-ghost text-xs text-status-danger ml-auto"
-                                >
-                                    <Trash2 className="w-3.5 h-3.5" /> Remove All Fuzzy
-                                </button>
-                            )
-                        )}
                     </div>
                 </div>
+            )}
+
+            {/* SUB-TAB 1B: External Scored Edge Sources */}
+            {activeSubTab === 'external' && (
+                <ExternalEdgesEditor externalEdges={externalEdges} onChange={updateExternalEdges} />
             )}
 
             {/* SUB-TAB 2: Multi-Lens Identity Views */}
@@ -1045,7 +858,18 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                                 value={newLensMaxGroup}
                                 onChange={(e) => setNewLensMaxGroup(e.target.value)}
                                 placeholder="Max size"
-                                className="input-field w-24 font-mono text-xs"
+                                className="input-field w-20 font-mono text-xs"
+                            />
+                            <input
+                                type="number"
+                                min="0"
+                                max="1"
+                                step="0.01"
+                                value={newLensMinEdgeScore}
+                                onChange={(e) => setNewLensMinEdgeScore(e.target.value)}
+                                placeholder="Min score"
+                                title="Optional min_edge_score [0.0, 1.0] for external edges"
+                                className="input-field w-20 font-mono text-xs"
                             />
                             <button type="button" onClick={addLens} className="btn-primary text-xs whitespace-nowrap">
                                 + Add Lens
@@ -1070,6 +894,9 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                                         )}
                                         {l.max_group_size && (
                                             <span className="badge-warning font-mono">max_size: {l.max_group_size}</span>
+                                        )}
+                                        {l.min_edge_score !== undefined && l.min_edge_score !== null && (
+                                            <span className="badge-accent font-mono">min_score: {l.min_edge_score}</span>
                                         )}
                                     </div>
                                     <button

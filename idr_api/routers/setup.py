@@ -208,7 +208,7 @@ def get_discovered_connections():
 class IDRConfig(BaseModel):
     sources: List[Dict[str, Any]] = []
     rules: Optional[List[Dict[str, Any]]] = None
-    fuzzy_rules: Optional[List[Dict[str, Any]]] = None
+    external_edges: Optional[List[Dict[str, Any]]] = None
     survivorship: Optional[List[Dict[str, Any]]] = None
     exclusions: Optional[List[Dict[str, Any]]] = None
     overrides: Optional[List[Dict[str, Any]]] = None
@@ -466,10 +466,8 @@ def _build_initial_progress(
         {"name": "preflight", "label": "Preflight & Schema Check"},
         {"name": "entity_extraction", "label": "Entity Extraction"},
         {"name": "identifier_extraction", "label": "Identifier Extraction"},
-        {"name": "attribute_extraction", "label": "Attribute Extraction"},
-        {"name": "edge_building", "label": "Edge Building"},
+        {"name": "edge_building", "label": "Edge Building" + (" (Strict)" if strict else "")},
         {"name": "label_propagation", "label": "Label Propagation (Graph)"},
-        *([] if strict else [{"name": "fuzzy_matching", "label": "Fuzzy Matching"}]),
         *(
             [{"name": "lens_resolution", "label": "Validate Multi-Lens Views"}]
             if (has_lenses and not dry_run)
@@ -717,90 +715,6 @@ async def run_pipeline(
             raise HTTPException(422, str(e)) from e
         logging.getLogger(__name__).exception("Pipeline run failed")
         raise HTTPException(422 if isinstance(e, ValueError) else 500, "Pipeline run failed; inspect local server diagnostics.") from e
-
-
-@router.get("/fuzzy-templates")
-async def get_fuzzy_templates(current_user: Dict[str, Any] = Depends(get_current_user)):
-    """Get supported fuzzy matching templates for the current platform."""
-    adapter, _ = _require_user_adapter(current_user)
-
-    dialect = adapter.dialect
-
-    templates = []
-
-    # Common templates approach
-    # We define the template with placeholders <a> and <b> for entity aliases
-
-    if dialect == "duckdb":
-        templates = [
-            {
-                "id": "jaro_winkler",
-                "label": "Jaro-Winkler Similarity",
-                "sql_template": "jaro_winkler_similarity(<a>.{col}, <b>.{col})",
-                "default_threshold": 0.85,
-                "description": "Best for names and short strings. Returns 0.0-1.0.",
-            },
-            {
-                "id": "levenshtein",
-                "label": "Levenshtein Similarity",
-                "sql_template": "(1.0 - (levenshtein(<a>.{col}, <b>.{col})::FLOAT / GREATEST(LENGTH(<a>.{col}), LENGTH(<b>.{col}))))",
-                "default_threshold": 0.8,
-                "description": "Edit distance ratio. Good for minor typos.",
-            },
-        ]
-    elif dialect == "snowflake":
-        templates = [
-            {
-                "id": "jaro_winkler",
-                "label": "Jaro-Winkler Similarity",
-                "sql_template": "(JAROWINKLER_SIMILARITY(<a>.{col}, <b>.{col}) / 100.0)",
-                "default_threshold": 0.85,
-                "description": "Normalized Snowflake Jaro-Winkler (0.0-1.0 scale).",
-            },
-            {
-                "id": "edit_distance",
-                "label": "Edit Distance Ratio",
-                "sql_template": "(1.0 - (EDITDISTANCE(<a>.{col}, <b>.{col}) / GREATEST(LENGTH(<a>.{col}), LENGTH(<b>.{col}))))",
-                "default_threshold": 0.8,
-                "description": "Normalized Levenshtein distance.",
-            },
-        ]
-    elif dialect == "bigquery":
-        templates = [
-            {
-                "id": "levenshtein_ratio",
-                "label": "Levenshtein Ratio (Native)",
-                "sql_template": "(1.0 - SAFE_DIVIDE(LEVENSHTEIN(<a>.{col}, <b>.{col}), GREATEST(LENGTH(<a>.{col}), LENGTH(<b>.{col}))))",
-                "default_threshold": 0.8,
-                "description": "Native BigQuery edit distance normalized.",
-            },
-            {
-                "id": "soundex",
-                "label": "Soundex Phonetic Match",
-                "sql_template": "CASE WHEN SOUNDEX(<a>.{col}) = SOUNDEX(<b>.{col}) THEN 1.0 ELSE 0.0 END",
-                "default_threshold": 1.0,
-                "description": "Phonetic similarity using BigQuery SOUNDEX.",
-            },
-        ]
-    elif dialect == "databricks":
-        templates = [
-            {
-                "id": "jaro_winkler",
-                "label": "Jaro-Winkler",
-                "sql_template": "jaro_winkler(<a>.{col}, <b>.{col})",
-                "default_threshold": 0.85,
-                "description": "Spark native Jaro-Winkler.",
-            },
-            {
-                "id": "levenshtein",
-                "label": "Levenshtein",
-                "sql_template": "(1.0 - (levenshtein(<a>.{col}, <b>.{col}) / greatest(length(<a>.{col}), length(<b>.{col}))))",
-                "default_threshold": 0.8,
-                "description": "Edit distance ratio.",
-            },
-        ]
-
-    return {"templates": templates}
 
 
 class ProfilePreviewRequest(BaseModel):

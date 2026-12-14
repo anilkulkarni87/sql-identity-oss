@@ -305,7 +305,7 @@ export default function Dashboard() {
                         <section className="surface-panel p-4">
                             <div className="mb-3">
                                 <h2 className="text-[13px] font-semibold text-ink">Match Rule Attribution</h2>
-                                <p className="text-xs text-ink-muted">Share of edges created by each deterministic or fuzzy rule</p>
+                                <p className="text-xs text-ink-muted">Share of edges created by each deterministic rule or external edge source</p>
                             </div>
                             <div className="flex flex-col sm:flex-row items-center gap-4">
                                 <div className="w-40 h-[196px] shrink-0">

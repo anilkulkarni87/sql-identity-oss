@@ -73,69 +73,31 @@ CREATE TABLE IF NOT EXISTS idr_meta.survivorship_rule (
   row_group STRING
 );
 
-CREATE TABLE IF NOT EXISTS idr_meta.fuzzy_rule (
-    rule_id STRING NOT NULL,
-    rule_name STRING NOT NULL,
-    blocking_key_expr STRING NOT NULL,
-    score_expr STRING NOT NULL,
-    threshold FLOAT64 DEFAULT 0.85,
-    priority INT64 DEFAULT 100,
-    is_active BOOLEAN DEFAULT TRUE
+CREATE TABLE IF NOT EXISTS idr_meta.external_edge_source (
+    edge_source_id STRING NOT NULL,
+    table_fqn STRING NOT NULL,
+    edge_type STRING NOT NULL,
+    left_entity_key_expr STRING NOT NULL,
+    right_entity_key_expr STRING NOT NULL,
+    left_source_id_expr STRING,
+    right_source_id_expr STRING,
+    score_expr STRING,
+    min_score FLOAT64 DEFAULT 0.85,
+    max_degree INT64 DEFAULT 25,
+    match_reason_expr STRING,
+    is_active BOOL DEFAULT TRUE
 );
 
--- Fuzzy Logic Polyfill for Standard SQL
--- ⚠️ WARNING: This JavaScript UDF has significant per-call overhead (~1-10ms).
--- For large-scale fuzzy matching, use native EDIT_DISTANCE instead:
---   score_expr: '1 - SAFE_DIVIDE(CAST(EDIT_DISTANCE(<a>, <b>) AS FLOAT64), CAST(GREATEST(LENGTH(<a>), LENGTH(<b>), 1) AS FLOAT64))'
---   threshold: 0.8 (lower than Jaro-Winkler since Levenshtein is stricter)
--- The UDF is kept for backward compatibility only.
-CREATE FUNCTION IF NOT EXISTS idr_meta.jaro_winkler_similarity(s1 STRING, s2 STRING)
-RETURNS FLOAT64
-LANGUAGE js
-AS """
-  if (s1 === null || s2 === null) return null;
-  // Jaro-Winkler implementation
-  var m = 0;
-  var len1 = s1.length;
-  var len2 = s2.length;
-  if (len1 === 0 || len2 === 0) return 0.0;
-
-  var match_dist = Math.floor(Math.max(len1, len2) / 2) - 1;
-  var match1 = new Array(len1);
-  var match2 = new Array(len2);
-  for(var i=0; i<len1; i++) {
-    var start = Math.max(0, i-match_dist);
-    var end = Math.min(i+match_dist+1, len2);
-    for(var j=start; j<end; j++) {
-      if(match2[j]) continue;
-      if(s1.charAt(i) !== s2.charAt(j)) continue;
-      match1[i] = true;
-      match2[j] = true;
-      m++;
-      break;
-    }
-  }
-
-  if (m === 0) return 0.0;
-
-  var k = 0;
-  var t = 0;
-  for(var i=0; i<len1; i++) {
-    if(match1[i]) {
-      while(!match2[k]) k++;
-      if(s1.charAt(i) !== s2.charAt(k)) t++;
-      k++;
-    }
-  }
-  t = t / 2.0;
-
-  var jaro = (m / len1 + m / len2 + (m - t) / m) / 3.0;
-  var p = 0.1;
-  var l = 0;
-  while(l < 4 && l < len1 && l < len2 && s1.charAt(l) === s2.charAt(l)) l++;
-
-  return jaro + l * p * (1 - jaro);
-""";
+CREATE TABLE IF NOT EXISTS idr_meta.lens_definition (
+  lens_id STRING,
+  include_types_json STRING,
+  exclude_types_json STRING,
+  source_filter_json STRING,
+  max_group_size INT64,
+  min_edge_score FLOAT64,
+  is_active BOOL DEFAULT TRUE,
+  updated_at TIMESTAMP
+);
 
 -- Exclusion list for known bad identifier values
 CREATE TABLE IF NOT EXISTS idr_meta.identifier_exclusion (
@@ -165,6 +127,7 @@ CREATE TABLE IF NOT EXISTS idr_out.identity_edges_current (
   right_entity_key STRING,
   identifier_type STRING,
   identifier_value_norm STRING,
+  edge_score FLOAT64,
   first_seen_ts TIMESTAMP,
   last_seen_ts TIMESTAMP
 );
@@ -175,13 +138,11 @@ CREATE TABLE IF NOT EXISTS idr_out.identity_resolved_membership_current (
   source_id STRING,        -- Parsed source identifier (e.g., 'orders', 'crm')
   source_key STRING,       -- Original key from source table
   updated_ts TIMESTAMP,
-  run_id STRING,
-  super_cluster_id STRING  -- Fuzzy merged ID (nullable)
+  run_id STRING
 );
 
 CREATE TABLE IF NOT EXISTS idr_out.identity_clusters_current (
   resolved_id STRING,
-  super_cluster_id STRING, -- Fuzzy merged ID (nullable)
   cluster_size INT64,
   -- Confidence scoring columns
   confidence_score FLOAT64,

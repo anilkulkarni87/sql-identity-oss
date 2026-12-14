@@ -34,16 +34,26 @@ export interface SourceConfig {
 
 export interface MatchingRule {
     id: number | string;
-    type: string; // 'EXACT' or 'FUZZY'
-    match_keys: string[]; // For EXACT: identifiers to match
+    type: string; // 'EXACT'
+    match_keys: string[];
     priority: number;
     canonicalize?: string; // Presets (EMAIL_STANDARD, EMAIL_STRIP_PLUS, PHONE_US_10, PHONE_DIGITS, ALPHANUMERIC_UPPER, LOWERCASE, UPPERCASE, EXACT) or custom {val} SQL
     max_group_size?: number;
-    // Fuzzy Specific
-    blocking_key?: string;
-    fuzzy_attribute?: string;
+}
+
+export interface ExternalEdgeSource {
+    id: string;
+    table: string;
+    edge_type: string;
+    left_entity_key: string;
+    right_entity_key: string;
+    left_source?: string;
+    right_source?: string;
     score_expr?: string;
-    threshold?: number;
+    min_score?: number;
+    max_degree?: number;
+    match_reason_expr?: string;
+    is_active?: boolean;
 }
 
 export interface ExclusionRule {
@@ -89,6 +99,7 @@ export interface LensRule {
     exclude_types?: string[];
     source_filter?: string[];
     max_group_size?: number;
+    min_edge_score?: number | null;
 }
 
 export interface AIConfigContext {
@@ -102,13 +113,12 @@ export interface AIConfigContext {
     locked_fields: string[];
     table_roles?: Record<string, string>;
     objectives?: Array<'precision' | 'coverage' | 'cross_source' | 'auditability'>;
-    fuzzy: boolean;
     requested_lenses: string[];
 }
 
 export const defaultAIContext: AIConfigContext = {
     version: 1, grain: 'individual', event_policy: 'bridge', excluded_tables: [],
-    locked_fields: [], fuzzy: false, requested_lenses: [],
+    locked_fields: [], requested_lenses: [],
 };
 
 export function localGoalObjectives(note: string): NonNullable<AIConfigContext['objectives']> {
@@ -121,7 +131,7 @@ export function localGoalObjectives(note: string): NonNullable<AIConfigContext['
 }
 
 export interface ReviewPatch {
-    action: 'remove_rule' | 'set_group_limit' | 'raise_fuzzy_threshold' | 'set_lens_types';
+    action: 'remove_rule' | 'set_group_limit' | 'raise_external_min_score' | 'set_lens_types';
     label: string;
     target: string;
     value: unknown;
@@ -226,7 +236,7 @@ export interface IDRConfig {
     sources: SourceConfig[];
     ai_assistance?: AIConfigContext;
     rules?: MatchingRule[];
-    fuzzy_rules?: MatchingRule[];
+    external_edges?: ExternalEdgeSource[];
     survivorship?: SurvivorshipRule[];
     exclusions?: ExclusionRule[];
     overrides?: OverrideRule[];

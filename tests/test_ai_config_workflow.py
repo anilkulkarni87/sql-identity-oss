@@ -299,7 +299,7 @@ def test_policy_survives_save_load_history_and_rollback(warehouse):
 def test_draft_fingerprint_normalizes_ui_shape():
     a = config()
     b = copy.deepcopy(a)
-    b.update(exclusions=[], overrides=[], fuzzy_rules=[], survivorship=[], lenses=[])
+    b.update(exclusions=[], overrides=[], external_edges=[], survivorship=[], lenses=[])
     b["sources"][0]["identifiers"][0]["column"] = "email"
     assert draft_hash(a) == draft_hash(b)
     b["rules"][0]["max_group_size"] = 10
@@ -504,27 +504,37 @@ def test_static_contract_rejects_unknown_and_duplicate_references():
     assert any("mapped" in e for e in errors)
 
 
-def test_fuzzy_template_executes_and_comparison_measures_it(warehouse):
-    from idr_core.config_schema import expand_fuzzy_template
-
+def test_external_edge_min_score_comparison_measures_it(warehouse):
     cfg = config()
     cfg["rules"] = [cfg["rules"][0]]
-    cfg["ai_assistance"]["fuzzy"] = True
     warehouse.execute(
         "UPDATE raw.customers SET name='Alice', email='a@acme.org' WHERE customer_id='A'"
     )
     warehouse.execute(
         "UPDATE raw.customers SET name='Alicia', email='b@acme.org' WHERE customer_id='B'"
     )
-    cfg["fuzzy_rules"] = [
-        expand_fuzzy_template("NAME_FIRST_LAST_JW", "fuzzy_name", "Name", ["name"], threshold=0.8)
+    warehouse.execute(
+        "CREATE TABLE raw.ext_pairs AS SELECT 'crm:A' AS l_key, 'crm:B' AS r_key, 0.88 AS score"
+    )
+    cfg["external_edges"] = [
+        {
+            "id": "ext_ml_name",
+            "table": "raw.ext_pairs",
+            "edge_type": "EXT_ML",
+            "left_entity_key": "l_key",
+            "right_entity_key": "r_key",
+            "score_expr": "score",
+            "min_score": 0.80,
+            "max_degree": 25,
+        }
     ]
     service = AIReviewService(warehouse)
     preview = service.preview(cfg)
-    assert preview["review"]["telemetry"]["total_clusters"] == 1
-    patch = service._patch(cfg, "raise_fuzzy_threshold", "fuzzy_name", 0.99)
+    # crm:A <-> crm:B merged via external pair; crm:C remains separate -> 2 clusters
+    assert preview["review"]["telemetry"]["total_clusters"] == 2
+    patch = service._patch(cfg, "raise_external_min_score", "ext_ml_name", 0.99)
     trial = service.compare(preview["run_id"], cfg, patch)
-    assert trial["telemetry"]["total_clusters"] == 2
+    assert trial["telemetry"]["total_clusters"] == 3
 
 
 def test_labeled_evaluation_stays_local_and_is_frozen(warehouse):

@@ -603,8 +603,8 @@ def test_dry_run_preview_handles_null_optional_list_fields(seeded_duckdb_adapter
     assert ui_roundtrip["lenses"] is None
     assert ui_roundtrip["overrides"] is None
 
-    # Also test explicit None on nested source attributes/identifiers and survivorship/fuzzy_rules
-    ui_roundtrip["fuzzy_rules"] = None
+    # Also test explicit None on nested source attributes/identifiers and survivorship/external_edges
+    ui_roundtrip["external_edges"] = None
     ui_roundtrip["exclusions"] = None
     ui_roundtrip["survivorship"] = None
     ui_roundtrip["sources"][1]["attributes"] = None

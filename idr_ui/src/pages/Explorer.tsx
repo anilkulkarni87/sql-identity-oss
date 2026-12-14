@@ -269,9 +269,9 @@ export default function Explorer() {
                 seenEdges.add(pairKey)
             }
 
-            const isFuzzy =
-                (e.rule_id || '').toLowerCase().includes('fuzzy') ||
-                (e.identifier_type || '').toLowerCase().includes('fuzzy')
+            const isExternal =
+                (e.score !== undefined && e.score !== null && e.score < 1.0) ||
+                (e.identifier_type || '').toUpperCase().startsWith('EXT_')
             edges.push({
                 id: `${srcId}__${tgtId}__${e.identifier_type}__${idx}`,
                 source: srcId,
@@ -280,7 +280,8 @@ export default function Explorer() {
                 identifier_type: e.identifier_type,
                 identifier_value: e.identifier_value,
                 rule_id: e.rule_id,
-                isFuzzy,
+                isExternal,
+                score: e.score,
             })
         }
 
@@ -409,7 +410,7 @@ export default function Explorer() {
                         Identity Graph Explorer
                     </h1>
                     <p className="text-[13px] text-ink-muted mt-0.5">
-                        Inspect entity clusters, deterministic vs. fuzzy edge provenance, Multi-Lens diffs, and Golden Records.
+                        Inspect entity clusters, deterministic vs. external scored edge provenance, Multi-Lens diffs, and Golden Records.
                     </p>
                 </div>
 
@@ -601,15 +602,6 @@ export default function Explorer() {
                                             {clusterDetail.confidence_breakdown.subject_fanout}
                                         </span>
                                     )}
-                                    {clusterDetail.super_cluster_id &&
-                                        clusterDetail.super_cluster_id !== clusterDetail.resolved_id && (
-                                            <span
-                                                className="badge-neutral font-mono"
-                                                title={`Super-cluster ${clusterDetail.super_cluster_id}`}
-                                            >
-                                                Super: …{clusterDetail.super_cluster_id.slice(-8)}
-                                            </span>
-                                        )}
                                 </div>
 
                                 <div className="flex items-center gap-2 shrink-0">

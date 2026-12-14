@@ -219,7 +219,7 @@ def build_where_clause(
 _CONFIG_LIST_KEYS = (
     "sources",
     "rules",
-    "fuzzy_rules",
+    "external_edges",
     "survivorship",
     "exclusions",
     "overrides",

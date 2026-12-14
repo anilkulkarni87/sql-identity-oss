@@ -152,7 +152,7 @@ export default function SetupWizard() {
                 ...machine.mappingConfig,
                 sources,
                 rules: machine.mappingConfig.rules || [],
-                fuzzy_rules: machine.mappingConfig.fuzzy_rules || [],
+                external_edges: machine.mappingConfig.external_edges || [],
                 survivorship: machine.mappingConfig.survivorship || [],
                 exclusions: machine.mappingConfig.exclusions || [],
                 overrides: machine.mappingConfig.overrides || [],
@@ -240,7 +240,7 @@ export default function SetupWizard() {
             return cnt > 0 ? String(cnt) : null;
         }
         if (sId === 'rules') {
-            const cnt = (machine.mappingConfig.rules?.length || 0) + (machine.mappingConfig.fuzzy_rules?.length || 0);
+            const cnt = (machine.mappingConfig.rules?.length || 0) + (machine.mappingConfig.external_edges?.length || 0);
             return cnt > 0 ? String(cnt) : null;
         }
         if (sId === 'survivorship') {

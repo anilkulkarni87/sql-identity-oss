@@ -62,9 +62,9 @@ Normal production pipelines do **not** require ground-truth labels—the entire 
 - **Structural graph diagnostics & explainable confidence** (singleton rate, max cluster size, skipped high-fanout identifier groups, per-rule edge attribution, and subject fanout).
 - **Manual steward overrides** in Explorer when a false merge or missed match is spotted.
 
-Labeled evaluation is an **optional CLI / CI-first regression gate** built for teams that want quantitative precision and recall before promoting rule changes (for example, adding a new source table or lowering a fuzzy threshold). You do **not** need labels for the whole warehouse—typically a small, versioned cohort of **100–500 reviewed records** is enough, sourced from:
+Labeled evaluation is an **optional CLI / CI-first regression gate** built for teams that want quantitative precision and recall before promoting rule changes (for example, adding a new source table or lowering an external edge `min_score`). You do **not** need labels for the whole warehouse—typically a small, versioned cohort of **100–500 reviewed records** is enough, sourced from:
 
-- **Steward audit samples:** Borderline fuzzy matches, large clusters, or high-value records manually verified by a data steward.
+- **Steward audit samples:** Borderline external ML matches, large clusters, or high-value records manually verified by a data steward.
 - **High-trust oracle events:** Authenticated SSO logins, verified KYC/government IDs, or support-confirmed account merges.
 - **Legacy MDM / CDP shadow cutovers:** Comparing SQL-IDR outputs against an existing golden ID table during migration.
 

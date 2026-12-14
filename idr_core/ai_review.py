@@ -385,8 +385,10 @@ class AIReviewService:
             validate_config(config)
         except ValueError as exc:
             raise PreviewValidationError(f"Invalid draft configuration: {exc}") from exc
-        if not config.get("sources") or not (config.get("rules") or config.get("fuzzy_rules")):
-            raise PreviewValidationError("Preview requires usable sources and matching rules")
+        if not config.get("sources") or not (config.get("rules") or config.get("external_edges")):
+            raise PreviewValidationError(
+                "Preview requires usable sources and matching rules or external edge sources"
+            )
         if ground_truth is None:
             ground_truth = config.get("evaluation")
         evaluation_options = None
@@ -532,18 +534,9 @@ class AIReviewService:
     def _report(self, scoped, config, run_id, options):
         # Every required query is explicit. A missing metric fails review rather
         # than being converted into zero and labeled healthy.
-        if (
-            options.get("lens", "default") == "default"
-            and not options.get("strict", False)
-            and scoped.table_exists("idr_work.fuzzy_results")
-        ):
-            scoped.execute("""CREATE OR REPLACE TABLE idr_work.ai_review_membership AS
-                SELECT l.entity_key, COALESCE(f.super_cluster_id,l.label) AS label
-                FROM idr_work.lp_labels l LEFT JOIN idr_work.fuzzy_results f ON l.label=f.resolved_id""")
-        else:
-            scoped.execute(
-                "CREATE OR REPLACE TABLE idr_work.ai_review_membership AS SELECT * FROM idr_work.lp_labels"
-            )
+        scoped.execute(
+            "CREATE OR REPLACE TABLE idr_work.ai_review_membership AS SELECT * FROM idr_work.lp_labels"
+        )
         tel, source_coverage, has_child_sources = collect_role_aware_cluster_stats(
             scoped, config, scoped.dialect
         )
@@ -608,18 +601,20 @@ class AIReviewService:
             and not tel["edges_by_type"].get(key.lower(), 0)
         ]
         findings = []
-        for rule in config.get("fuzzy_rules", []):
+        for ext in config.get("external_edges", []):
             if options.get("strict") or options.get("lens", "default") != "default":
                 continue
-            threshold = float(rule.get("threshold", 0.85))
-            if threshold < 0.9:
+            min_score = float(ext.get("min_score", 0.85))
+            if min_score < 0.9:
                 findings.append(
                     {
                         "severity": "info",
-                        "title": f"Fuzzy rule {rule['id']} uses threshold {threshold}",
-                        "detail": "A stricter threshold may separate legitimate matches as well as false positives. Compare its effect; the threshold alone does not establish error.",
-                        "metric": str(threshold),
-                        "patch": self._patch(config, "raise_fuzzy_threshold", str(rule["id"]), 0.9),
+                        "title": f"External edge source {ext['id']} uses min_score {min_score}",
+                        "detail": "Raising min_score narrows ingested external links to higher-probability pairs. Compare its effect; score threshold alone does not establish error.",
+                        "metric": str(min_score),
+                        "patch": self._patch(
+                            config, "raise_external_min_score", str(ext["id"]), 0.9
+                        ),
                     }
                 )
         findings.extend(
@@ -699,9 +694,7 @@ class AIReviewService:
                 ["Incremental population only"] if options.get("run_mode") == "INCR" else []
             )
             + (
-                [
-                    "Named lens evaluates deterministic lens memberships; primary fuzzy refinement is separate"
-                ]
+                ["Named lens evaluates scoped lens memberships."]
                 if options.get("lens", "default") != "default"
                 else []
             ),
@@ -756,16 +749,16 @@ class AIReviewService:
                 ):
                     raise ValueError("Group limit must be an integer from 2 to 100000")
                 matches[0]["max_group_size"] = value
-        elif action == "raise_fuzzy_threshold":
-            matches = [r for r in candidate.get("fuzzy_rules", []) if str(r["id"]) == target]
+        elif action == "raise_external_min_score":
+            matches = [e for e in candidate.get("external_edges", []) if str(e["id"]) == target]
             if (
                 len(matches) != 1
                 or isinstance(value, bool)
                 or not isinstance(value, (float, int))
-                or not float(matches[0]["threshold"]) < value <= 0.99
+                or not float(matches[0].get("min_score", 0.85)) < value <= 1.0
             ):
-                raise ValueError("Choose a stricter fuzzy threshold, up to 0.99")
-            matches[0]["threshold"] = value
+                raise ValueError("Choose a higher external min_score, up to 1.0")
+            matches[0]["min_score"] = float(value)
         elif action == "set_lens_types":
             matches = [
                 lens_def for lens_def in candidate.get("lenses", []) if lens_def["id"] == target
@@ -778,6 +771,10 @@ class AIReviewService:
                 raise ValueError("Choose a lens and a list of mapped identifier types")
             mapped = {
                 i["type"].upper() for s in candidate["sources"] for i in s.get("identifiers", [])
+            } | {
+                str(ext.get("edge_type") or "").upper()
+                for ext in candidate.get("external_edges", [])
+                if ext.get("edge_type")
             }
             if not set(x.upper() for x in value) <= mapped:
                 raise ValueError("Unknown lens identifier types")
@@ -787,7 +784,7 @@ class AIReviewService:
         context = AIConfigContext.model_validate(config.get("ai_assistance") or {})
         errors = candidate_errors(candidate) + policy_errors(candidate, context, config)
         validate_config(candidate)
-        if not (candidate.get("rules") or candidate.get("fuzzy_rules")):
+        if not (candidate.get("rules") or candidate.get("external_edges")):
             errors.append("Cannot remove the last matching rule")
         if errors:
             raise ValueError("; ".join(errors))
@@ -836,7 +833,6 @@ class AIReviewService:
                 "entities_delta",
                 "identifiers_all",
                 "identifiers_delta",
-                "entity_attributes",
                 "reextracted_entities",
             ):
                 fqn = "idr_work." + name
@@ -875,8 +871,6 @@ class AIReviewService:
                 progress({"event": "stage_start", "stage": "comparison", "run_id": trial_id})
             graph.build_edges()
             graph.label_propagation(options.get("max_iters", 30))
-            if not options.get("strict", False):
-                graph.run_fuzzy_matching(options.get("max_iters", 30))
             self._selected_lens(scoped, graph, candidate, options)
             report = self._report(scoped, candidate, trial_id, options)
             # Partition changes are independent of arbitrary resolved IDs. Count

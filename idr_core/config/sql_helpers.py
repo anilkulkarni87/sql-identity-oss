@@ -172,3 +172,74 @@ ON {join_cond}
 {update_clause}
 {insert_clause}
 """.strip()
+
+
+def build_external_edge_row(
+    ext: Dict[str, Any],
+    schema_source: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Validate and serialize one YAML/dict external_edge entry for idr_meta.external_edge_source."""
+    from .validators import validate_identifier
+
+    edge_id = str(ext.get("id") or ext.get("edge_source_id") or "").strip()
+    if not edge_id:
+        raise ValueError("External edge source missing required field 'id'")
+    validate_identifier(edge_id, "external_edge_source.edge_source_id")
+    edge_type = validate_identifier(
+        str(ext.get("edge_type") or "EXT_ML").strip().upper(),
+        "external_edge_source.edge_type",
+    )
+    table_fqn = str(ext.get("table") or ext.get("table_fqn") or "").strip()
+    left_key = str(ext.get("left_entity_key") or ext.get("left_entity_key_expr") or "").strip()
+    right_key = str(ext.get("right_entity_key") or ext.get("right_entity_key_expr") or "").strip()
+    if not table_fqn or not left_key or not right_key:
+        raise ValueError(
+            f"External edge source '{edge_id}' missing required field(s) "
+            "(requires table, left_entity_key, right_entity_key)"
+        )
+    if schema_source and "." not in table_fqn:
+        table_fqn = f"{schema_source}.{table_fqn}"
+    left_src = ext.get("left_source") or ext.get("left_source_id_expr")
+    right_src = ext.get("right_source") or ext.get("right_source_id_expr")
+    score_expr = ext.get("score_expr")
+    reason_expr = ext.get("match_reason_expr")
+    return {
+        "edge_source_id": edge_id,
+        "table_fqn": table_fqn,
+        "edge_type": edge_type,
+        "left_entity_key_expr": left_key,
+        "right_entity_key_expr": right_key,
+        "left_source_id_expr": str(left_src).strip() if left_src else None,
+        "right_source_id_expr": str(right_src).strip() if right_src else None,
+        "score_expr": str(score_expr).strip() if score_expr else None,
+        "min_score": float(ext.get("min_score", 0.85)),
+        "max_degree": int(ext.get("max_degree", 25)),
+        "match_reason_expr": str(reason_expr).strip() if reason_expr else None,
+        "is_active": bool(ext.get("is_active", True)),
+    }
+
+
+def external_edge_rows_to_config(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Convert idr_meta.external_edge_source rows back into canonical config dicts."""
+    out: List[Dict[str, Any]] = []
+    for erow in rows:
+        entry: Dict[str, Any] = {
+            "id": erow["edge_source_id"],
+            "table": erow["table_fqn"],
+            "edge_type": erow["edge_type"],
+            "left_entity_key": erow["left_entity_key_expr"],
+            "right_entity_key": erow["right_entity_key_expr"],
+            "min_score": float(erow["min_score"] if erow.get("min_score") is not None else 0.85),
+            "max_degree": int(erow["max_degree"] if erow.get("max_degree") is not None else 25),
+            "is_active": bool(erow.get("is_active", True)),
+        }
+        for dst, src in (
+            ("left_source", "left_source_id_expr"),
+            ("right_source", "right_source_id_expr"),
+            ("score_expr", "score_expr"),
+            ("match_reason_expr", "match_reason_expr"),
+        ):
+            if erow.get(src):
+                entry[dst] = erow[src]
+        out.append(entry)
+    return out

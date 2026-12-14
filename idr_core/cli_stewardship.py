@@ -112,6 +112,7 @@ def register_stewardship_subparsers(
     lens_create.add_argument("--exclude", default=None, help="Comma-separated identifier types to exclude")
     lens_create.add_argument("--sources", default=None, help="Comma-separated source table_ids to include")
     lens_create.add_argument("--max-group-size", type=int, default=None, help="Optional lens-level max group size cap")
+    lens_create.add_argument("--min-edge-score", type=float, default=None, help="Optional minimum edge_score threshold in [0.0, 1.0]")
     lens_create.add_argument("--json", action="store_true", dest="json_output", help="Emit JSON output")
     add_connection_args(lens_create, include_dataset=True)
 
@@ -460,6 +461,10 @@ def handle_lenses(args, get_adapter_fn: Optional[Callable[[Any], Any]] = None) -
             source_filter = _parse_csv_list(getattr(args, "sources", None), upper=False)
             max_group_size = getattr(args, "max_group_size", None)
             max_gs_sql = str(int(max_group_size)) if max_group_size is not None else "NULL"
+            min_edge_score = getattr(args, "min_edge_score", None)
+            if min_edge_score is not None and not (0.0 <= float(min_edge_score) <= 1.0):
+                raise ValueError("--min-edge-score must be between 0.0 and 1.0")
+            min_es_sql = str(float(min_edge_score)) if min_edge_score is not None else "NULL"
             current_ts = get_dialect_config(adapter.dialect)["current_timestamp"]
 
             inc_lit = _sql_lit(json.dumps(include_types))
@@ -470,8 +475,8 @@ def handle_lenses(args, get_adapter_fn: Optional[Callable[[Any], Any]] = None) -
             adapter.execute(
                 f"""
                 INSERT INTO idr_meta.lens_definition
-                (lens_id, include_types_json, exclude_types_json, source_filter_json, max_group_size, is_active, updated_at)
-                VALUES ('{lid_lit}', '{inc_lit}', '{exc_lit}', '{src_lit}', {max_gs_sql}, TRUE, {current_ts})
+                (lens_id, include_types_json, exclude_types_json, source_filter_json, max_group_size, min_edge_score, is_active, updated_at)
+                VALUES ('{lid_lit}', '{inc_lit}', '{exc_lit}', '{src_lit}', {max_gs_sql}, {min_es_sql}, TRUE, {current_ts})
                 """
             )
             res = {
@@ -482,6 +487,7 @@ def handle_lenses(args, get_adapter_fn: Optional[Callable[[Any], Any]] = None) -
                 "exclude_types": exclude_types,
                 "source_filter": source_filter,
                 "max_group_size": max_group_size,
+                "min_edge_score": min_edge_score,
             }
             if getattr(args, "json_output", False):
                 print(json.dumps(res, indent=2))
@@ -590,15 +596,19 @@ _CONFIG_SCHEMA_REFERENCE: Dict[str, Any] = {
             "priority": "Integer evaluation order (1 = highest)",
         },
     },
-    "fuzzy_rules": {
-        "description": "Optional approximate matching rules.",
+    "external_edges": {
+        "description": "Optional external scored pair tables (Splink, Zingg, ML, embeddings) ingested with full override/entity_kind governance.",
         "fields": {
-            "id": "Unique rule ID",
-            "name": "Rule label",
-            "blocking_key": "SQL blocking key expression",
-            "score_expr": "Similarity expression normalized to [0.0, 1.0]",
-            "threshold": "Float cutoff in [0.0, 1.0]",
-            "priority": "Integer priority",
+            "id": "Unique external edge source ID",
+            "table": "Scored pair table FQN",
+            "edge_type": "Edge identifier_type label (e.g. EXT_SPLINK)",
+            "left_entity_key": "SQL expression for left entity key",
+            "right_entity_key": "SQL expression for right entity key",
+            "left_source": "Optional source ID column or literal when keys are not already prefixed",
+            "right_source": "Optional source ID column or literal",
+            "score_expr": "Optional SQL expression yielding score in [0.0, 1.0]",
+            "min_score": "Float acceptance cutoff in [0.0, 1.0] (default: 0.85)",
+            "max_degree": "Maximum external degree per entity hub cap (default: 25)",
         },
     },
     "survivorship": {
@@ -621,7 +631,7 @@ _CONFIG_SCHEMA_REFERENCE: Dict[str, Any] = {
         "include_lenses": "bool (default false)",
         "retention_days": "int (default 30)",
     },
-    "lenses": "[{id, include_types, exclude_types, source_filter, max_group_size}]",
+    "lenses": "[{id, include_types, exclude_types, source_filter, max_group_size, min_edge_score}]",
 }
 
 
