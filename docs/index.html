@@ -647,8 +647,8 @@
 
     // Hero terminal tabs
     const termSnippets = {
-      quickstart: `# 1. Install with DuckDB, API & MCP extras
-pip install "sql-identity-resolution[duckdb,api,mcp]"
+      quickstart: `# 1. Install pre-built v0.8.0 wheel from GitHub Releases (DuckDB, API & MCP extras)
+pip install "sql-identity-resolution[duckdb,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
 
 # 2. Run 10,000-row synthetic quickstart
 idr quickstart --rows 10000 --output demo.duckdb
@@ -915,15 +915,15 @@ export IDR_WEBHOOK_SKIPPED_THRESHOLD="5"
 
     // Quickstart tabs (calibrated warehouse semantic accents)
     const qsSnippets = {
-      duckdb: `pip install "sql-identity-resolution[duckdb,api,mcp]"
+      duckdb: `pip install "sql-identity-resolution[duckdb,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
 idr quickstart --rows 10000 --output demo.duckdb`,
-      snowflake: `pip install "sql-identity-resolution[snowflake,api,mcp]"
+      snowflake: `pip install "sql-identity-resolution[snowflake,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
 idr init --platform snowflake
 idr run --platform snowflake --mode FULL`,
-      databricks: `pip install "sql-identity-resolution[databricks,api,mcp]"
+      databricks: `pip install "sql-identity-resolution[databricks,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
 idr init --platform databricks
 idr run --platform databricks --mode FULL`,
-      bigquery: `pip install "sql-identity-resolution[bigquery,api,mcp]"
+      bigquery: `pip install "sql-identity-resolution[bigquery,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
 idr init --platform bigquery --project my-gcp-project
 idr run --platform bigquery --project my-gcp-project --mode FULL`
     };

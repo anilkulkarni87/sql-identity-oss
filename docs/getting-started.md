@@ -10,36 +10,36 @@ title: Getting Started & Installation
 
 ## 1. Installation
 
-Install the package with the extras matching your warehouse and desired interfaces:
+Install the pre-built `v0.8.0` wheel from GitHub Releases (includes the bundled Web UI; PyPI distribution coming soon) or install the headless CLI directly from `git+https://github.com/anilkulkarni87/sql-identity-oss.git@main`:
 
 === "All Extras (Recommended)"
 
     ```bash
-    pip install "sql-identity-resolution[all]"
+    pip install "sql-identity-resolution[all] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
     ```
 
 === "DuckDB + Web UI + MCP"
 
     ```bash
-    pip install "sql-identity-resolution[duckdb,ui,mcp]"
+    pip install "sql-identity-resolution[duckdb,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
     ```
 
 === "Snowflake"
 
     ```bash
-    pip install "sql-identity-resolution[snowflake]"
+    pip install "sql-identity-resolution[snowflake] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
     ```
 
 === "BigQuery"
 
     ```bash
-    pip install "sql-identity-resolution[bigquery]"
+    pip install "sql-identity-resolution[bigquery] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
     ```
 
 === "Databricks"
 
     ```bash
-    pip install "sql-identity-resolution[databricks]"
+    pip install "sql-identity-resolution[databricks] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
     ```
 
 === "From Source (Editable)"

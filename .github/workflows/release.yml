@@ -130,24 +130,29 @@ jobs:
     name: Publish to PyPI
     needs: python-dist
     runs-on: ubuntu-latest
-    if: |
-      (
-        startsWith(github.ref, 'refs/tags/v') &&
-        secrets.PYPI_API_TOKEN != ''
-      ) ||
-      (
-        github.event_name == 'workflow_dispatch' &&
-        inputs.publish_pypi &&
-        secrets.PYPI_API_TOKEN != ''
-      )
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_pypi)
     steps:
+      - name: Check PyPI token
+        id: pypi_check
+        env:
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          if [ -n "$PYPI_API_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping PyPI publish: PYPI_API_TOKEN secret not configured."
+          fi
+
       - name: Download dist artifacts
+        if: steps.pypi_check.outputs.enabled == 'true'
         uses: actions/download-artifact@v4
         with:
           name: python-dist
           path: dist
 
       - name: Publish package
+        if: steps.pypi_check.outputs.enabled == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist
