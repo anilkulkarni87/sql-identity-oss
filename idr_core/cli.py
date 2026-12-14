@@ -96,7 +96,7 @@ Examples:
     run_parser.add_argument(
         "--strict",
         action="store_true",
-        help="Deterministic mode: disable fuzzy matching for exact-match-only resolution",
+        help="Deterministic-only mode: skip external scored edge sources",
     )
     run_parser.add_argument(
         "--max-group-size",
@@ -531,8 +531,12 @@ Examples:
                 p.add_argument("--lens", default="default")
             if sub_name == "compare":
                 p.add_argument("--config", required=True, help="Current draft YAML")
-                p.add_argument("--action", required=True, choices=["remove_rule", "set_group_limit", "raise_fuzzy_threshold", "set_lens_types"])
-                p.add_argument("--target", required=True, help="Exact rule or lens ID")
+                p.add_argument(
+                    "--action",
+                    required=True,
+                    choices=["remove_rule", "set_group_limit", "raise_external_min_score", "set_lens_types"],
+                )
+                p.add_argument("--target", required=True, help="Exact rule, external edge source, or lens ID")
                 p.add_argument("--value", default="null", help="JSON value, e.g. 10, 0.95, or a list of identifier types")
                 p.add_argument("--lens", default="default")
         elif sub_name == "ask":
@@ -545,7 +549,6 @@ Examples:
             p.add_argument("--current-config", help="Current draft YAML for rules-only mode or locked decisions")
             p.add_argument("--rules-only", action="store_true")
             p.add_argument("--allow-match", help="Comma-separated approved identifier types")
-            p.add_argument("--allow-fuzzy", action="store_true", default=None)
             p.add_argument(
                 "--tables",
                 help="Comma-separated table FQNs to include (if omitted, auto-discovers non-system tables)",
@@ -652,6 +655,9 @@ Examples:
     overrides_parser = subparsers.add_parser("overrides", help="Manage manual stewardship overrides")
     exclusions_parser = subparsers.add_parser("exclusions", help="Manage toxic identifier exclusions")
     runs_parser = subparsers.add_parser("runs", help="Inspect run history, stage metrics, and activation delta")
+    ext_edges_parser = subparsers.add_parser(
+        "external-edges", help="Manage BYO external scored edge sources (Splink, Zingg, ML)"
+    )
     semantic_parser = subparsers.add_parser("semantic", help="Inspect, export, and publish Zero-PII Golden Layer semantic context")
     segments_parser = subparsers.add_parser("segments", help="Discover, preview, and materialize governed entity segments")
     subparsers.add_parser("capabilities", help="Emit structured CLI capability manifest for autonomous agents")
@@ -659,6 +665,7 @@ Examples:
     from idr_core.cli_explore import register_explore_subparsers
     from idr_core.cli_semantic import configure_segments_subparsers, configure_semantic_subparsers
     from idr_core.cli_stewardship import register_stewardship_subparsers
+    from idr_core.external_edges import register_external_edges_subparsers
 
     register_explore_subparsers(
         {
@@ -678,6 +685,7 @@ Examples:
         lenses_subparsers,
         _add_connection_args,
     )
+    register_external_edges_subparsers(ext_edges_parser, _add_connection_args)
     configure_semantic_subparsers(semantic_parser, _add_connection_args)
     configure_segments_subparsers(segments_parser, _add_connection_args)
 
@@ -813,6 +821,14 @@ Examples:
         from idr_core.cli_stewardship import handle_exclusions
 
         return handle_exclusions(parsed_args, get_adapter)
+
+    if parsed_args.command == "external-edges":
+        if not getattr(parsed_args, "external_edges_cmd", None):
+            ext_edges_parser.print_help()
+            return 0
+        from idr_core.external_edges import handle_external_edges
+
+        return handle_external_edges(parsed_args, get_adapter)
 
     if parsed_args.command == "capabilities":
         from idr_core.cli_stewardship import handle_capabilities

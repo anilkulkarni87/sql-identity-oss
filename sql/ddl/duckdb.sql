@@ -72,14 +72,30 @@ CREATE TABLE IF NOT EXISTS idr_meta.survivorship_rule (
   row_group VARCHAR
 );
 
-CREATE TABLE IF NOT EXISTS idr_meta.fuzzy_rule (
-    rule_id VARCHAR NOT NULL PRIMARY KEY,
-    rule_name VARCHAR NOT NULL,
-    blocking_key_expr VARCHAR NOT NULL,
-    score_expr VARCHAR NOT NULL,
-    threshold DOUBLE DEFAULT 0.85,
-    priority INTEGER DEFAULT 100,
+CREATE TABLE IF NOT EXISTS idr_meta.external_edge_source (
+    edge_source_id VARCHAR NOT NULL PRIMARY KEY,
+    table_fqn VARCHAR NOT NULL,
+    edge_type VARCHAR NOT NULL,
+    left_entity_key_expr VARCHAR NOT NULL,
+    right_entity_key_expr VARCHAR NOT NULL,
+    left_source_id_expr VARCHAR,
+    right_source_id_expr VARCHAR,
+    score_expr VARCHAR,
+    min_score DOUBLE DEFAULT 0.85,
+    max_degree INTEGER DEFAULT 25,
+    match_reason_expr VARCHAR,
     is_active BOOLEAN DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS idr_meta.lens_definition (
+  lens_id VARCHAR PRIMARY KEY,
+  include_types_json VARCHAR,
+  exclude_types_json VARCHAR,
+  source_filter_json VARCHAR,
+  max_group_size INTEGER,
+  min_edge_score DOUBLE,
+  is_active BOOLEAN DEFAULT TRUE,
+  updated_at TIMESTAMP
 );
 
 -- Exclusion list for known bad identifier values
@@ -108,6 +124,7 @@ CREATE TABLE IF NOT EXISTS idr_out.identity_edges_current (
   right_entity_key VARCHAR,
   identifier_type VARCHAR,
   identifier_value_norm VARCHAR,
+  edge_score DOUBLE,
   first_seen_ts TIMESTAMP,
   last_seen_ts TIMESTAMP,
   PRIMARY KEY (left_entity_key, right_entity_key, identifier_type)
@@ -119,8 +136,7 @@ CREATE TABLE IF NOT EXISTS idr_out.identity_resolved_membership_current (
   source_id VARCHAR,       -- Parsed source identifier (e.g., 'orders', 'crm')
   source_key VARCHAR,      -- Original key from source table
   updated_ts TIMESTAMP,
-  run_id VARCHAR,
-  super_cluster_id VARCHAR -- Fuzzy merged ID (nullable)
+  run_id VARCHAR
 );
 
 CREATE TABLE IF NOT EXISTS idr_out.identity_clusters_current (
@@ -133,7 +149,6 @@ CREATE TABLE IF NOT EXISTS idr_out.identity_clusters_current (
   primary_reason VARCHAR,
   updated_ts TIMESTAMP,
   run_id VARCHAR,
-  super_cluster_id VARCHAR, -- Fuzzy merged ID (nullable)
   subject_count INTEGER DEFAULT 0,
   child_count INTEGER DEFAULT 0,
   subject_fanout INTEGER DEFAULT 1

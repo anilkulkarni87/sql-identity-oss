@@ -64,7 +64,7 @@ _PASS_A_SYSTEM = (
 
 _PASS_B_SYSTEM = (
     "You are a Principal MarTech & Identity Resolution Architect. "
-    "Synthesize deterministic matching rules, optional fuzzy templates, survivorship rules, and multi-lens views.\n"
+    "Synthesize deterministic matching rules, survivorship rules, and multi-lens views.\n"
     "STRICT RULES:\n"
     "1. Only create exact rules for identifier types present in `identifier_type_stats`.\n"
     "2. Use ONLY canonicalizers from `allowed_canonicalizers` (e.g., EMAIL_STRIP_PLUS if plus_tag_rate >= 0.02 else EMAIL_STANDARD; PHONE_US_10 for US 10-digit phones; ALPHANUMERIC_UPPER for loyalty IDs).\n"
@@ -72,8 +72,7 @@ _PASS_B_SYSTEM = (
     "4. `max_group_size` is an anti-supernode circuit breaker (maximum records across ALL mapped sources allowed to share one identifier value before skipping that hub), NOT row uniqueness! Never set `max_group_size` <= 5; use 25-200 for personal identifiers (email, customer_id, phone) and 200-5000 for broader identifiers.\n"
     "5. Use ONLY strategies from `allowed_survivorship_strategies` and ONLY real attribute names from `mapped_attributes_and_sources`. Any attributes sharing a `row_group` must use the exact same row-selection strategy (`RECENCY`, `EARLIEST`, `PRIORITY`, `PRIORITY_RECENCY`, `LATEST_FROM_SOURCE`), `source_priority`, and `recency_field`. For attributes from a single multi-row source with a watermark column, prefer `RECENCY`, `PRIORITY_RECENCY`, or `LATEST_FROM_SOURCE` over bare `PRIORITY`.\n"
     "6. For `lenses`, `include_types` and `exclude_types` MUST be UPPERCASE identifier types from `identifier_type_stats` (e.g., EMAIL, PHONE, CUSTOMER_ID, LOYALTY) — NEVER table `entity_type`s (like CUSTOMER, ORDER, ADDRESS). Furthermore, `include_types` must only include identifier types that have an active rule in `rules`.\n"
-    "7. Only propose `fuzzy_templates` if name/email attributes exist across sources and the user goal benefits from probabilistic matching; leave empty if strict/deterministic.\n"
-    "8. Provide concise plain-English reasoning, cited evidence metrics, risks, confidence, and needs_review for every item.\n"
+    "7. Provide concise plain-English reasoning, cited evidence metrics, risks, confidence, and needs_review for every item.\n"
     "Return JSON strictly matching the schema."
 )
 

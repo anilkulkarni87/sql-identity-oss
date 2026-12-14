@@ -235,7 +235,6 @@ def test_ai_rule_generator_repair_loop_and_zero_pii_prompts():
                 "needs_review": False,
             }
         ],
-        "fuzzy_templates": [],
         "survivorship": [],
         "lenses": [],
     }
@@ -273,7 +272,6 @@ def test_ai_rule_generator_repair_loop_and_zero_pii_prompts():
                 "needs_review": True,
             },
         ],
-        "fuzzy_templates": [],
         "survivorship": [
             {
                 "rule": {

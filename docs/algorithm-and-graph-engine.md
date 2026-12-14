@@ -319,28 +319,26 @@ Every cluster ID transition (`m.resolved_id != l.label`) is upserted into `idr_o
 
 ---
 
-## 6. Deterministic Blocking Key + Fuzzy Matching Bridge
+## 6. External Probabilistic & ML Edges (`external_edges`)
 
-For datasets with phonetic typos, OCR scanning errors, or nickname variations (`"Robert"` vs `"Bob"`), deterministic matching can be augmented with probabilistic fuzzy rules without causing cartesian explosion:
+For teams that compute probabilistic or machine-learning entity links outside SQL (using **Splink**, **Zingg**, **dbt**, or Python/Spark record-linkage pipelines), IDR provides first-class `external_edges` ingestion via `idr_meta.external_edge_source`:
 
 ```mermaid
 flowchart TD
-    D1["Stage 1-6: Deterministic Pass (Exact Match Clusters)"]
-    B1["Stage 7a: Blocking Key Extraction (Soundex + Postal Prefix)"]
-    C1["Stage 7b: Candidate Pruning (Same Blocking Key Only)"]
-    S1["Stage 7c: Similarity Scoring (Jaro-Winkler / Levenshtein Threshold)"]
-    M1["Stage 7d: Second-Pass Label Propagation (Merge Candidate Clusters)"]
+    D1["Deterministic Pass (Exact Star Edges, score = 1.0)"]
+    E1["External Pair Tables (Splink / Zingg / ML, score_expr >= min_score)"]
+    G1["Guardrails: entity_kind Isolation + max_degree Cap + DO_NOT_LINK/ISOLATE"]
+    M1["Unified Label Propagation + Edge Evidence + Multi-Lens Filtering"]
 
-    D1 --> B1
-    B1 --> C1
-    C1 --> S1
-    S1 --> M1
+    D1 --> G1
+    E1 --> G1
+    G1 --> M1
 ```
 
-1. **Deterministic Core First**: Stages 1 through 6 resolve exact deterministic links with 100% precision.
-2. **Blocking Key Bounding**: Stage 7 extracts blocking keys (e.g. Soundex of surname + first 3 digits of Postal Code). Only entities that match on the blocking key are evaluated.
-3. **Similarity Expression**: Compares attributes using SQL similarity functions (e.g., `jaro_winkler_similarity(a.first_name, b.first_name) >= 0.88`).
-4. **Hyper-Edge Propagation**: Matching cluster pairs inject bridge edges into a secondary label propagation pass, cleanly unifying probabilistic candidates into the stabilized graph.
+1. **Deterministic Core First**: Exact identifier edges enter with `edge_score = 1.0`.
+2. **Threshold & Hub Filtering**: Each active `external_edge_source` filters candidate pairs by `score_expr >= min_score`, optionally prefixes bare record keys via `left_source`/`right_source`, enforces matching `entity_kind`, and logs hub nodes exceeding `max_degree` to `idr_out.skipped_identifier_groups`.
+3. **Strict Mode Bypass**: Running with `--strict` skips all `external_edges` so production runs can fall back to 100% deterministic rules at any time.
+4. **Multi-Lens Score Slicing**: Lenses can include/exclude `edge_type` values and set `min_edge_score` to slice strict deterministic views alongside high-confidence ML views on the same warehouse state.
 
 ---
 

@@ -576,7 +576,7 @@ def test_50k_scale_benchmark_with_incr_and_mcp(tmp_path):
     """
     High-volume scale test:
     - Generates 50,000 synthetic entities across 4 source systems using native SQL vectorization
-    - Runs FULL resolution + Golden Profile survivorship + Fuzzy blocking
+    - Runs FULL resolution + Golden Profile survivorship
     - Runs INCR delta resolution on 2,000 newly arriving records
     - Verifies all 4 mathematical graph invariants on 52,000 resolved entities
     - Exercises the full MCP server tool suite against the 52,000-entity graph

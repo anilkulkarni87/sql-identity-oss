@@ -114,8 +114,46 @@ def validate_config(config: Dict[str, Any]) -> bool:
     if config.get("rules") is not None and not isinstance(config["rules"], list):
         raise ValueError("Config 'rules' must be a list")
 
-    if config.get("fuzzy_rules") is not None and not isinstance(config["fuzzy_rules"], list):
-        raise ValueError("Config 'fuzzy_rules' must be a list")
+    if config.get("fuzzy_rules"):
+        raise ValueError(
+            "Built-in fuzzy_rules were removed; use deterministic composite keys or external_edges instead."
+        )
+
+    if config.get("external_edges") is not None:
+        if not isinstance(config["external_edges"], list):
+            raise ValueError("Config 'external_edges' must be a list")
+        from ..config_schema import ExternalEdgeSourceSpec
+
+        for idx, ext in enumerate(config["external_edges"]):
+            spec = ExternalEdgeSourceSpec.model_validate(ext)
+            validate_identifier(spec.id, f"external_edges[{idx}].id")
+            validate_fqn(spec.table, f"external_edges[{idx}].table")
+            validate_identifier(spec.edge_type, f"external_edges[{idx}].edge_type")
+            validate_sql_expr(spec.left_entity_key, f"external_edges[{idx}].left_entity_key")
+            validate_sql_expr(spec.right_entity_key, f"external_edges[{idx}].right_entity_key")
+            if spec.left_source:
+                validate_sql_expr(spec.left_source, f"external_edges[{idx}].left_source")
+            if spec.right_source:
+                validate_sql_expr(spec.right_source, f"external_edges[{idx}].right_source")
+            if spec.score_expr:
+                validate_sql_expr(spec.score_expr, f"external_edges[{idx}].score_expr")
+            if spec.match_reason_expr:
+                validate_sql_expr(
+                    spec.match_reason_expr, f"external_edges[{idx}].match_reason_expr"
+                )
+
+    for idx, lens in enumerate(config.get("lenses") or []):
+        if isinstance(lens, dict) and lens.get("min_edge_score") is not None:
+            try:
+                ms = float(lens["min_edge_score"])
+            except (TypeError, ValueError) as e:
+                raise ValueError(
+                    f"lenses[{idx}].min_edge_score must be a float in [0.0, 1.0]"
+                ) from e
+            if ms < 0.0 or ms > 1.0:
+                raise ValueError(
+                    f"lenses[{idx}].min_edge_score must be in [0.0, 1.0], got {ms}"
+                )
 
     if "generate_evidence" in config and config.get("generate_evidence") is not None:
         if not isinstance(config["generate_evidence"], bool):

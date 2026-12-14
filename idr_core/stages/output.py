@@ -132,7 +132,7 @@ class OutputStage(BaseStage):
                 m.resolved_id,
                 COUNT(DISTINCT e.identifier_type) AS edge_diversity,
                 COUNT(*) AS edge_count,
-                MAX(COALESCE(rw.rule_weight, 0.70)) AS max_fidelity
+                MAX(COALESCE(rw.rule_weight, e.edge_score, 0.70)) AS max_fidelity
             FROM idr_out.identity_edges_current e
             JOIN idr_out.identity_resolved_membership_current m
               ON e.left_entity_key = m.entity_key
@@ -291,7 +291,7 @@ class OutputStage(BaseStage):
                         CONCAT(CAST(cd.subject_count AS {str_type}), ' subject + ', CAST(cd.child_count AS {str_type}), ' child records corroborated by ', CAST(cd.edge_diversity AS {str_type}), ' rules across ', CAST(cd.source_diversity AS {str_type}), ' sources')
                     WHEN cd.edge_diversity = 1 THEN
                         CONCAT('Single-rule match (', CAST(cd.subject_count AS {str_type}), ' subject + ', CAST(cd.child_count AS {str_type}), ' child records across ', CAST(cd.source_diversity AS {str_type}), ' sources)')
-                    ELSE 'Single-node or fuzzy-only cluster'
+                    ELSE 'Single-node or external-only cluster'
                 END AS primary_reason
             FROM idr_work.cluster_density cd
         """)
@@ -556,19 +556,16 @@ class OutputStage(BaseStage):
                         l.entity_key,
                         l.label AS resolved_id,
                         {current_ts} AS updated_at,
-                        '{self.run_id}' AS run_id,
-                        COALESCE(fr.super_cluster_id, l.label) AS super_cluster_id
+                        '{self.run_id}' AS run_id
                     FROM idr_work.lp_labels l
-                    LEFT JOIN idr_work.fuzzy_results fr ON l.label = fr.resolved_id
                 """,
                 key_cols=["entity_key"],
-                update_cols=["resolved_id", "updated_at", "run_id", "super_cluster_id"],
+                update_cols=["resolved_id", "updated_at", "run_id"],
                 insert_cols=[
                     "entity_key",
                     "resolved_id",
                     "updated_at",
                     "run_id",
-                    "super_cluster_id",
                 ],
             )
 
@@ -606,6 +603,7 @@ class OutputStage(BaseStage):
                     right_entity_key,
                     identifier_type,
                     MAX(identifier_value_norm) AS identifier_value_norm,
+                    MAX(COALESCE(edge_score, 1.0)) AS edge_score,
                     {current_ts} AS first_seen_ts,
                     '{self.run_id}' AS run_id
                 FROM idr_work.edges_new
@@ -614,10 +612,10 @@ class OutputStage(BaseStage):
             if self.adapter.dialect in ("duckdb", "postgres"):
                 self.adapter.execute(f"""
                     INSERT INTO idr_out.identity_edges_current
-                    (left_entity_key, right_entity_key, identifier_type, identifier_value_norm, first_seen_ts, run_id)
+                    (left_entity_key, right_entity_key, identifier_type, identifier_value_norm, edge_score, first_seen_ts, run_id)
                     {edges_dedup_query}
                     ON CONFLICT (left_entity_key, right_entity_key, identifier_type)
-                    DO UPDATE SET last_seen_ts = EXCLUDED.first_seen_ts, run_id = EXCLUDED.run_id
+                    DO UPDATE SET edge_score = EXCLUDED.edge_score, last_seen_ts = EXCLUDED.first_seen_ts, run_id = EXCLUDED.run_id
                 """)
             else:
                 # MERGE for inserting new edges and updating last_seen_ts
@@ -628,10 +626,10 @@ class OutputStage(BaseStage):
                        AND T.right_entity_key = S.right_entity_key
                        AND T.identifier_type = S.identifier_type
                     WHEN MATCHED THEN
-                        UPDATE SET last_seen_ts = S.first_seen_ts, run_id = S.run_id
+                        UPDATE SET edge_score = S.edge_score, last_seen_ts = S.first_seen_ts, run_id = S.run_id
                     WHEN NOT MATCHED THEN
-                        INSERT (left_entity_key, right_entity_key, identifier_type, identifier_value_norm, first_seen_ts, last_seen_ts, run_id)
-                        VALUES (S.left_entity_key, S.right_entity_key, S.identifier_type, S.identifier_value_norm, S.first_seen_ts, S.first_seen_ts, S.run_id)
+                        INSERT (left_entity_key, right_entity_key, identifier_type, identifier_value_norm, edge_score, first_seen_ts, last_seen_ts, run_id)
+                        VALUES (S.left_entity_key, S.right_entity_key, S.identifier_type, S.identifier_value_norm, S.edge_score, S.first_seen_ts, S.first_seen_ts, S.run_id)
                 """)
 
             # 3b. Cleanup stale edges (FULL run only)
@@ -700,7 +698,6 @@ class OutputStage(BaseStage):
                         COUNT(*) AS cluster_size,
                         {current_ts} AS updated_at,
                         '{self.run_id}' AS run_id,
-                        COALESCE(fr.super_cluster_id, l.label) AS super_cluster_id,
                         COALESCE(cc.confidence_score, 1.0) AS confidence_score,
                         COALESCE(cc.edge_diversity, 0) AS edge_diversity,
                         COALESCE(cc.edge_count, 0) AS edge_count,
@@ -711,11 +708,9 @@ class OutputStage(BaseStage):
                         COALESCE(cc.child_count, 0) AS child_count,
                         COALESCE(cc.subject_fanout, 1) AS subject_fanout
                     FROM idr_work.lp_labels l
-                    LEFT JOIN idr_work.fuzzy_results fr ON l.label = fr.resolved_id
                     LEFT JOIN idr_work.cluster_confidence cc ON l.label = cc.resolved_id
                     GROUP BY
                         l.label,
-                        COALESCE(fr.super_cluster_id, l.label),
                         cc.confidence_score,
                         cc.edge_diversity,
                         cc.edge_count,
@@ -731,7 +726,6 @@ class OutputStage(BaseStage):
                     "cluster_size",
                     "updated_at",
                     "run_id",
-                    "super_cluster_id",
                     "confidence_score",
                     "edge_diversity",
                     "edge_count",
@@ -747,7 +741,6 @@ class OutputStage(BaseStage):
                     "cluster_size",
                     "updated_at",
                     "run_id",
-                    "super_cluster_id",
                     "confidence_score",
                     "edge_diversity",
                     "edge_count",
@@ -843,7 +836,6 @@ class OutputStage(BaseStage):
                           ON prev_m.entity_key = curr_m.entity_key
                         WHERE prev_m.resolved_id IS NULL OR curr_m.resolved_id IS NULL
                            OR prev_m.resolved_id <> curr_m.resolved_id
-                           OR COALESCE(prev_m.super_cluster_id, prev_m.resolved_id) <> COALESCE(curr_m.super_cluster_id, curr_m.resolved_id)
                     ), ids AS (
                         SELECT old_id AS resolved_id FROM changed
                         UNION ALL SELECT new_id AS resolved_id FROM changed

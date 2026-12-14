@@ -115,7 +115,6 @@ class PrivacyManager:
                 SELECT DISTINCT entity_key, resolved_id
                 FROM idr_out.identity_resolved_membership_current
                 WHERE resolved_id IN ({cluster_list})
-                   OR super_cluster_id IN ({cluster_list})
             """)
             for r in rows:
                 if r.get("entity_key"):
@@ -243,10 +242,6 @@ class PrivacyManager:
                     ),
                     (
                         "idr_work.identifiers_all",
-                        f"entity_key IN ({ek_in})",
-                    ),
-                    (
-                        "idr_work.entity_attributes",
                         f"entity_key IN ({ek_in})",
                     ),
                     (

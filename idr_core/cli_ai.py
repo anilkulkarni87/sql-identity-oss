@@ -169,7 +169,6 @@ def handle_ai(args) -> int:
             ctx.grain = args.grain or ctx.grain
             ctx.event_policy = args.event_policy or ctx.event_policy
             ctx.system_of_record = args.system_of_record or ctx.system_of_record
-            ctx.fuzzy = args.allow_fuzzy if args.allow_fuzzy is not None else ctx.fuzzy
             if args.allow_match is not None:
                 ctx.allowed_matching_identifiers = [
                     k.strip() for k in args.allow_match.split(",") if k.strip()

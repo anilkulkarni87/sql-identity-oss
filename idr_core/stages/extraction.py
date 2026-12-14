@@ -1,8 +1,7 @@
 """
 Extraction stage for IDR pipeline.
 
-Handles entity extraction from source tables, identifier extraction
-and canonicalization, and attribute extraction for fuzzy matching.
+Handles entity extraction and identifier extraction/canonicalization from source tables.
 """
 
 import os
@@ -14,7 +13,7 @@ from .base import BaseStage
 
 
 class ExtractionStage(BaseStage):
-    """Extracts entities, identifiers, and attributes from source tables."""
+    """Extracts entities and identifiers from source tables."""
 
     def _source_relation_sql(
         self,
@@ -804,99 +803,6 @@ class ExtractionStage(BaseStage):
 
         count = self.adapter.query_one("SELECT COUNT(*) FROM idr_work.identifiers_all")
         return count or 0
-
-    def extract_attributes(self) -> int:
-        """Extract attributes specifically configured for fuzzy matching."""
-        str_type = self._dialect["string_type"]
-
-        # Note: Golden Record survivorship (ProfileBuilder) queries source tables directly.
-        # idr_work.entity_attributes is ONLY consumed by GraphStage.run_fuzzy_matching().
-        # If there are no active fuzzy rules, skip materializing millions of attribute rows!
-        has_fuzzy_rules = False
-        try:
-            if self.adapter.table_exists("idr_meta.fuzzy_rule"):
-                fuzzy_cnt = (
-                    self.adapter.query_one(
-                        "SELECT COUNT(*) FROM idr_meta.fuzzy_rule WHERE is_active = TRUE"
-                    )
-                    or 0
-                )
-                has_fuzzy_rules = fuzzy_cnt > 0
-        except Exception:
-            has_fuzzy_rules = False
-
-        if not has_fuzzy_rules:
-            self.adapter.execute(f"""
-                CREATE OR REPLACE TABLE idr_work.entity_attributes (
-                    entity_key {str_type},
-                    attribute_name {str_type},
-                    attribute_value {str_type}
-                )
-            """)
-            return 0
-
-        mappings = self.adapter.query("""
-            SELECT
-                eam.table_id, eam.attribute_name, eam.attribute_expr,
-                st.table_fqn, st.entity_key_expr
-            FROM idr_meta.entity_attribute_mapping eam
-            LEFT JOIN idr_meta.source_table st ON eam.table_id = st.table_id
-        """)
-
-        if not mappings:
-            return 0
-
-        union_parts = []
-        for m in mappings:
-            # Validate DB-sourced metadata before SQL interpolation
-            table_id = self._validate_metadata_value(
-                m["table_id"], "identifier", "entity_attribute_mapping.table_id"
-            )
-            attr_name = self._validate_metadata_value(
-                m["attribute_name"], "identifier", "entity_attribute_mapping.attribute_name"
-            )
-            expr = self._validate_metadata_value(
-                m["attribute_expr"], "expr", "entity_attribute_mapping.attribute_expr"
-            )
-
-            # Cast everything to string for generic processing
-            val_expr = f"CAST({expr} AS {str_type})"
-            source_fqn = (
-                self._validate_metadata_value(m["table_fqn"], "fqn", "source_table.table_fqn")
-                if m.get("table_fqn")
-                else self.get_source_fqn(table_id)
-            )
-            key_expr = (
-                self._validate_metadata_value(
-                    m["entity_key_expr"], "expr", "source_table.entity_key_expr"
-                )
-                if m.get("entity_key_expr")
-                else self.get_entity_key_expr(table_id)
-            )
-
-            union_parts.append(f"""
-                SELECT
-                    e.entity_key,
-                    '{attr_name}' AS attribute_name,
-                    {val_expr} AS attribute_value
-                FROM idr_work.entities_delta e
-                JOIN {source_fqn} src
-                    ON e.table_id = '{table_id}'
-                   AND e.entity_key = CONCAT('{table_id}', ':', CAST(({key_expr}) AS {str_type}))
-                WHERE {expr} IS NOT NULL
-            """)
-
-        if not union_parts:
-            return 0
-
-        union_sql = " UNION ALL ".join(union_parts)
-
-        self.adapter.execute(f"""
-            CREATE OR REPLACE TABLE idr_work.entity_attributes AS
-            {union_sql}
-        """)
-
-        return self.adapter.query_one("SELECT COUNT(*) FROM idr_work.entity_attributes") or 0
 
     def get_source_fqn(self, table_id: str) -> str:
         """Get fully qualified table name for a source (cached per stage instance)."""

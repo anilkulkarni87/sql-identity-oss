@@ -536,6 +536,14 @@ def list_rules() -> Dict[str, Any]:
 
 
 @mcp.tool()
+def list_external_edges() -> Dict[str, Any]:
+    """List configured external scored edge sources (Splink, Zingg, ML, embeddings)."""
+    from idr_core.external_edges import list_external_edge_sources
+
+    return {"external_edges": list_external_edge_sources(get_adapter())}
+
+
+@mcp.tool()
 def list_sources() -> Dict[str, Any]:
     """List configured source tables."""
     adapter = get_adapter()
@@ -603,7 +611,7 @@ def explain_cluster(
 ) -> Dict[str, Any]:
     """
     Generate a context-window-safe explanation for a resolved cluster:
-    cluster metadata (size, confidence_score, primary_reason, super_cluster_id),
+    cluster metadata (size, confidence_score, primary_reason),
     bounded member entities & edges with truncation metadata, and Golden Profile.
     """
     adapter = get_adapter()
@@ -946,7 +954,6 @@ def resolve_entity_360(identifier_value: str, identifier_type: str = None) -> Di
             "resolved_id": resolved_id,
             "cluster_size": cluster_size,
             "confidence_score": confidence_score,
-            "super_cluster_id": cluster_data.get("super_cluster_id", resolved_id),
             "golden_profile": golden_profile,
             "linked_accounts": linked_accounts,
             "known_identifiers": known_identifiers,
@@ -1475,7 +1482,7 @@ rules:
     canonicalize: EMAIL_STANDARD     # EMAIL_STANDARD | EMAIL_STRIP_PLUS | PHONE_DIGITS | PHONE_US_10 | LOWERCASE | UPPERCASE | ALPHANUMERIC_UPPER | custom {val} SQL
     max_group_size: 50               # Optional circuit breaker
 
-fuzzy_rules: []
+external_edges: []                   # Optional BYO Splink/ML scored pair sources
 
 survivorship:
   - attribute: first_name

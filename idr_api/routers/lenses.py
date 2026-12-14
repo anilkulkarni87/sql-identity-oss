@@ -210,7 +210,8 @@ def get_lens_cluster_detail(
         placeholders = ", ".join("?" for _ in entity_keys)
         edge_rows = adapter.query(
             f"""
-            SELECT left_entity_key, right_entity_key, identifier_type, identifier_value_norm
+            SELECT left_entity_key, right_entity_key, identifier_type, identifier_value_norm,
+                   COALESCE(edge_score, 1.0) AS edge_score
             FROM idr_out.identity_edges_current
             WHERE left_entity_key IN ({placeholders})
               AND right_entity_key IN ({placeholders})
@@ -226,6 +227,7 @@ def get_lens_cluster_detail(
                     identifier_type=er["identifier_type"],
                     identifier_value=er.get("identifier_value_norm") or "",
                     rule_id=er.get("identifier_type") or "",
+                    score=float(er.get("edge_score")) if er.get("edge_score") is not None else 1.0,
                 )
             )
 

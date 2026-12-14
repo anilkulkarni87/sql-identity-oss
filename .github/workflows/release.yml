@@ -16,6 +16,11 @@ on:
         required: false
         default: false
         type: boolean
+      create_github_release:
+        description: "Create GitHub Release with wheel/sdist"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -88,6 +93,38 @@ jobs:
         with:
           name: python-dist
           path: dist/*
+
+  github-release:
+    name: Publish GitHub Release
+    needs: python-dist
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_github_release)
+    steps:
+      - name: Download dist artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist
+
+      - name: Publish wheel & sdist to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sha256sum dist/*.whl dist/*.tar.gz > dist/SHA256SUMS.txt
+          WHEEL=$(basename dist/*.whl)
+          VER=$(echo "${WHEEL}" | cut -d- -f2)
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="v${VER}"
+          fi
+          NOTES=$(printf 'Install pre-built wheel (includes bundled Web UI):\n```bash\npip install "sql-identity-resolution[duckdb,api,mcp] @ https://github.com/%s/releases/download/%s/%s"\n```\n' "${GITHUB_REPOSITORY}" "${TAG}" "${WHEEL}")
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${TAG}" dist/* --repo "${GITHUB_REPOSITORY}" --title "${TAG}" --notes "${NOTES}"
+          fi
 
   publish-pypi:
     name: Publish to PyPI

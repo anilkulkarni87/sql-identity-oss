@@ -64,15 +64,6 @@ export default function AIConfigPolicy({ context, tables, onChange, showBasics =
                                 <option value="exclude">Exclude</option>
                             </select>
                         </label>
-                        <label className="inline-flex items-center gap-1.5 text-ink-secondary cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={context.fuzzy}
-                                onChange={e => onChange({ ...context, fuzzy: e.target.checked })}
-                                className="rounded border-line-strong text-accent"
-                            />
-                            Allow fuzzy rules
-                        </label>
                     </div>
                 )}
 

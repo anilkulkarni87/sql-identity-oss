@@ -1,14 +1,14 @@
 """
 Graph processing stage for IDR pipeline.
 
-Handles edge building, label propagation (deterministic connected components),
-and fuzzy matching (probabilistic post-processing).
+Handles deterministic + external scored edge building, label propagation,
+and policy-scoped Multi-Lens graph views.
 """
 
-import re
 from typing import Dict
 
 from ..exceptions import GraphNotConverged
+from ..external_edges import count_active_external_sources, ingest_external_edges
 from .base import BaseStage, StageContext
 
 
@@ -73,6 +73,18 @@ class GraphStage(BaseStage):
             if ov_cnt == 0:
                 return
 
+            # 0. ISOLATE: strip external edges touching isolated entities
+            self.adapter.execute("""
+                DELETE FROM idr_work.edges_new
+                WHERE left_entity_key IN (
+                    SELECT entity_key_a FROM idr_meta.identity_override
+                    WHERE is_active = TRUE AND UPPER(override_type) = 'ISOLATE'
+                ) OR right_entity_key IN (
+                    SELECT entity_key_a FROM idr_meta.identity_override
+                    WHERE is_active = TRUE AND UPPER(override_type) = 'ISOLATE'
+                )
+            """)
+
             # 1. DO_NOT_LINK: remove direct edges and shared-anchor edges between blocked pairs
             dnl_rows = self.adapter.query("""
                 SELECT entity_key_a, entity_key_b
@@ -129,9 +141,10 @@ class GraphStage(BaseStage):
                 if a == b:
                     continue
                 left_k, right_k = (a, b) if a > b else (b, a)
+                float_type = self._dialect.get("float_type", "DOUBLE")
                 self.adapter.execute(f"""
-                    INSERT INTO idr_work.edges_new (left_entity_key, right_entity_key, identifier_type, identifier_value_norm)
-                    SELECT '{left_k}', '{right_k}', 'MANUAL_OVERRIDE', 'FORCE_LINK'
+                    INSERT INTO idr_work.edges_new (left_entity_key, right_entity_key, identifier_type, identifier_value_norm, edge_score)
+                    SELECT '{left_k}', '{right_k}', 'MANUAL_OVERRIDE', 'FORCE_LINK', CAST(1.0 AS {float_type})
                     WHERE NOT EXISTS (
                         SELECT 1 FROM idr_work.edges_new
                         WHERE left_entity_key = '{left_k}' AND right_entity_key = '{right_k}'
@@ -172,6 +185,7 @@ class GraphStage(BaseStage):
             else ""
         )
         multi_kind = self._has_multiple_entity_kinds()
+        float_type = self._dialect.get("float_type", "DOUBLE")
         if multi_kind:
             src_prefix_expr = (
                 "SPLIT(i.entity_key, ':')[SAFE_OFFSET(0)]"
@@ -218,7 +232,8 @@ class GraphStage(BaseStage):
                     i.entity_key AS left_entity_key,
                     g.anchor_key AS right_entity_key,
                     i.identifier_type,
-                    i.identifier_value_norm
+                    i.identifier_value_norm,
+                    CAST(1.0 AS {float_type}) AS edge_score
                 FROM dedup_identifiers i
                 JOIN valid_groups g
                     ON i.entity_kind = g.entity_kind
@@ -263,13 +278,22 @@ class GraphStage(BaseStage):
                     i.entity_key AS left_entity_key,
                     g.anchor_key AS right_entity_key,
                     i.identifier_type,
-                    i.identifier_value_norm
+                    i.identifier_value_norm,
+                    CAST(1.0 AS {float_type}) AS edge_score
                 FROM dedup_identifiers i
                 JOIN valid_groups g
                     ON i.identifier_type = g.identifier_type
                     AND i.identifier_value_norm = g.identifier_value_norm
                 WHERE i.entity_key != g.anchor_key
             """)
+
+        if self.config and self.config.strict:
+            if count_active_external_sources(self.adapter) > 0:
+                self._warnings.append(
+                    "External edge sources skipped (--strict deterministic mode)"
+                )
+        else:
+            ingest_external_edges(self, self.run_mode)
 
         self._apply_post_edge_overrides()
 
@@ -320,7 +344,24 @@ class GraphStage(BaseStage):
                 else:
                     fallback_rule_expr = "'exact_' || e.identifier_type"
 
-                float_type = self._dialect.get("float_type", "DOUBLE")
+                has_ext_meta = bool(self.adapter.table_exists("idr_meta.external_edge_source"))
+                ext_join_sql = (
+                    """
+                    LEFT JOIN (
+                        SELECT UPPER(edge_type) AS edge_type_upper, MIN(edge_source_id) AS edge_source_id
+                        FROM idr_meta.external_edge_source
+                        WHERE is_active = TRUE
+                        GROUP BY UPPER(edge_type)
+                    ) es ON UPPER(e.identifier_type) = es.edge_type_upper
+                    """
+                    if has_ext_meta
+                    else ""
+                )
+                rule_id_select = (
+                    f"COALESCE(es.edge_source_id, r.rule_id, {fallback_rule_expr}) as rule_id,"
+                    if has_ext_meta
+                    else f"COALESCE(r.rule_id, {fallback_rule_expr}) as rule_id,"
+                )
                 self.adapter.execute(f"""
                     INSERT INTO idr_out.edge_evidence
                     (run_id, entity_key_a, entity_key_b, rule_id, identifier_type,
@@ -329,10 +370,10 @@ class GraphStage(BaseStage):
                         '{self.run_id}' as run_id,
                         e.left_entity_key as entity_key_a,
                         e.right_entity_key as entity_key_b,
-                        COALESCE(r.rule_id, {fallback_rule_expr}) as rule_id,
+                        {rule_id_select}
                         e.identifier_type,
                         e.identifier_value_norm as match_value,
-                        CAST(1.0 AS {float_type}) as score,
+                        COALESCE(e.edge_score, CAST(1.0 AS {float_type})) as score,
                         {self._dialect["current_timestamp"]} as created_at
                     FROM idr_work.edges_new e
                     LEFT JOIN (
@@ -341,6 +382,7 @@ class GraphStage(BaseStage):
                         WHERE is_active = TRUE
                         GROUP BY identifier_type
                     ) r ON LOWER(e.identifier_type) = LOWER(r.identifier_type)
+                    {ext_join_sql}
                 """)
             except Exception as e:
                 self._warnings.append(f"Edge evidence generation failed: {e}")
@@ -842,349 +884,6 @@ class GraphStage(BaseStage):
             self.logger.error(f"Failed to stabilize resolved_ids: {e}")
             raise RuntimeError(f"Failed to stabilize resolved_ids: {e}") from e
 
-    def run_fuzzy_matching(self, max_iters: int) -> int:
-        """
-        Run fuzzy matching on clusters (Post-Processing).
-
-        Refactored for robustness:
-        - Strict attribute parsing uses regex tokens (no substring errors)
-        - Safe attribute aliasing (e.g. attr_1) prevents keyword collisions
-        - Deterministic pairing via MD5 hash comparison
-        - Mandatory <a>/<b> placeholders in score expressions
-        """
-        rules = self.adapter.query(
-            "SELECT * FROM idr_meta.fuzzy_rule WHERE is_active = TRUE ORDER BY priority"
-        )
-
-        # Dialect helpers
-        dialect = self.adapter.dialect
-        string_type = self._dialect["string_type"]
-        float_type = "FLOAT64" if dialect == "bigquery" else "DOUBLE"
-        md5_func = self._dialect["md5"]
-
-        # Ensure output table exists even if no rules
-        self.adapter.execute(
-            f"CREATE OR REPLACE TABLE idr_work.fuzzy_results (resolved_id {string_type}, super_cluster_id {string_type})"
-        )
-
-        if not rules:
-            return 0
-
-        # Validate all fuzzy rule metadata before SQL interpolation
-        for rule in rules:
-            rule_id = rule.get("rule_id", "unknown")
-            self._validate_metadata_value(rule_id, "identifier", "fuzzy_rule.rule_id")
-            self._validate_metadata_value(
-                rule["blocking_key_expr"], "expr", f"fuzzy_rule[{rule_id}].blocking_key_expr"
-            )
-            self._validate_metadata_value(
-                rule["score_expr"], "expr", f"fuzzy_rule[{rule_id}].score_expr"
-            )
-            self._validate_metadata_value(
-                rule["threshold"], "float", f"fuzzy_rule[{rule_id}].threshold"
-            )
-
-        # 0. Get known attributes (include both mapped attributes and mapped identifier types)
-        known_attrs = set(
-            row["attribute_name"].lower()
-            for row in self.adapter.query(
-                "SELECT DISTINCT attribute_name FROM idr_meta.entity_attribute_mapping"
-            )
-        )
-        try:
-            known_ids = set(
-                row["identifier_type"].lower()
-                for row in self.adapter.query(
-                    "SELECT DISTINCT identifier_type FROM idr_meta.identifier_mapping"
-                )
-            )
-            known_attrs |= known_ids
-        except Exception:
-            pass
-
-        # 1. Prepare Cluster Attributes (All distinct values per cluster from attributes + identifiers)
-        has_attrs = True
-        has_ids = False
-        try:
-            has_attrs = bool(self.adapter.table_exists("idr_work.entity_attributes"))
-            has_ids = bool(self.adapter.table_exists("idr_work.identifiers_all"))
-        except Exception:
-            pass
-
-        attr_parts = []
-        if has_attrs:
-            attr_parts.append("""
-                SELECT DISTINCT
-                    l.label AS resolved_id,
-                    LOWER(a.attribute_name) as attribute_name,
-                    a.attribute_value
-                FROM idr_work.lp_labels l
-                JOIN idr_work.entity_attributes a ON l.entity_key = a.entity_key
-            """)
-        if has_ids:
-            attr_parts.append("""
-                SELECT DISTINCT
-                    l.label AS resolved_id,
-                    LOWER(i.identifier_type) as attribute_name,
-                    i.identifier_value_norm as attribute_value
-                FROM idr_work.lp_labels l
-                JOIN idr_work.identifiers_all i ON l.entity_key = i.entity_key
-            """)
-
-        if attr_parts:
-            self.adapter.execute(f"""
-                CREATE OR REPLACE TABLE idr_work.cluster_attributes AS
-                {" UNION DISTINCT ".join(attr_parts)}
-            """)
-        else:
-            self.adapter.execute(f"""
-                CREATE OR REPLACE TABLE idr_work.cluster_attributes (
-                    resolved_id {string_type},
-                    attribute_name {string_type},
-                    attribute_value {string_type}
-                )
-            """)
-
-        # Initialize edges table
-        self.adapter.execute(
-            f"CREATE OR REPLACE TABLE idr_work.fuzzy_edges (left_id {string_type}, right_id {string_type}, score {float_type})"
-        )
-
-        multi_kind_fuzzy = self._has_multiple_entity_kinds()
-        if multi_kind_fuzzy:
-            lbl_prefix_expr = (
-                "SPLIT(l.entity_key, ':')[SAFE_OFFSET(0)]"
-                if self.adapter.dialect == "bigquery"
-                else "SPLIT_PART(l.entity_key, ':', 1)"
-            )
-            self.adapter.execute(f"""
-                CREATE OR REPLACE TABLE idr_work.cluster_entity_kinds AS
-                SELECT
-                    l.label AS resolved_id,
-                    MIN(LOWER(COALESCE(NULLIF(TRIM(st.entity_kind), ''), 'person'))) AS entity_kind
-                FROM idr_work.lp_labels l
-                LEFT JOIN idr_meta.source_table st
-                    ON st.table_id = {lbl_prefix_expr}
-                GROUP BY l.label
-            """)
-
-        for rule in rules:
-            rule_id = rule.get("rule_id", "unknown")
-            blocking_expr = rule["blocking_key_expr"]
-            score_expr = rule["score_expr"]
-            threshold = rule["threshold"]
-
-            # --- Validations ---
-            if "<a>" in blocking_expr or "<b>" in blocking_expr:
-                self._warnings.append(
-                    f"Rule {rule_id}: Blocking expression must not use <a>/<b> placeholders. It acts on single entities. Skipping."
-                )
-                continue
-
-            if "<a>." not in score_expr or "<b>." not in score_expr:
-                self._warnings.append(
-                    f"Rule {rule_id}: Score expression must use '<a>.<attr>' and '<b>.<attr>' syntax. Skipping."
-                )
-                continue
-
-            # --- Robust Parsing ---
-            # Extract all identifiers using regex
-            tokens = set(re.findall(r"[a-zA-Z_]\w*", f"{blocking_expr} {score_expr}"))
-            # Normalize tokens to lowercase for matching
-            tokens_lower = {t.lower() for t in tokens}
-
-            # Identify referenced attributes
-            referenced_attrs = sorted(list(known_attrs & tokens_lower))
-
-            if not referenced_attrs:
-                self._warnings.append(
-                    f"Rule {rule_id}: No known attributes found in expressions. Skipping."
-                )
-                continue
-
-            # --- Safe Aliasing ---
-            # Map attribute_name -> safe_alias (attr_0, attr_1...)
-            attr_map = {name: f"attr_{i}" for i, name in enumerate(referenced_attrs)}
-
-            # Rewrite expressions with safe aliases
-            def replace_with_alias(text: str, amap: Dict[str, str]) -> str:
-                # Iterate by length desc
-                sorted_keys = sorted(amap.keys(), key=len, reverse=True)
-                for name in sorted_keys:
-                    # Case insensitive replacement of whole words
-                    pattern = re.compile(r"\b" + re.escape(name) + r"\b", re.IGNORECASE)
-                    text = pattern.sub(amap[name], text)
-                return text
-
-            blocking_expr_safe = replace_with_alias(blocking_expr, attr_map)
-            score_expr_safe = replace_with_alias(score_expr, attr_map)
-
-            # Replace placeholders
-            score_expr_final = score_expr_safe.replace("<a>", "a").replace("<b>", "b")
-
-            # --- Rule-Scoped Profile ---
-            # Dynamic pivot with safe aliases
-            pivot_cols = ",\n                ".join(
-                [
-                    f"MAX(CASE WHEN attribute_name = '{name}' THEN attribute_value END) AS {alias}"
-                    for name, alias in attr_map.items()
-                ]
-            )
-
-            # Explicit column list for SELECT to avoid duplicates with *
-            # resolved_id + aliases
-            select_cols = ", ".join(["resolved_id"] + list(attr_map.values()))
-
-            profile_table = (
-                f"idr_work.fuzzy_profile_rule_{rule_id}"
-                if str(rule_id).isalnum()
-                else "idr_work.fuzzy_profile_temp"
-            )
-
-            self.adapter.execute(f"""
-                CREATE OR REPLACE TABLE {profile_table} AS
-                SELECT
-                    resolved_id,
-                    {pivot_cols}
-                FROM idr_work.cluster_attributes
-                WHERE attribute_name IN ('{"', '".join(referenced_attrs)}')
-                GROUP BY resolved_id
-            """)
-
-            max_block_size = 10000
-
-            # --- Deterministic Pairing ---
-            id_compare = f"{md5_func('a.resolved_id')} < {md5_func('b.resolved_id')}"
-
-            self.logger.info(
-                f"   ► Processing Rule {rule_id}...",
-                extra={"run_id": self.run_id, "stage": "fuzzy_matching", "rule_id": rule_id},
-            )
-
-            kind_join_sql = (
-                """
-                JOIN idr_work.cluster_entity_kinds ka ON ka.resolved_id = a.resolved_id
-                JOIN idr_work.cluster_entity_kinds kb ON kb.resolved_id = b.resolved_id AND ka.entity_kind = kb.entity_kind
-                """
-                if multi_kind_fuzzy
-                else ""
-            )
-
-            self.adapter.execute(f"""
-                INSERT INTO idr_work.fuzzy_edges (left_id, right_id, score)
-                WITH profile_with_bk AS (
-                    SELECT
-                        {select_cols},
-                        {blocking_expr_safe} AS bk
-                    FROM {profile_table}
-                    WHERE {blocking_expr_safe} IS NOT NULL
-                ),
-                block_sizes AS (
-                    SELECT bk, COUNT(*) as cnt
-                    FROM profile_with_bk
-                    GROUP BY bk
-                ),
-                valid_blocks AS (
-                    SELECT bk FROM block_sizes WHERE cnt <= {max_block_size}
-                ),
-                scored_pairs AS (
-                    SELECT
-                        a.resolved_id AS left_id,
-                        b.resolved_id AS right_id,
-                        {score_expr_final} AS score
-                    FROM profile_with_bk a
-                    JOIN profile_with_bk b ON a.bk = b.bk AND {id_compare}
-                    JOIN valid_blocks vb ON a.bk = vb.bk
-                    {kind_join_sql}
-                )
-                SELECT left_id, right_id, score
-                FROM scored_pairs
-                WHERE score >= {threshold}
-            """)
-
-            self.adapter.execute(f"DROP TABLE {profile_table}")
-
-        # 3. Label Propagation for Super Clusters
-        fuzzy_edge_cnt = self.adapter.query_one("SELECT COUNT(*) FROM idr_work.fuzzy_edges") or 0
-        if fuzzy_edge_cnt == 0:
-            self.adapter.execute("""
-                CREATE OR REPLACE TABLE idr_work.fuzzy_results AS
-                SELECT DISTINCT resolved_id, resolved_id AS super_cluster_id
-                FROM idr_work.cluster_attributes
-            """)
-            count = self.adapter.query_one(
-                "SELECT COUNT(DISTINCT super_cluster_id) FROM idr_work.fuzzy_results"
-            )
-            return count or 0
-
-        # Initialize labels only for connected clusters in fuzzy_edges
-        self.adapter.execute("""
-            CREATE OR REPLACE TABLE idr_work.lp_fuzzy_labels AS
-            SELECT DISTINCT left_id AS entity_key, left_id AS label FROM idr_work.fuzzy_edges
-            UNION DISTINCT
-            SELECT DISTINCT right_id AS entity_key, right_id AS label FROM idr_work.fuzzy_edges
-        """)
-
-        for i in range(max_iters):
-            self.adapter.execute("""
-                CREATE OR REPLACE TABLE idr_work.lp_fuzzy_labels_new AS
-                WITH candidate_labels AS (
-                    SELECT l.entity_key, l.label AS candidate_label
-                    FROM idr_work.lp_fuzzy_labels l
-                    UNION ALL
-                    SELECT e.left_id AS entity_key, l2.label AS candidate_label
-                    FROM idr_work.fuzzy_edges e
-                    JOIN idr_work.lp_fuzzy_labels l2 ON e.right_id = l2.entity_key
-                    UNION ALL
-                    SELECT e.right_id AS entity_key, l2.label AS candidate_label
-                    FROM idr_work.fuzzy_edges e
-                    JOIN idr_work.lp_fuzzy_labels l2 ON e.left_id = l2.entity_key
-                )
-                SELECT entity_key, MIN(candidate_label) AS label
-                FROM candidate_labels
-                GROUP BY entity_key
-            """)
-
-            changes = (
-                self.adapter.query_one("""
-                SELECT COUNT(*) FROM idr_work.lp_fuzzy_labels prev
-                JOIN idr_work.lp_fuzzy_labels_new curr ON prev.entity_key = curr.entity_key
-                WHERE prev.label != curr.label
-            """)
-                or 0
-            )
-
-            self._swap_tables("idr_work.lp_fuzzy_labels", "idr_work.lp_fuzzy_labels_new")
-
-            if changes == 0:
-                break
-
-        self._require_convergence(
-            "idr_work.fuzzy_edges", "idr_work.lp_fuzzy_labels", "left_id", "right_id", "fuzzy"
-        )
-
-        # Re-attach clusters with no fuzzy links
-        self.adapter.execute("""
-            INSERT INTO idr_work.lp_fuzzy_labels (entity_key, label)
-            SELECT DISTINCT ca.resolved_id AS entity_key, ca.resolved_id AS label
-            FROM idr_work.cluster_attributes ca
-            WHERE NOT EXISTS (
-                SELECT 1 FROM idr_work.lp_fuzzy_labels l WHERE l.entity_key = ca.resolved_id
-            )
-        """)
-
-        # 4. Finalize
-        self.adapter.execute("""
-            CREATE OR REPLACE TABLE idr_work.fuzzy_results AS
-            SELECT entity_key as resolved_id, label as super_cluster_id
-            FROM idr_work.lp_fuzzy_labels
-        """)
-
-        count = self.adapter.query_one(
-            "SELECT COUNT(DISTINCT super_cluster_id) FROM idr_work.fuzzy_results"
-        )
-        return count or 0
-
     @staticmethod
     def _glob_to_sql_like(pattern: str) -> str:
         safe = str(pattern).strip().replace("'", "''")
@@ -1240,6 +939,14 @@ class GraphStage(BaseStage):
         if exclude_types:
             ex_list = ", ".join(f"'{t}'" for t in exclude_types)
             type_preds.append(f"UPPER(e.identifier_type) NOT IN ({ex_list})")
+        raw_min_score = lens_def.get("min_edge_score")
+        if raw_min_score is not None and raw_min_score != "":
+            safe_ms = self._validate_metadata_value(
+                raw_min_score, "float", "lens.min_edge_score"
+            )
+            type_preds.append(
+                f"(COALESCE(e.edge_score, 1.0) >= {safe_ms} OR UPPER(e.identifier_type) = 'MANUAL_OVERRIDE')"
+            )
         edge_type_pred = " AND ".join(type_preds)
 
         existing_edges_sql = ""

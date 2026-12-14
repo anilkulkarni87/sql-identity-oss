@@ -5,7 +5,7 @@ description: Headless warehouse-native identity resolution, Golden Layer v2, Zer
 
 # SQL Identity Resolution (`idr`) — 4-Platform Operator Skill
 
-Drive end-to-end deterministic + fuzzy identity resolution across **DuckDB, Snowflake, BigQuery, and Databricks** strictly through `idr` CLI commands (or `idr mcp`) on tables the user has already loaded.
+Drive end-to-end deterministic identity resolution (+ optional `external_edges` from Splink/Zingg/ML pair tables) across **DuckDB, Snowflake, BigQuery, and Databricks** strictly through `idr` CLI commands (or `idr mcp`) on tables the user has already loaded.
 
 ---
 
@@ -203,8 +203,9 @@ idr exclusions list <CONN> --json
 idr overrides add <CONN> --type DO_NOT_LINK --entity-a "crm:C1" --entity-b "crm:C2" --reason "Distinct individuals" --json
 idr overrides list <CONN> --json
 
-# 3. Create an alternative identity view (lens), re-run, and compare cluster boundaries
-idr lenses create email_only <CONN> --include EMAIL --json
+# 3. Optional: ingest BYO scored pair tables (Splink / Zingg / ML) & slice with Lenses
+idr external-edges add ml_pairs <CONN> --table ml.scored_pairs --left-key id_l --right-key id_r --min-score 0.85 --json
+idr lenses create email_only <CONN> --include EMAIL [--min-edge-score 0.90] --json
 idr run <CONN> --mode FULL --activation-delta --emit-profile-provenance --emit-profile-quality --json
 idr lenses diff default email_only <CONN> --json
 ```

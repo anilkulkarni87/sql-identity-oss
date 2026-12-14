@@ -136,7 +136,7 @@ def test_lenses_config_roundtrip_and_snapshot(tmp_path) -> None:
             "rules_json": json.dumps(
                 {
                     "rules": cfg["rules"],
-                    "fuzzy_rules": [],
+                    "external_edges": [],
                     "exclusions": [],
                     "overrides": [],
                     "use_default_exclusions": False,

@@ -28,7 +28,8 @@ export interface GraphEdgeData {
     identifier_type: string
     identifier_value: string
     rule_id?: string
-    isFuzzy?: boolean
+    isExternal?: boolean
+    score?: number | null
 }
 
 export interface IdentityGraphProps {
@@ -97,12 +98,14 @@ export default function IdentityGraph({
                 id: e.id,
                 source: e.source,
                 target: e.target,
-                label: e.label,
+                label: e.score !== undefined && e.score !== null && e.score < 1.0
+                    ? `${e.label} (${e.score.toFixed(2)})`
+                    : e.label,
                 identifier_type: e.identifier_type,
                 identifier_value: e.identifier_value,
                 rule_id: e.rule_id || 'EXACT',
             },
-            classes: e.isFuzzy ? 'fuzzy' : 'exact',
+            classes: e.isExternal ? 'external' : 'exact',
         }))
 
         return {
@@ -118,7 +121,7 @@ export default function IdentityGraph({
         const edgeColor = isDark ? '#475569' : '#94a3b8'
         const edgeText = isDark ? '#94a3b8' : '#475569'
         const edgeHighlight = isDark ? '#60a5fa' : '#1d4ed8'
-        const fuzzyColor = isDark ? '#fbbf24' : '#d97706'
+        const externalColor = isDark ? '#fbbf24' : '#d97706'
         const selectRing = isDark ? '#f8fafc' : '#0f172a'
 
         return [
@@ -211,11 +214,11 @@ export default function IdentityGraph({
                 },
             },
             {
-                selector: 'edge.fuzzy',
+                selector: 'edge.external',
                 style: {
                     'line-style': 'dashed',
                     'line-dash-pattern': [5, 3],
-                    'line-color': fuzzyColor,
+                    'line-color': externalColor,
                 },
             },
             {
@@ -475,11 +478,11 @@ export default function IdentityGraph({
                 <div className="absolute bottom-2.5 right-2.5 z-10 flex items-center gap-3 px-2.5 py-1 rounded bg-surface/95 border border-line text-[11px] text-ink-muted pointer-events-none">
                     <span className="inline-flex items-center gap-1.5">
                         <span className="w-4 h-0.5 bg-ink-subtle inline-block" />
-                        Exact
+                        Deterministic
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                         <span className="w-4 border-t border-dashed border-status-warning inline-block" />
-                        Fuzzy
+                        External (ML)
                     </span>
                 </div>
 

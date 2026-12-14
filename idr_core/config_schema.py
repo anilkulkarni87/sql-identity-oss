@@ -7,7 +7,6 @@ Serves as the single source of truth for:
   Gemini `responseSchema`, Anthropic `tool_use`)
 - Strict validation & normalization before `config_to_sql()`
 - Explainability & human-review metadata (`confidence`, `needs_review`, `evidence`, `risks`)
-- Safe declarative fuzzy-rule template expansion (shielding LLMs from raw dialect SQL)
 """
 
 from __future__ import annotations
@@ -18,71 +17,6 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 ConfidenceLevel = Literal["high", "medium", "low"]
 GenerationMode = Literal["ai_validated", "ai_repaired", "deterministic_fallback"]
-
-
-# =============================================================================
-# Safe Fuzzy Rule Template Registry (future-proof for Fuzzy v2 evolution)
-# =============================================================================
-
-FUZZY_TEMPLATE_NAMES = (
-    "NAME_SOUNDEX_JW",
-    "NAME_FIRST_LAST_JW",
-    "EMAIL_LOCAL_LEVENSHTEIN",
-)
-
-
-def expand_fuzzy_template(
-    template: str,
-    rule_id: str,
-    name: str,
-    columns: List[str],
-    threshold: float = 0.85,
-    priority: int = 100,
-) -> Dict[str, Any]:
-    """
-    Deterministically expand a declarative fuzzy-rule template into dialect-safe
-    `blocking_key` and `score_expr` compatible with `config_to_sql()`.
-    """
-    tmpl = (template or "").strip().upper()
-    cols = [c.strip() for c in columns if c and c.strip()]
-
-    if tmpl not in FUZZY_TEMPLATE_NAMES:
-        raise ValueError(f"Unknown fuzzy template '{template}'")
-    from .config import validate_identifier
-    for col in cols:
-        validate_identifier(col, "fuzzy template attribute")
-    if not cols:
-        raise ValueError("Fuzzy templates require mapped attributes")
-    selected = cols[:2] if tmpl in ("NAME_SOUNDEX_JW", "NAME_FIRST_LAST_JW") else cols[:1]
-    # Keep the legacy template names as API aliases. Prefix blocking is portable
-    # across all supported warehouses and avoids deploying a phonetic UDF.
-    blocking = f"SUBSTR(LOWER(TRIM({selected[-1]})), 1, 2)"
-    def ratio(col, distance):
-        a, b = f"<a>.{col}", f"<b>.{col}"
-        return f"(1.0 - (1.0 * {distance}({a}, {b}) / GREATEST(LENGTH({a}), LENGTH({b}), 1)))"
-    if tmpl == "EMAIL_LOCAL_LEVENSHTEIN":
-        score_expr = {
-            "default": ratio(selected[0], "LEVENSHTEIN"),
-            "bigquery": ratio(selected[0], "EDIT_DISTANCE"),
-            "snowflake": ratio(selected[0], "EDITDISTANCE"),
-            "databricks": ratio(selected[0], "LEVENSHTEIN"),
-        }
-    else:
-        score_expr = {
-            "default": "(" + " + ".join(f"jaro_winkler_similarity(<a>.{col}, <b>.{col})" for col in selected) + f") / {len(selected)}.0",
-            "snowflake": "(" + " + ".join(f"JAROWINKLER_SIMILARITY(<a>.{col}, <b>.{col}) / 100.0" for col in selected) + f") / {len(selected)}.0",
-            "bigquery": "(" + " + ".join(ratio(col, "EDIT_DISTANCE") for col in selected) + f") / {len(selected)}.0",
-            "databricks": "(" + " + ".join(ratio(col, "LEVENSHTEIN") for col in selected) + f") / {len(selected)}.0",
-        }
-
-    return {
-        "id": rule_id,
-        "name": name or rule_id,
-        "blocking_key": blocking,
-        "score_expr": score_expr,
-        "threshold": round(min(max(float(threshold), 0.5), 0.99), 2),
-        "priority": int(priority),
-    }
 
 
 # =============================================================================
@@ -186,41 +120,31 @@ class ExactRuleSpec(BaseModel):
         return []
 
 
-class FuzzyRuleTemplateSelection(BaseModel):
-    """Safe declarative fuzzy-rule selection emitted by the LLM and compiled deterministically."""
+class ExternalEdgeSourceSpec(BaseModel):
+    """External scored pair table ingested as governed IDR edges (e.g., Splink, Zingg, ML)."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
-    id: str = Field(..., description="Unique fuzzy rule ID (e.g., fuzzy_name).")
-    name: str = Field(..., description="Human-readable fuzzy rule name.")
-    template: Literal["NAME_SOUNDEX_JW", "NAME_FIRST_LAST_JW", "EMAIL_LOCAL_LEVENSHTEIN"] = Field(
-        ..., description="Safe built-in fuzzy template."
+    id: str = Field(..., validation_alias=AliasChoices("id", "edge_source_id"))
+    table: str = Field(..., validation_alias=AliasChoices("table", "table_fqn"))
+    edge_type: str = Field(default="EXT_ML")
+    left_entity_key: str = Field(
+        ..., validation_alias=AliasChoices("left_entity_key", "left_entity_key_expr")
     )
-    columns: List[str] = Field(
-        default_factory=list,
-        description="Mapped attribute names used by the template (e.g., ['first_name', 'last_name']).",
+    right_entity_key: str = Field(
+        ..., validation_alias=AliasChoices("right_entity_key", "right_entity_key_expr")
     )
-    threshold: float = Field(default=0.85, ge=0.5, le=0.99)
-    priority: int = Field(default=100, ge=1, le=1000)
-
-    @field_validator("threshold", mode="before")
-    @classmethod
-    def _clamp_threshold(cls, v: Any) -> float:
-        try:
-            fv = float(v)
-            if fv < 0.5 or fv > 0.99:
-                return 0.85
-            return round(fv, 2)
-        except Exception:
-            return 0.85
-
-    @field_validator("priority", mode="before")
-    @classmethod
-    def _clamp_fuzzy_priority(cls, v: Any) -> int:
-        try:
-            return min(max(int(float(v)), 1), 1000)
-        except Exception:
-            return 100
+    left_source: Optional[str] = Field(
+        default=None, validation_alias=AliasChoices("left_source", "left_source_id_expr")
+    )
+    right_source: Optional[str] = Field(
+        default=None, validation_alias=AliasChoices("right_source", "right_source_id_expr")
+    )
+    score_expr: Optional[str] = Field(default=None)
+    min_score: float = Field(default=0.85, ge=0.0, le=1.0)
+    max_degree: int = Field(default=25, ge=1, le=100000)
+    match_reason_expr: Optional[str] = Field(default=None)
+    is_active: bool = Field(default=True)
 
 
 class SurvivorshipSpec(BaseModel):
@@ -263,6 +187,18 @@ class LensSpec(BaseModel):
     exclude_types: List[str] = Field(default_factory=list)
     source_filter: List[str] = Field(default_factory=list)
     max_group_size: Optional[int] = Field(default=None, ge=2, le=100000)
+    min_edge_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+
+    @field_validator("min_edge_score", mode="before")
+    @classmethod
+    def _clamp_lens_min_edge_score(cls, v: Any) -> Optional[float]:
+        if v is None or v == "":
+            return None
+        try:
+            fv = float(v)
+            return min(max(fv, 0.0), 1.0)
+        except Exception:
+            return None
 
     @field_validator("max_group_size", mode="before")
     @classmethod
@@ -286,7 +222,7 @@ class IDRConfigSpec(BaseModel):
     use_default_exclusions: bool = True
     sources: List[SourceSpec] = Field(default_factory=list)
     rules: List[ExactRuleSpec] = Field(default_factory=list)
-    fuzzy_rules: List[Dict[str, Any]] = Field(default_factory=list)
+    external_edges: List[ExternalEdgeSourceSpec] = Field(default_factory=list)
     survivorship: List[SurvivorshipSpec] = Field(default_factory=list)
     exclusions: List[ExclusionSpec] = Field(default_factory=list)
     lenses: List[LensSpec] = Field(default_factory=list)
@@ -357,8 +293,24 @@ class IDRConfigSpec(BaseModel):
             "rules": rules_out,
             "survivorship": survivorship_out,
         }
-        if self.fuzzy_rules:
-            out["fuzzy_rules"] = self.fuzzy_rules
+        if self.external_edges:
+            out["external_edges"] = [
+                {
+                    "id": e.id,
+                    "table": e.table,
+                    "edge_type": e.edge_type,
+                    "left_entity_key": e.left_entity_key,
+                    "right_entity_key": e.right_entity_key,
+                    **({"left_source": e.left_source} if e.left_source else {}),
+                    **({"right_source": e.right_source} if e.right_source else {}),
+                    **({"score_expr": e.score_expr} if e.score_expr else {}),
+                    "min_score": e.min_score,
+                    "max_degree": e.max_degree,
+                    **({"match_reason_expr": e.match_reason_expr} if e.match_reason_expr else {}),
+                    "is_active": e.is_active,
+                }
+                for e in self.external_edges
+            ]
         if self.exclusions:
             out["exclusions"] = [
                 {
@@ -377,6 +329,11 @@ class IDRConfigSpec(BaseModel):
                     "exclude_types": ln.exclude_types,
                     "source_filter": ln.source_filter,
                     **({"max_group_size": ln.max_group_size} if ln.max_group_size else {}),
+                    **(
+                        {"min_edge_score": ln.min_edge_score}
+                        if ln.min_edge_score is not None
+                        else {}
+                    ),
                 }
                 for ln in self.lenses
             ]
@@ -479,13 +436,12 @@ class PassBLensItem(BaseModel):
 
 
 class PassBRuleOutput(BaseModel):
-    """Structured output for Pass B (global rules, fuzzy templates, survivorship & lenses)."""
+    """Structured output for Pass B (global rules, survivorship & lenses)."""
 
     model_config = ConfigDict(extra="ignore")
 
     use_default_exclusions: bool = True
     rules: List[PassBRuleItem] = Field(default_factory=list)
-    fuzzy_templates: List[FuzzyRuleTemplateSelection] = Field(default_factory=list)
     survivorship: List[PassBSurvivorshipItem] = Field(default_factory=list)
     lenses: List[PassBLensItem] = Field(default_factory=list)
 

@@ -62,17 +62,27 @@ def test_entity_kind_isolation_prevents_cross_domain_merges(duckdb_adapter):
                 "priority": 1,
             }
         ],
-        "fuzzy_rules": [
-            {
-                "id": "fuzzy_name",
-                "name": "Exact Name Block",
-                "blocking_key": "LOWER(name)",
-                "score_expr": "CASE WHEN LOWER(<a>.name) = LOWER(<b>.name) THEN 1.0 ELSE 0.0 END",
-                "threshold": 0.9,
-                "priority": 10,
-            }
-        ],
+        "external_edges": [],
     }
+    duckdb_adapter.execute("""
+        CREATE TABLE raw_cross_kind_pairs (
+            k_l VARCHAR, s_l VARCHAR, k_r VARCHAR, s_r VARCHAR, score DOUBLE
+        );
+        INSERT INTO raw_cross_kind_pairs VALUES ('p1', 'contacts', 'o1', 'orgs', 0.99);
+    """)
+    cfg["external_edges"] = [
+        {
+            "id": "cross_kind_pairs",
+            "table": "raw_cross_kind_pairs",
+            "edge_type": "EXT_TEST",
+            "left_entity_key": "k_l",
+            "right_entity_key": "k_r",
+            "left_source": "s_l",
+            "right_source": "s_r",
+            "score_expr": "score",
+            "min_score": 0.8,
+        }
+    ]
     validate_config(cfg)
     for stmt in config_to_sql(cfg, dialect="duckdb"):
         duckdb_adapter.execute(stmt)
@@ -86,15 +96,13 @@ def test_entity_kind_isolation_prevents_cross_domain_merges(duckdb_adapter):
     assert res.status == "SUCCESS"
 
     rows = duckdb_adapter.query(
-        "SELECT entity_key, resolved_id, super_cluster_id "
-        "FROM idr_out.identity_resolved_membership_current"
+        "SELECT entity_key, resolved_id FROM idr_out.identity_resolved_membership_current"
     )
     by_key = {r["entity_key"]: r for r in rows}
 
     assert by_key["contacts:p1"]["resolved_id"] == by_key["contacts:p2"]["resolved_id"]
     assert by_key["orgs:o1"]["resolved_id"] == by_key["orgs:o2"]["resolved_id"]
     assert by_key["contacts:p1"]["resolved_id"] != by_key["orgs:o1"]["resolved_id"]
-    assert by_key["contacts:p1"]["super_cluster_id"] != by_key["orgs:o1"]["super_cluster_id"]
 
     cfg["sources"][1]["entity_kind"] = "vendor"
     apply_config_to_warehouse(duckdb_adapter, cfg)

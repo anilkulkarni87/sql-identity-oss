@@ -19,7 +19,7 @@ META_CONFIG_TABLES = (
     "identifier_mapping",
     "entity_attribute_mapping",
     "rule",
-    "fuzzy_rule",
+    "external_edge_source",
     "survivorship_rule",
     "identifier_exclusion",
     "identity_override",
@@ -85,7 +85,8 @@ def parse_config_snapshot_row(row: Dict[str, Any]) -> Dict[str, Any]:
         parsed_rules = json.loads(row["rules_json"])
         if isinstance(parsed_rules, dict):
             config_dict["rules"] = parsed_rules.get("rules", [])
-            config_dict["fuzzy_rules"] = parsed_rules.get("fuzzy_rules", [])
+            if parsed_rules.get("external_edges"):
+                config_dict["external_edges"] = parsed_rules["external_edges"]
             config_dict["exclusions"] = parsed_rules.get("exclusions", [])
             config_dict["overrides"] = parsed_rules.get("overrides", [])
             config_dict["use_default_exclusions"] = parsed_rules.get(
@@ -112,12 +113,6 @@ def parse_config_snapshot_row(row: Dict[str, Any]) -> Dict[str, Any]:
                 rule["match_keys"] = [rule["identifier_type"]]
             if "type" not in rule:
                 rule["type"] = "EXACT"
-    for frule in config_dict.get("fuzzy_rules") or []:
-        if isinstance(frule, dict):
-            if "id" not in frule and "rule_id" in frule:
-                frule["id"] = str(frule["rule_id"])
-            if "type" not in frule:
-                frule["type"] = "FUZZY"
     for lens in config_dict.get("lenses") or []:
         if isinstance(lens, dict) and "id" not in lens and "lens_id" in lens:
             lens["id"] = str(lens["lens_id"])
@@ -154,7 +149,7 @@ def get_config_snapshots(adapter: Any, limit: int = 15) -> List[Dict[str, Any]]:
             cfg = parse_config_snapshot_row(row)
         except Exception:
             continue
-        rules_cnt = len(cfg.get("rules") or []) + len(cfg.get("fuzzy_rules") or [])
+        rules_cnt = len(cfg.get("rules") or []) + len(cfg.get("external_edges") or [])
         excl_cnt = len(cfg.get("exclusions") or []) + (
             len(DEFAULT_EXCLUSIONS) if cfg.get("use_default_exclusions") else 0
         )
@@ -194,7 +189,7 @@ def apply_config_to_warehouse(
     for key in (
         "sources",
         "rules",
-        "fuzzy_rules",
+        "external_edges",
         "survivorship",
         "exclusions",
         "overrides",
@@ -222,7 +217,7 @@ def apply_config_to_warehouse(
         "idr_meta.entity_attribute_mapping",
         "idr_meta.source_table",
         "idr_meta.rule",
-        "idr_meta.fuzzy_rule",
+        "idr_meta.external_edge_source",
         "idr_meta.survivorship_rule",
         "idr_meta.lens_definition",
     ):
@@ -253,7 +248,7 @@ def apply_config_to_warehouse(
     rules_json = json.dumps(
         {
             "rules": cfg.get("rules", []),
-            "fuzzy_rules": cfg.get("fuzzy_rules", []),
+            "external_edges": cfg.get("external_edges", []),
             "exclusions": cfg.get("exclusions", []),
             "overrides": cfg.get("overrides", []),
             "use_default_exclusions": bool(cfg.get("use_default_exclusions", False)),

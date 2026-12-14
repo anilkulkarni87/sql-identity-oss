@@ -41,7 +41,6 @@ ai_assistance:
   system_of_record: raw.crm
   allowed_matching_identifiers: [email, customer_id]
   locked_fields: [/sources/0/entity_key]
-  fuzzy: false
   objectives: [precision, cross_source]
   requested_lenses: []
 ```
@@ -136,14 +135,13 @@ recommendations, but cannot replace the reported numbers or invent executable
 changes. Singleton percentages distinguish clusters from entities.
 
 Supported comparison changes are exact-rule removal, group-limit adjustment,
-stricter fuzzy thresholds, and lens included types. Normalization/source changes
+higher `external_edges` minimum scores (`raise_external_min_score`), and lens included types. Normalization/source changes
 require a new preview. Rules sharing an identifier type also require a new preview
 because retained normalized evidence cannot reliably separate their contributions.
 Partition comparisons count records in split or merged components independently of
 arbitrary resolved-ID naming.
 
-Named-lens previews use that lens's deterministic graph filters and cap. Primary
-fuzzy refinement is reported separately. Lens cluster deltas use the saved lens
+Named-lens previews use that lens's deterministic/external graph filters and cap. Lens cluster deltas use the saved lens
 baseline; saved per-lens edge baselines are unavailable and are not invented.
 
 An optional warehouse truth table with `entity_key` and `truth_id` columns enables
@@ -175,8 +173,7 @@ idr ai compare --platform duckdb --db demo.duckdb --run-id dry_run_EXAMPLE \
 idr ai purge-reviews --platform duckdb --db demo.duckdb
 ```
 
-Use `--allow-fuzzy` to opt into generated fuzzy rules, and
-`idr run --dry-run --ground-truth-table raw.labels` for optional labeled evaluation.
+Use `idr run --dry-run --ground-truth-table raw.labels` for optional labeled evaluation.
 CLI invalid generation exits nonzero without writing a usable configuration;
 `--reasoning-out` can still write the local validation report. AI assistance does
 not introduce an automatic apply or production-run command.
@@ -196,13 +193,14 @@ not introduce an automatic apply or production-run command.
 - `GET /api/ai/reviews/{run_id}` retrieves owned aggregate evidence;
   `POST /api/ai/reviews/purge` removes owned retained reports/inputs.
 
-Normal schema initialization adds the report table and optional
-`identifier_mapping.source_is_hashed` column. Use explicit column lists in direct
+Normal schema initialization adds the report table, `idr_meta.external_edge_source`,
+and optional `identifier_mapping.source_is_hashed`. Use explicit column lists in direct
 SQL inserts. `source_is_hashed` preserves source digests without hashing them again;
 the existing `is_hashed` flag continues to request hashing raw source values.
 
-Legacy fuzzy template names remain accepted; generated name templates use portable
-prefix blocking with dialect-specific paired similarity expressions, without a
-phonetic UDF requirement.
+For probabilistic or ML-based linkage (such as Splink or Zingg), register scored
+pair tables under `external_edges` (`idr external-edges add ...`) so IDR applies
+`min_score`, `max_degree`, `entity_kind` isolation, overrides, and Multi-Lens slicing
+without running in-warehouse phonetic/string cross-joins.
 
 See [output previews and repeatable acceptance checks](output-previews-and-evaluation.md) for source deduplication in profile aggregation, explicit data-preview budgets, grouped state output semantics and configurable label acceptance.

@@ -10,7 +10,13 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
-from .sql_helpers import build_batched_upsert, build_bq_type_map, build_single_upsert
+from .sql_helpers import (
+    build_batched_upsert,
+    build_bq_type_map,
+    build_external_edge_row,
+    build_single_upsert,
+    external_edge_rows_to_config,
+)
 from .validators import (
     DEFAULT_EXCLUSIONS,
     resolve_entity_key_expr,
@@ -285,26 +291,10 @@ def config_to_sql(
             )
         )
 
-    # Fuzzy Rules
-    for rule in config.get("fuzzy_rules") or []:
-        rule_id = rule.get("rule_id", rule.get("id"))
-        if not rule_id:
-            raise ValueError("Fuzzy rule missing 'id' or 'rule_id'")
-
-        data = {
-            "rule_id": rule_id,
-            "rule_name": rule.get("name", str(rule_id)),
-            "blocking_key_expr": rule["blocking_key"],
-            "score_expr": (
-                rule["score_expr"].get(dialect, rule["score_expr"].get("default"))
-                if isinstance(rule["score_expr"], dict)
-                else rule["score_expr"]
-            ),
-            "threshold": rule.get("threshold", 0.85),
-            "priority": rule.get("priority", 100),
-            "is_active": True,
-        }
-        statements.append(generate_upsert("idr_meta.fuzzy_rule", ["rule_id"], data))
+    # External Scored Edge Sources (BYO Splink / Zingg / ML)
+    for ext in config.get("external_edges") or []:
+        data = build_external_edge_row(ext, schema_source=config.get("schema_source"))
+        statements.append(generate_upsert("idr_meta.external_edge_source", ["edge_source_id"], data))
 
     # Survivorship Rules
     for rule in config.get("survivorship") or []:
@@ -381,12 +371,15 @@ def config_to_sql(
         ]
         src_flt = [str(s).strip() for s in (lens.get("source_filter") or []) if str(s).strip()]
         mgs = int(lens["max_group_size"]) if lens.get("max_group_size") else None
+        raw_min_score = lens.get("min_edge_score")
+        min_edge_score = float(raw_min_score) if raw_min_score not in (None, "") else None
         data = {
             "lens_id": lens_id,
             "include_types_json": json.dumps(inc),
             "exclude_types_json": json.dumps(exc),
             "source_filter_json": json.dumps(src_flt),
             "max_group_size": mgs,
+            "min_edge_score": min_edge_score,
             "is_active": True,
         }
         statements.append(generate_upsert("idr_meta.lens_definition", ["lens_id"], data))
@@ -508,13 +501,16 @@ def sql_to_config(adapter: Any) -> Dict[str, Any]:
                     return adapter.query("SELECT * FROM idr_meta.survivorship_rule")
                 raise e
 
-        def _query_active_fuzzy():
+        def _query_external_edges():
             try:
                 return adapter.query("""
-                    SELECT rule_id, blocking_key_expr, score_expr, threshold, priority
-                    FROM idr_meta.fuzzy_rule
+                    SELECT edge_source_id, table_fqn, edge_type,
+                           left_entity_key_expr, right_entity_key_expr,
+                           left_source_id_expr, right_source_id_expr,
+                           score_expr, min_score, max_degree, match_reason_expr, is_active
+                    FROM idr_meta.external_edge_source
                     WHERE is_active = TRUE
-                    ORDER BY priority ASC
+                    ORDER BY edge_source_id ASC
                 """)
             except Exception:
                 return []
@@ -541,12 +537,24 @@ def sql_to_config(adapter: Any) -> Dict[str, Any]:
         def _query_lenses():
             try:
                 return adapter.query("""
-                    SELECT lens_id, include_types_json, exclude_types_json, source_filter_json, max_group_size
+                    SELECT lens_id, include_types_json, exclude_types_json,
+                           source_filter_json, max_group_size, min_edge_score
                     FROM idr_meta.lens_definition
                     WHERE is_active = TRUE
                     ORDER BY lens_id ASC
                 """)
-            except Exception:
+            except Exception as e:
+                if _is_missing_column_error(e):
+                    try:
+                        return adapter.query("""
+                            SELECT lens_id, include_types_json, exclude_types_json,
+                                   source_filter_json, max_group_size
+                            FROM idr_meta.lens_definition
+                            WHERE is_active = TRUE
+                            ORDER BY lens_id ASC
+                        """)
+                    except Exception:
+                        return []
                 return []
 
         tasks = {
@@ -555,7 +563,7 @@ def sql_to_config(adapter: Any) -> Dict[str, Any]:
             "attrs": _query_attrs,
             "rules": _query_active_rules,
             "survivorship": _query_active_survivorship,
-            "fuzzy": _query_active_fuzzy,
+            "external_edges": _query_external_edges,
             "exclusions": _query_exclusions,
             "overrides": _query_overrides,
             "lenses": _query_lenses,
@@ -666,17 +674,8 @@ def sql_to_config(adapter: Any) -> Dict[str, Any]:
                 srv_rule["row_group"] = srv_row["row_group"]
             config["survivorship"].append(srv_rule)
 
-        config["fuzzy_rules"] = [
-            {
-                "id": row["rule_id"],
-                "type": "FUZZY",
-                "blocking_key": row["blocking_key_expr"],
-                "score_expr": row["score_expr"],
-                "threshold": row["threshold"],
-                "priority": row["priority"],
-            }
-            for row in results["fuzzy"]
-        ]
+        if results["external_edges"]:
+            config["external_edges"] = external_edge_rows_to_config(results["external_edges"])
 
         config["exclusions"] = [
             {
@@ -724,6 +723,8 @@ def sql_to_config(adapter: Any) -> Dict[str, Any]:
                 }
                 if lrow.get("max_group_size") is not None:
                     ldef["max_group_size"] = int(lrow["max_group_size"])
+                if lrow.get("min_edge_score") is not None:
+                    ldef["min_edge_score"] = float(lrow["min_edge_score"])
                 config["lenses"].append(ldef)
 
         try:

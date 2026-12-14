@@ -253,7 +253,7 @@ export default function StepReview({
                 ...config,
                 sources: config.sources || [],
                 rules: config.rules || [],
-                fuzzy_rules: config.fuzzy_rules || [],
+                external_edges: config.external_edges || [],
                 survivorship: config.survivorship || [],
                 exclusions: config.exclusions || [],
                 overrides: config.overrides || [],
@@ -290,17 +290,15 @@ export default function StepReview({
             { name: 'preflight', label: 'Preflight & Schema Check', order: 1, status: 'running' },
                 { name: 'entity_extraction', label: 'Entity Extraction', order: 2, status: 'pending' },
                 { name: 'identifier_extraction', label: 'Identifier Extraction', order: 3, status: 'pending' },
-                { name: 'attribute_extraction', label: 'Attribute Extraction', order: 4, status: 'pending' },
-                { name: 'edge_building', label: 'Edge Building', order: 5, status: 'pending' },
-                { name: 'label_propagation', label: 'Label Propagation (Graph)', order: 6, status: 'pending' },
-                ...(strictMode ? [] : [{ name: 'fuzzy_matching', label: 'Fuzzy Matching', order: 7, status: 'pending' as const }]),
+                { name: 'edge_building', label: strictMode ? 'Edge Building (Strict)' : 'Edge Building', order: 4, status: 'pending' },
+                { name: 'label_propagation', label: 'Label Propagation (Graph)', order: 5, status: 'pending' },
                 ...(hasLenses
-                    ? [{name: 'lens_resolution', label: 'Validate Multi-Lens Views', order: strictMode ? 7 : 8, status: 'pending' as const}]
+                    ? [{name: 'lens_resolution', label: 'Validate Multi-Lens Views', order: 6, status: 'pending' as const}]
                     : []),
                 {
                     name: effectiveDryRun ? 'dry_run_analysis' : 'output_generation',
                     label: effectiveDryRun ? 'Dry Run Analysis' : 'Output & Golden Profiles',
-                    order: (strictMode ? 7 : 8) + (hasLenses ? 1 : 0),
+                    order: 6 + (hasLenses ? 1 : 0),
                     status: 'pending'
                 },
             ]
@@ -310,7 +308,7 @@ export default function StepReview({
                 ...config,
                 sources: config.sources || [],
                 rules: config.rules || [],
-                fuzzy_rules: config.fuzzy_rules || [],
+                external_edges: config.external_edges || [],
                 survivorship: config.survivorship || [],
                 exclusions: config.exclusions || [],
                 overrides: config.overrides || [],
@@ -383,7 +381,6 @@ export default function StepReview({
         if (s.includes('attribute')) return <FileSpreadsheet className="w-4 h-4 text-status-warning" />;
         if (s.includes('edge')) return <GitMerge className="w-4 h-4 text-accent" />;
         if (s.includes('label') || s.includes('propagation')) return <Network className="w-4 h-4 text-status-success" />;
-        if (s.includes('fuzzy')) return <GitMerge className="w-4 h-4 text-status-warning" />;
         return <Activity className="w-4 h-4 text-accent" />;
     };
 
@@ -395,14 +392,8 @@ export default function StepReview({
         }
         if (s.includes('entity')) return `${cnt.toLocaleString()} entities`;
         if (s.includes('identifier')) return `${cnt.toLocaleString()} identifiers`;
-        if (s.includes('attribute')) {
-            return cnt > 0 ? `${cnt.toLocaleString()} attributes` : 'Skipped (exact only)';
-        }
         if (s.includes('edge')) return `${cnt.toLocaleString()} edges`;
         if (s.includes('label') || s.includes('propagation')) return `${cnt.toLocaleString()} clusters`;
-        if (s.includes('fuzzy')) {
-            return cnt > 0 ? `${cnt.toLocaleString()} super-clusters` : 'Skipped';
-        }
         if (s.includes('dry_run')) {
             const total = cnt > 0 ? cnt : (runResult?.dry_run_summary?.total_entities ?? runResult?.entities_processed ?? 0);
             return total > 0 ? `${Number(total).toLocaleString()} entities analyzed` : 'Diff analyzed';
@@ -417,7 +408,7 @@ export default function StepReview({
 
     const totalSources = config.sources?.length || 0;
     const totalExactRules = config.rules?.length || 0;
-    const totalFuzzyRules = config.fuzzy_rules?.length || 0;
+    const totalExternalEdges = config.external_edges?.length || 0;
     const totalSurvivorship = config.survivorship?.length || 0;
     const totalExclusions = (config.exclusions?.length || 0) + (config.use_default_exclusions ? 33 : 0);
     const totalOverrides = config.overrides?.length || 0;
@@ -1028,7 +1019,7 @@ export default function StepReview({
                                 />
                                 <div className="text-xs">
                                     <span className="font-medium text-ink block">Strict Deterministic Mode</span>
-                                    <span className="text-ink-muted">Skip probabilistic fuzzy matching pass</span>
+                                    <span className="text-ink-muted">Skip external scored edge sources</span>
                                 </div>
                             </label>
 
@@ -1097,7 +1088,7 @@ export default function StepReview({
                         </span>
                         {openSection === 'rules' ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                     </div>
-                    <div className="text-xl font-semibold font-mono text-ink mt-1">{totalExactRules + totalFuzzyRules}</div>
+                    <div className="text-xl font-semibold font-mono text-ink mt-1">{totalExactRules + totalExternalEdges}</div>
                     <div className="text-[11px] text-ink-muted mt-0.5">
                         {totalExclusions} exclusions, {totalOverrides} overrides
                     </div>
@@ -1173,7 +1164,7 @@ export default function StepReview({
             {openSection === 'rules' && (
                 <div className="surface-subtle p-4 space-y-2 max-h-72 overflow-y-auto">
                     <h4 className="text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-muted mb-2 tabular-nums">
-                        Matching Rules ({totalExactRules + totalFuzzyRules})
+                        Matching Rules &amp; External Edges ({totalExactRules + totalExternalEdges})
                     </h4>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                         {config.rules?.map((rule, i) => (
@@ -1188,13 +1179,13 @@ export default function StepReview({
                                 <span className="badge-neutral tabular-nums">Priority {rule.priority}</span>
                             </div>
                         ))}
-                        {config.fuzzy_rules?.map((rule, i) => (
-                            <div key={`fuzzy-${i}`} className="p-2.5 surface-panel text-xs flex justify-between items-center">
-                                <div>
-                                    <span className="font-medium text-status-warning">Fuzzy ({(rule.threshold || 0) * 100}%)</span>
-                                    <span className="ml-2 text-ink-muted font-mono">Block: {rule.blocking_key}</span>
+                        {config.external_edges?.map((ext, i) => (
+                            <div key={`ext-${i}`} className="p-2.5 surface-panel text-xs flex justify-between items-center">
+                                <div className="flex items-center flex-wrap gap-1.5">
+                                    <span className="font-medium text-status-warning">External: {ext.edge_type}</span>
+                                    <span className="text-ink-muted font-mono">{ext.table}</span>
                                 </div>
-                                <span className="badge-neutral tabular-nums">Priority {rule.priority}</span>
+                                <span className="badge-neutral tabular-nums font-mono">min ≥ {(ext.min_score ?? 0.85).toFixed(2)}</span>
                             </div>
                         ))}
                     </div>

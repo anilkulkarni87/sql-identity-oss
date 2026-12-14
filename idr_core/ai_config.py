@@ -33,7 +33,6 @@ class AIConfigContext(BaseModel):
     objectives: list[Literal["precision", "coverage", "cross_source", "auditability"]] = Field(
         default_factory=list
     )
-    fuzzy: bool = False
     requested_lenses: list[str] = Field(default_factory=list)
 
 
@@ -47,7 +46,7 @@ def draft_hash(config: dict) -> str:
         for k in (
             "sources",
             "rules",
-            "fuzzy_rules",
+            "external_edges",
             "survivorship",
             "exclusions",
             "overrides",
@@ -151,17 +150,16 @@ def restore_authoring_context(active: dict, saved: dict, dialect: str) -> dict:
         source["attributes"] = ordered(
             source.get("attributes", []), old.get("attributes", []), "name"
         )
-    for field in ("rules", "fuzzy_rules", "lenses"):
+    for field in ("rules", "external_edges", "lenses"):
         result[field] = ordered(result.get(field, []), saved.get(field, []), "id")
         previous = {str(item["id"]): item for item in saved.get(field, [])}
         for item in result[field]:
             old = previous.get(str(item["id"]), {})
-            for expr_key in ("canonicalize", "score_expr"):
-                value = old.get(expr_key)
-                if isinstance(value, dict) and (
-                    value.get(dialect) or value.get("default")
-                ) == item.get(expr_key):
-                    item[expr_key] = value
+            value = old.get("canonicalize")
+            if isinstance(value, dict) and (
+                value.get(dialect) or value.get("default")
+            ) == item.get("canonicalize"):
+                item["canonicalize"] = value
     result["survivorship"] = ordered(
         result.get("survivorship", []), saved.get("survivorship", []), "attribute"
     )
@@ -227,7 +225,6 @@ def model_goal(context: AIConfigContext) -> str:
                 safe_name(table): {safe_name(attr): strategy for attr, strategy in attrs.items()}
                 for table, attrs in context.approved_event_aggregates.items()
             },
-            "fuzzy": context.fuzzy,
             "objectives": context.objectives,
             "requested_lenses": [safe_name(x) for x in context.requested_lenses],
             "excluded_tables": [safe_name(x) for x in context.excluded_tables],
@@ -389,7 +386,7 @@ def candidate_errors(config: dict) -> list[str]:
     errors = []
     try:
         validate_config(config)
-        for field in ("sources", "rules", "fuzzy_rules", "lenses"):
+        for field in ("sources", "rules", "external_edges", "lenses"):
             ids = [str(item.get("id", "")) for item in config.get(field, [])]
             if len(ids) != len(set(ids)):
                 errors.append(f"Duplicate IDs in {field}")
@@ -431,17 +428,12 @@ def candidate_errors(config: dict) -> list[str]:
             limit = rule.get("max_group_size", 10000)
             if isinstance(limit, bool) or not isinstance(limit, int) or not 2 <= limit <= 100000:
                 errors.append(f"Invalid group limit for rule {rule['id']}")
-        for rule in config.get("fuzzy_rules", []):
-            blocking = rule.get("blocking_key") or rule.get("blocking_key_expr")
-            score = rule.get("score_expr")
-            validate_sql_expr(blocking, "fuzzy blocking expression")
-            score_values = list(score.values()) if isinstance(score, dict) else [score]
-            for expression in score_values:
-                validate_sql_expr(expression, "fuzzy score expression")
-                if "<a>." not in expression or "<b>." not in expression:
-                    errors.append(f"Fuzzy rule {rule['id']} requires paired attribute references")
-            if not 0.5 <= float(rule.get("threshold", 0.85)) <= 0.99:
-                errors.append(f"Invalid fuzzy threshold for rule {rule['id']}")
+        ext_types = {
+            str(ext.get("edge_type") or "").strip().lower()
+            for ext in config.get("external_edges", [])
+            if isinstance(ext, dict) and ext.get("edge_type")
+        }
+        allowed_lens_types = mapped | ext_types
         for sv in config.get("survivorship", []):
             if sv["attribute"].lower() not in attrs:
                 errors.append(f"Unmapped survivorship attribute {sv['attribute']}")
@@ -452,7 +444,7 @@ def candidate_errors(config: dict) -> list[str]:
                 not {
                     x.lower() for x in lens.get("include_types", []) + lens.get("exclude_types", [])
                 }
-                <= mapped
+                <= allowed_lens_types
             ):
                 errors.append(f"Lens {lens['id']} references unmapped identifier types")
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
@@ -493,8 +485,6 @@ def policy_errors(
             errors.append(
                 f"Rule {rule.get('id') or rule.get('rule_id') or 'rule'} violates allowed matching identifiers"
             )
-    if config.get("fuzzy_rules") and not context.fuzzy:
-        errors.append("Fuzzy matching requires explicit policy selection")
     for path in context.locked_fields:
         try:
             if base is None or pointer(base, path) != pointer(config, path):
@@ -558,8 +548,6 @@ def enforce_policy(config: dict, context: AIConfigContext, profile: Any) -> tupl
                 }
             )
     cfg["rules"] = rules
-    if not context.fuzzy:
-        cfg.pop("fuzzy_rules", None)
     attrs = {a["name"] for s in kept for a in s.get("attributes", [])}
     cfg["survivorship"] = [x for x in cfg.get("survivorship", []) if x["attribute"] in attrs]
     source_ids = {s.get("id") or s.get("table_id") or s.get("table") or "" for s in kept}

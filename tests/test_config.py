@@ -53,7 +53,7 @@ def minimal_config():
 
 @pytest.fixture
 def full_config():
-    """Full config with multiple sources, rules, exclusions, fuzzy, survivorship."""
+    """Full config with multiple sources, rules, exclusions, external_edges, survivorship."""
     return {
         "schema_source": "public",
         "sources": [
@@ -107,14 +107,16 @@ def full_config():
                 "reason": "Test email",
             }
         ],
-        "fuzzy_rules": [
+        "external_edges": [
             {
-                "id": "fuzzy_name",
-                "name": "Name Similarity",
-                "blocking_key": "LEFT(first_name, 3)",
-                "score_expr": "jaro_winkler_similarity(<a>.first_name, <b>.first_name)",
-                "threshold": 0.85,
-                "priority": 50,
+                "id": "splink_person",
+                "table": "ml_out.splink_pairs",
+                "edge_type": "SPLINK_PROB",
+                "left_entity_key": "id_l",
+                "right_entity_key": "id_r",
+                "score_expr": "match_probability",
+                "min_score": 0.85,
+                "max_degree": 25,
             }
         ],
         "survivorship": [
@@ -177,7 +179,7 @@ class TestConfigToSqlDuckDB:
         assert "idr_meta.entity_attribute_mapping" in joined
         assert "idr_meta.rule" in joined
         assert "idr_meta.identifier_exclusion" in joined
-        assert "idr_meta.fuzzy_rule" in joined
+        assert "idr_meta.external_edge_source" in joined
         assert "idr_meta.survivorship_rule" in joined
 
     def test_exclusion_insert(self, full_config):
@@ -186,11 +188,11 @@ class TestConfigToSqlDuckDB:
         assert len(excl_stmts) == 1
         assert "test@example.com" in excl_stmts[0]
 
-    def test_fuzzy_rule_insert(self, full_config):
+    def test_external_edge_insert(self, full_config):
         stmts = config_to_sql(full_config, dialect="duckdb")
-        fuzzy_stmts = [s for s in stmts if "idr_meta.fuzzy_rule" in s]
-        assert len(fuzzy_stmts) == 1
-        assert "0.85" in fuzzy_stmts[0]
+        ext_stmts = [s for s in stmts if "idr_meta.external_edge_source" in s]
+        assert len(ext_stmts) == 1
+        assert "0.85" in ext_stmts[0]
 
     def test_survivorship_insert(self, full_config):
         stmts = config_to_sql(full_config, dialect="duckdb")
@@ -343,46 +345,53 @@ class TestConfigToSqlEdgeCases:
         source_stmts = [s for s in stmts if "idr_meta.source_table" in s]
         assert "TRUE" in source_stmts[0]
 
-    def test_fuzzy_rule_missing_id_raises(self):
+    def test_legacy_fuzzy_rules_rejected_by_validate_config(self):
         config = {
             "sources": [],
             "rules": [],
             "fuzzy_rules": [
                 {
-                    "name": "no-id",
+                    "id": "legacy_fuzzy",
                     "blocking_key": "x",
                     "score_expr": "y",
                     "threshold": 0.9,
                 }
             ],
         }
-        with pytest.raises(ValueError, match="missing"):
-            config_to_sql(config, dialect="duckdb")
+        with pytest.raises(ValueError, match="external_edges"):
+            validate_config(config)
 
-    def test_dict_score_expr_resolves_dialect(self):
+    def test_external_edge_missing_fields_raises(self):
         config = {
             "sources": [],
             "rules": [],
-            "fuzzy_rules": [
+            "external_edges": [{"id": "ext1", "table": "ml.pairs"}],
+        }
+        with pytest.raises(ValueError, match="missing"):
+            config_to_sql(config, dialect="duckdb")
+
+    def test_external_edge_score_expr_and_min_score_preserved(self):
+        config = {
+            "sources": [],
+            "rules": [],
+            "external_edges": [
                 {
-                    "id": "f1",
-                    "blocking_key": "LEFT(first_name, 3)",
-                    "score_expr": {
-                        "duckdb": "jaro_winkler(a, b)",
-                        "snowflake": "JAROWINKLER_SIMILARITY(a, b) / 100.0",
-                        "default": "0.0",
-                    },
-                    "threshold": 0.85,
+                    "id": "ext1",
+                    "table": "ml.pairs",
+                    "edge_type": "ML_PAIR",
+                    "left_entity_key": "entity_l",
+                    "right_entity_key": "entity_r",
+                    "score_expr": "COALESCE(prob, 0.0)",
+                    "min_score": 0.92,
+                    "max_degree": 10,
                 }
             ],
         }
-        duckdb_stmts = config_to_sql(config, dialect="duckdb")
-        fuzzy_stmts = [s for s in duckdb_stmts if "idr_meta.fuzzy_rule" in s]
-        assert "jaro_winkler(a, b)" in fuzzy_stmts[0]
-
-        sf_stmts = config_to_sql(config, dialect="snowflake")
-        fuzzy_stmts_sf = [s for s in sf_stmts if "idr_meta.fuzzy_rule" in s]
-        assert "JAROWINKLER_SIMILARITY" in fuzzy_stmts_sf[0]
+        stmts = config_to_sql(config, dialect="duckdb")
+        ext_stmts = [s for s in stmts if "idr_meta.external_edge_source" in s]
+        assert len(ext_stmts) == 1
+        assert "COALESCE(prob, 0.0)" in ext_stmts[0]
+        assert "0.92" in ext_stmts[0]
 
 
 # ============================================================

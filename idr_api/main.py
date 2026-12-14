@@ -28,7 +28,7 @@ try:
 except ImportError:
     pass
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
@@ -294,6 +294,8 @@ try:
         @app.get("/{full_path:path}", include_in_schema=False)
         async def serve_spa(full_path: str):
             """Serve static file if it exists, otherwise fallback to index.html for SPA routes."""
+            if full_path == "api" or full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="Not found")
             candidate = os.path.normpath(os.path.join(_static_dir, full_path))
             if (
                 full_path

@@ -11,7 +11,7 @@ before current outputs or source watermarks are written. Increase `max_iters` an
 retry. A valid partition reached on the last allowed iteration is accepted; an
 extra iteration solely to observe zero changes is not required.
 
-This applies to deterministic matching, fuzzy refinement, and named lenses.
+This applies to deterministic matching, `external_edges` ingestion, and named lenses.
 All selected lenses are prepared and validated in work tables before primary
 output publication. This is a convergence safeguard, not a new cross-platform
 transaction guarantee for arbitrary warehouse failures during output writes.
@@ -19,7 +19,7 @@ transaction guarantee for arbitrary warehouse failures during output writes.
 ## Incremental configuration baseline
 
 A successful run records a versioned matching fingerprint covering sources,
-identifier mappings, exact/fuzzy rules, profile mappings and survivorship, plus
+identifier mappings, exact rules, `external_edges`, profile mappings and survivorship, plus
 `strict` and the global group limit. An INCR request with a different fingerprint
 fails with `FULL_REBUILD_REQUIRED` before extraction and publication. Failed runs
 and dry runs cannot establish a new successful production baseline.

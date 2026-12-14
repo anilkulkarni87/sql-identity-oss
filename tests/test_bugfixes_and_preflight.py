@@ -527,11 +527,9 @@ def test_phase3_dry_run_critique_telemetry_and_patches(adapter):
             {"id": "r_email", "match_keys": ["email"], "canonicalize": "EMAIL_STANDARD"},
             {"id": "r_order", "match_keys": ["order_id"], "canonicalize": "EXACT"},
         ],
-        "fuzzy_rules": [
-            {"id": "f_name", "name": "Name Fuzzy", "blocking_key": "SUBSTR(email,1,2)", "score_expr": "jaro_winkler_similarity(<a>.email,<b>.email)", "threshold": 0.80}
-        ],
+        "external_edges": [],
     }
-    cfg["ai_assistance"] = AIConfigContext(fuzzy=True).model_dump()
+    cfg["ai_assistance"] = AIConfigContext().model_dump()
     preview = AIReviewService(adapter).preview(cfg)
     critique = critique_dry_run_with_ai(adapter=adapter, draft_config=cfg, run_id=preview["run_id"])
     assert critique["pii_masked"] is True
@@ -542,7 +540,6 @@ def test_phase3_dry_run_critique_telemetry_and_patches(adapter):
     actions = {f["patch"]["action"] for f in critique["findings"] if f.get("patch")}
     assert "remove_rule" in actions
     assert "remove_source" not in actions  # Singletons alone do not justify excluding a source.
-    assert "raise_fuzzy_threshold" in actions
 
 
 def test_critique_identifies_large_cluster_contributors_and_preserves_singleton_pct(adapter):

@@ -7,8 +7,8 @@ completely platform-agnostic.
 
 Pipeline stages are implemented in idr_core.stages:
 - PreflightStage: validation, concurrent run detection, schema upgrades
-- ExtractionStage: entity, identifier, and attribute extraction
-- GraphStage: edge building, label propagation, fuzzy matching
+- ExtractionStage: entity and identifier extraction
+- GraphStage: deterministic & external scored edge building, label propagation, lenses
 - OutputStage: confidence scoring, output generation, dry run analysis
 """
 
@@ -48,10 +48,8 @@ class PipelineStage(str, Enum):
     PREFLIGHT = "preflight"
     ENTITY_EXTRACTION = "entity_extraction"
     IDENTIFIER_EXTRACTION = "identifier_extraction"
-    ATTRIBUTE_EXTRACTION = "attribute_extraction"
     EDGE_BUILDING = "edge_building"
     LABEL_PROPAGATION = "label_propagation"
-    FUZZY_MATCHING = "fuzzy_matching"
     OUTPUT_GENERATION = "output_generation"
     DRY_RUN_ANALYSIS = "dry_run_analysis"
 
@@ -320,16 +318,7 @@ class IDRRunner:
                         status="SUCCESS_NO_CHANGES",
                     )
 
-            # 3b. Attribute extraction
-            self._start_stage("attribute_extraction")
-            self.logger.info(
-                "Extracting attributes for fuzzy matching...",
-                extra={"run_id": self.run_id, "stage": "attribute_extraction"},
-            )
-            attributes_count = extraction.extract_attributes()
-            self._end_stage("attribute_extraction", attributes_count)
-
-            # 4. Edge building
+            # 4. Edge building (deterministic + optional external scored edges)
             self._start_stage("edge_building")
             self.logger.info(
                 "Building identity edges...",
@@ -338,7 +327,7 @@ class IDRRunner:
             edges = graph.build_edges()
             self._end_stage("edge_building", edges)
 
-            # 5. Label propagation (Deterministic)
+            # 5. Label propagation (Connected components)
             self._start_stage("label_propagation")
             self.logger.info(
                 f"Resolving connected components (max_iters={config.max_iters})...",
@@ -350,26 +339,6 @@ class IDRRunner:
             )
             iterations, clusters = graph.label_propagation(config.max_iters)
             self._end_stage("label_propagation", clusters)
-
-            # 5b. Fuzzy Matching (Skip in strict/deterministic mode)
-            if config.strict:
-                self._warnings.append("Fuzzy matching skipped (--strict mode)")
-                fuzzy_clusters = 0
-                # Create empty fuzzy_results table to prevent LEFT JOIN failure in _generate_output
-                self.adapter.execute(f"""
-                    CREATE OR REPLACE TABLE idr_work.fuzzy_results (
-                        resolved_id {self._dialect["string_type"]},
-                        super_cluster_id {self._dialect["string_type"]}
-                    )
-                """)
-            else:
-                self._start_stage("fuzzy_matching")
-                self.logger.info(
-                    "Running fuzzy matching refinement...",
-                    extra={"run_id": self.run_id, "stage": "fuzzy_matching"},
-                )
-                fuzzy_clusters = graph.run_fuzzy_matching(config.max_iters)
-                self._end_stage("fuzzy_matching", fuzzy_clusters)
 
             # 6. Output generation
             if not config.dry_run:
@@ -598,7 +567,7 @@ class IDRRunner:
         if not self.adapter.table_exists("idr_meta.lens_definition"):
             return []
         rows = self.adapter.query("""
-            SELECT lens_id, include_types_json, exclude_types_json, source_filter_json, max_group_size
+            SELECT lens_id, include_types_json, exclude_types_json, source_filter_json, max_group_size, min_edge_score
             FROM idr_meta.lens_definition
             WHERE is_active = TRUE
             ORDER BY lens_id ASC
@@ -628,6 +597,7 @@ class IDRRunner:
                 if row.get("source_filter_json")
                 else [],
                 "max_group_size": row.get("max_group_size"),
+                "min_edge_score": row.get("min_edge_score"),
             }
             lens_stats = graph.resolve_lens(lens_def, config.max_iters)
             cache = f"idr_work.prepared_lens_{index}"
@@ -744,7 +714,7 @@ class IDRRunner:
                 "Cannot verify matching configuration; repair the configuration and run with --mode FULL."
             )
         data = {
-            key: current.get(key, []) for key in ("sources", "rules", "fuzzy_rules", "survivorship")
+            key: current.get(key, []) for key in ("sources", "rules", "external_edges", "survivorship")
         }
         if extensions.get("grouped_outputs"):
             data["grouped_outputs"] = extensions["grouped_outputs"]
@@ -753,7 +723,7 @@ class IDRRunner:
         for key, field_name in (
             ("sources", "id"),
             ("rules", "id"),
-            ("fuzzy_rules", "id"),
+            ("external_edges", "id"),
             ("survivorship", "attribute"),
         ):
             data[key] = sorted(data[key], key=lambda item: str(item[field_name]))
@@ -835,7 +805,7 @@ class IDRRunner:
                         rules_json = json.dumps(
                             {
                                 "rules": full_cfg.get("rules", []),
-                                "fuzzy_rules": full_cfg.get("fuzzy_rules", []),
+                                "external_edges": full_cfg.get("external_edges", []),
                                 "exclusions": full_cfg.get("exclusions", []),
                                 "overrides": full_cfg.get("overrides", []),
                                 "lenses": full_cfg.get("lenses", []),

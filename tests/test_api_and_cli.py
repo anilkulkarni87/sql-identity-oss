@@ -316,7 +316,7 @@ class TestSetupWizardAndExplorerE2E:
         )
         assert resp.status_code == 200
 
-        # 2. Save configuration with Exact + Fuzzy rules + PRIORITY survivorship (using table FQN)
+        # 2. Save configuration with Exact rules + PRIORITY survivorship (using table FQN)
         wizard_config = {
             "sources": [
                 {
@@ -349,16 +349,7 @@ class TestSetupWizardAndExplorerE2E:
                     "canonicalize": "LOWERCASE",
                 }
             ],
-            "fuzzy_rules": [
-                {
-                    "id": "fuzzy_name",
-                    "type": "FUZZY",
-                    "blocking_key": "email",
-                    "score_expr": "jaro_winkler_similarity(<a>.first_name, <b>.first_name)",
-                    "threshold": 0.85,
-                    "priority": 2,
-                }
-            ],
+            "external_edges": [],
             "survivorship": [
                 {
                     "attribute": "first_name",
@@ -379,13 +370,11 @@ class TestSetupWizardAndExplorerE2E:
         assert loaded["sources"][0]["identifiers"][0]["column"] == "email"
         assert loaded["sources"][0]["attributes"][0]["column"] == "first_name"
         assert len(loaded["rules"]) == 1
-        assert len(loaded["fuzzy_rules"]) == 1
-        assert loaded["fuzzy_rules"][0]["type"] == "FUZZY"
-        assert "jaro_winkler_similarity" in loaded["fuzzy_rules"][0]["score_expr"]
+        assert loaded.get("external_edges") in (None, [])
         assert len(loaded["survivorship"]) == 1
         assert loaded["survivorship"][0]["strategy"] == "PRIORITY"
 
-        # 4. Run pipeline WITH fuzzy rule active (blocking_key='email' is an identifier, score_expr uses attribute 'first_name')
+        # 4. Run pipeline
         run_resp = client.post(
             "/api/setup/run",
             json={"mode": "FULL", "strict": False, "max_iterations": 10, "dry_run": False},
@@ -415,12 +404,11 @@ class TestSetupWizardAndExplorerE2E:
         assert len(alice_clusters) == 1
         resolved_id = alice_clusters[0]["resolved_id"]
 
-        # 7. Verify ClusterDetail includes Golden Profile with PRIORITY winner ('Alice_CRM') and super_cluster_id
+        # 7. Verify ClusterDetail includes Golden Profile with PRIORITY winner ('Alice_CRM')
         detail_resp = client.get(f"/api/clusters/{resolved_id}")
         assert detail_resp.status_code == 200
         detail = detail_resp.json()
         assert detail["cluster_size"] == 2
-        assert detail["super_cluster_id"] == resolved_id
         assert detail["golden_profile"] is not None
         assert detail["golden_profile"].get("first_name") == "Alice_CRM"
 
@@ -435,10 +423,10 @@ class TestSetupWizardAndExplorerE2E:
         missing_run = client.get("/api/runs/nonexistent_run_123")
         assert missing_run.status_code == 404
 
-    def test_fuzzy_super_cluster_merges_distinct_exact_clusters(self, client, tmp_path):
+    def test_external_edges_merge_distinct_exact_clusters(self, client, tmp_path):
         import duckdb
 
-        db_path = str(tmp_path / "fuzzy_merge.duckdb")
+        db_path = str(tmp_path / "external_merge.duckdb")
         conn = duckdb.connect(db_path)
         conn.execute("CREATE SCHEMA IF NOT EXISTS raw")
         conn.execute("""
@@ -451,6 +439,8 @@ class TestSetupWizardAndExplorerE2E:
                 ('u1', 'jon.smith@a.com', 'smith', 'Jonathan', '2026-01-01 00:00:00'),
                 ('u2', 'jonathan.s@b.com', 'smith', 'Jonathon', '2026-01-02 00:00:00')
         """)
+        conn.execute("CREATE TABLE raw.ml_pairs (l_id VARCHAR, r_id VARCHAR, prob DOUBLE)")
+        conn.execute("INSERT INTO raw.ml_pairs VALUES ('u1', 'u2', 0.91)")
         conn.close()
 
         client.post("/api/setup/connect", json={"platform": "duckdb", "params": {"path": db_path}})
@@ -478,14 +468,18 @@ class TestSetupWizardAndExplorerE2E:
                     "canonicalize": "LOWERCASE",
                 }
             ],
-            "fuzzy_rules": [
+            "external_edges": [
                 {
-                    "id": "fuzzy_first_name",
-                    "type": "FUZZY",
-                    "blocking_key": "last_name",
-                    "score_expr": "jaro_winkler_similarity(<a>.first_name, <b>.first_name)",
-                    "threshold": 0.85,
-                    "priority": 2,
+                    "id": "ext_ml_name",
+                    "table": "raw.ml_pairs",
+                    "edge_type": "EXT_ML",
+                    "left_entity_key": "l_id",
+                    "right_entity_key": "r_id",
+                    "left_source": "'raw_users'",
+                    "right_source": "'raw_users'",
+                    "score_expr": "prob",
+                    "min_score": 0.85,
+                    "max_degree": 25,
                 }
             ],
             "survivorship": [],
@@ -500,10 +494,10 @@ class TestSetupWizardAndExplorerE2E:
         assert run_resp.json()["status"] == "SUCCESS"
 
         c1 = client.get("/api/clusters/raw_users:u1").json()
-        c2 = client.get("/api/clusters/raw_users:u2").json()
-        assert c1["resolved_id"] != c2["resolved_id"]
-        assert c1["super_cluster_id"] is not None
-        assert c1["super_cluster_id"] == c2["super_cluster_id"]
+        assert c1["cluster_size"] == 2
+        assert {e["entity_key"] for e in c1["entities"]} == {"raw_users:u1", "raw_users:u2"}
+        assert c1["confidence_breakdown"]["has_external_bridge"] is True
+        assert any(e["score"] == pytest.approx(0.91) for e in c1["edges"])
 
     def test_rbac_blocks_viewer_on_write_endpoints(self, monkeypatch):
         async def _viewer_user():
@@ -542,11 +536,9 @@ class TestSetupWizardAndExplorerE2E:
 Deep API & CLI integration tests covering:
 1. Connected Dashboard endpoints (/api/metrics/summary, /api/metrics/distribution, /api/metrics/rules, /api/alerts)
 2. Setup discovery endpoints (/api/setup/discover/tables, /api/setup/discover/columns)
-3. Dialect-specific fuzzy templates (/api/setup/fuzzy-templates) across DuckDB, Snowflake, BigQuery, Databricks
+3. Removal of legacy /api/setup/fuzzy-templates endpoint (returns 404)
 4. Full CLI command execution (idr init, idr config validate/generate/apply, idr run FULL/INCR/dry-run/strict, idr quickstart)
 """
-
-from unittest.mock import MagicMock
 
 import duckdb
 import pytest
@@ -623,7 +615,7 @@ class TestConnectedDashboardAndDiscoveryAPI:
                     "max_group_size": 100,
                 },
             ],
-            "fuzzy_rules": [],
+            "external_edges": [],
             "survivorship": [],
         }
         assert client.post("/api/setup/config/save", json={"config": cfg}).status_code == 200
@@ -658,27 +650,9 @@ class TestConnectedDashboardAndDiscoveryAPI:
         assert len(alerts) >= 1
         assert any("skipped" in a["message"].lower() for a in alerts)
 
-    @pytest.mark.parametrize(
-        "dialect,expected_snippet",
-        [
-            ("duckdb", "jaro_winkler_similarity(<a>.{col}, <b>.{col})"),
-            ("snowflake", "(JAROWINKLER_SIMILARITY(<a>.{col}, <b>.{col}) / 100.0)"),
-            ("bigquery", "LEVENSHTEIN(<a>.{col}, <b>.{col})"),
-            ("databricks", "levenshtein(<a>.{col}, <b>.{col})"),
-        ],
-    )
-    def test_fuzzy_templates_for_all_four_dialects(self, client, dialect, expected_snippet):
-        fake_adapter = MagicMock()
-        fake_adapter.dialect = dialect
-        get_manager().set_adapter_for_user("dev-user", fake_adapter, {"platform": dialect})
-
+    def test_removed_fuzzy_templates_endpoint_returns_404(self, client):
         resp = client.get("/api/setup/fuzzy-templates")
-        assert resp.status_code == 200
-        templates = resp.json()["templates"]
-        assert len(templates) >= 2
-        assert any(expected_snippet in t["sql_template"] for t in templates)
-        for t in templates:
-            assert 0.0 < t["default_threshold"] <= 1.0
+        assert resp.status_code == 404
 
 
 class TestCLIEndToEnd:

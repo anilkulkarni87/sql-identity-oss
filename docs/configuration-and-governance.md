@@ -83,16 +83,20 @@ rules:
     priority: 3
     max_group_size: 100
 
-# 3. Optional Probabilistic Fuzzy Rules (Post-Deterministic Super-Clustering)
-fuzzy_rules:
-  - id: fuzzy_name_match
-    name: First + Last Name Jaro-Winkler
-    blocking_key: "CONCAT(SOUNDEX(last_name), '_', SUBSTR(UPPER(first_name), 1, 1))"
-    score_expr:
-      default: "idr_meta.jaro_winkler_similarity(<a>, <b>)"
-      bigquery: "1.0 - SAFE_DIVIDE(CAST(EDIT_DISTANCE(<a>, <b>) AS FLOAT64), CAST(GREATEST(LENGTH(<a>), LENGTH(<b>), 1) AS FLOAT64))"
-    threshold: 0.88
-    priority: 100
+# 3. Optional External Probabilistic Edges (Splink / Zingg / ML Pair Tables)
+external_edges:
+  - id: splink_person_pairs
+    table: ml_out.splink_candidate_pairs
+    edge_type: SPLINK_PROB
+    left_entity_key: unique_id_l
+    right_entity_key: unique_id_r
+    left_source: source_dataset_l
+    right_source: source_dataset_r
+    score_expr: match_probability
+    min_score: 0.85
+    max_degree: 25
+    match_reason_expr: match_key
+    is_active: true
 
 # 4. Golden Profile Survivorship Rules
 survivorship:
@@ -242,7 +246,7 @@ idr privacy forget --platform duckdb --db demo.duckdb \
    - `idr_out.identity_resolved_membership_current`
    - `idr_out.identity_identifiers_current`
    - `idr_out.resolved_id_crosswalk`
-   - `idr_work.entities_delta`, `idr_work.identifiers_extracted`, `idr_work.identifiers_all`, `idr_work.entity_attributes`, `idr_work.edges_new`, `idr_work.lp_labels`
+   - `idr_work.entities_delta`, `idr_work.identifiers_extracted`, `idr_work.identifiers_all`, `idr_work.edges_new`, `idr_work.lp_labels`
 3. Recomputes or removes affected cluster summaries in `idr_out.identity_clusters_current` and `idr_out.golden_profiles`.
 4. Inserts an immutable Zero-PII audit record (`request_id`, `search_type`, `target_hash`, `resolved_id_hash`, `entities_purged`, `edges_purged`, `profiles_purged`, `status`, `requested_by`, `reason`, `executed_at`) into `idr_meta.privacy_audit_log`.
 

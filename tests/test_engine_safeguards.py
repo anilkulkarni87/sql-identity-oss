@@ -114,7 +114,7 @@ def test_nonconverged_lens_is_rejected_before_primary_publication(engine):
     assert outputs(a) == before
 
 
-@pytest.mark.parametrize("mutation", ["rule", "mapping", "attribute", "strict", "cap", "fuzzy"])
+@pytest.mark.parametrize("mutation", ["rule", "mapping", "attribute", "strict", "cap", "external_edge"])
 def test_incremental_matching_drift_requires_successful_full_rebuild(engine, mutation):
     a, _ = engine
     assert run(a).status == "SUCCESS"
@@ -136,7 +136,7 @@ def test_incremental_matching_drift_requires_successful_full_rebuild(engine, mut
         options["max_group_size"] = 50
     else:
         a.execute(
-            "INSERT INTO idr_meta.fuzzy_rule(rule_id,blocking_key_expr,score_expr,threshold,priority,is_active) VALUES('f','city','1',0.9,1,TRUE)"
+            "INSERT INTO idr_meta.external_edge_source(edge_source_id,table_fqn,edge_type,left_entity_key_expr,right_entity_key_expr,score_expr,min_score,max_degree,is_active) VALUES('ext','raw.ext_pairs','EXT_ML','l_key','r_key','score',0.9,25,TRUE)"
         )
     strict = options.pop("strict", True)
     result = IDRRunner(a).run(RunConfig(run_mode="INCR", strict=strict, **options))
@@ -228,17 +228,22 @@ def test_inconsistent_group_policy_fails_without_publishing(engine):
     assert outputs(a) == before
 
 
-def test_fuzzy_nonconvergence_blocks_primary_outputs(engine):
+def test_external_edge_nonconvergence_blocks_primary_outputs(engine):
     a, cfg = engine
     a.execute("UPDATE raw.records SET email='unique'||id||'@company.invalid',phone='unique'||id")
-    cfg["sources"][0]["attributes"].append({"name": "idx", "expr": "CAST(id AS INTEGER)"})
-    cfg["fuzzy_rules"] = [
+    a.execute(
+        "CREATE TABLE raw.ext_chain AS SELECT 'records:'||id AS l_key, 'records:'||CAST(CAST(id AS INTEGER)+1 AS VARCHAR) AS r_key, 0.95 AS score FROM raw.records WHERE CAST(id AS INTEGER) < 5"
+    )
+    cfg["external_edges"] = [
         {
             "id": "adjacent",
-            "blocking_key": "1",
-            "score_expr": "CASE WHEN ABS(CAST(<a>.idx AS INTEGER) - CAST(<b>.idx AS INTEGER))=1 THEN 1.0 ELSE 0.0 END",
-            "threshold": 0.9,
-            "priority": 1,
+            "table": "raw.ext_chain",
+            "edge_type": "EXT_ADJ",
+            "left_entity_key": "l_key",
+            "right_entity_key": "r_key",
+            "score_expr": "score",
+            "min_score": 0.9,
+            "max_degree": 25,
         }
     ]
     apply_config_to_warehouse(a, cfg)
@@ -247,7 +252,6 @@ def test_fuzzy_nonconvergence_blocks_primary_outputs(engine):
     result = IDRRunner(a).run(RunConfig(strict=False, max_iters=1))
     assert result.status == "FAILED"
     assert result.error_code == "GRAPH_NOT_CONVERGED"
-    assert "fuzzy" in result.error
     assert outputs(a) == before
 
 

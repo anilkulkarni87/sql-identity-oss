@@ -130,7 +130,6 @@ export default function StepMap({
     const [aiGrain, setAiGrain] = useState<'individual' | 'household' | 'account'>(initialConfig?.ai_assistance?.grain || 'individual');
     const [aiEventPolicy, setAiEventPolicy] = useState<'bridge' | 'include' | 'exclude'>(initialConfig?.ai_assistance?.event_policy || 'bridge');
     const [aiSystemOfRecord, setAiSystemOfRecord] = useState<string>(initialConfig?.ai_assistance?.system_of_record || '');
-    const [aiFuzzy, setAiFuzzy] = useState(initialConfig?.ai_assistance?.fuzzy || false);
     const [proposalBase, setProposalBase] = useState('');
     const [advancedPolicy, setAdvancedPolicy] = useState(initialConfig?.ai_assistance || {...defaultAIContext});
     const [aiReport, setAiReport] = useState<Awaited<ReturnType<typeof api.suggestConfigAi>> | null>(null);
@@ -139,14 +138,14 @@ export default function StepMap({
     const [previousAiDraft, setPreviousAiDraft] = useState<{ config: IDRConfig; tables: string[] } | null>(null);
 
     const generationContext = {...advancedPolicy, grain: aiGrain, event_policy: aiEventPolicy,
-        system_of_record: aiSystemOfRecord || null, fuzzy: aiFuzzy,
+        system_of_record: aiSystemOfRecord || null,
         objectives: Array.from(new Set([...(advancedPolicy.objectives || []), ...localGoalObjectives(aiGoal)]))};
 
     useEffect(() => {
         const next = initialConfig?.ai_assistance;
         if (next) {
             setAiGrain(next.grain); setAiEventPolicy(next.event_policy);
-            setAiSystemOfRecord(next.system_of_record || ''); setAiFuzzy(next.fuzzy); setAdvancedPolicy(next);
+            setAiSystemOfRecord(next.system_of_record || ''); setAdvancedPolicy(next);
         }
     }, [initialConfig?.ai_assistance]);
 
@@ -274,7 +273,7 @@ export default function StepMap({
             ...base,
             sources: builtSources,
             rules,
-            fuzzy_rules: base.fuzzy_rules || [],
+            external_edges: base.external_edges || [],
             survivorship: base.survivorship || [],
         };
     };
@@ -613,7 +612,7 @@ export default function StepMap({
                             <Bot className="w-3.5 h-3.5 text-accent shrink-0" />
                             AI Options (Optional)
                             <span className="text-[11px] font-normal text-ink-muted">
-                                — Zero-PII profiling · {aiFuzzy ? 'Fuzzy ON' : 'Exact only'} · {aiEventPolicy === 'bridge' ? 'Bridge events' : aiEventPolicy === 'include' ? 'Include events' : 'Exclude events'}
+                                — Zero-PII profiling · Deterministic Exact rules · {aiEventPolicy === 'bridge' ? 'Bridge events' : aiEventPolicy === 'include' ? 'Include events' : 'Exclude events'}
                             </span>
                         </span>
                         <span className="text-[11px] text-ink-muted">Customize goal, system of record, or constraints</span>
@@ -632,10 +631,6 @@ export default function StepMap({
                             />
                         </div>
                         <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                            <label className="inline-flex items-center gap-1.5 text-ink-secondary cursor-pointer">
-                                <input type="checkbox" checked={aiFuzzy} onChange={e => setAiFuzzy(e.target.checked)} className="rounded border-line-strong text-accent" />
-                                Allow fuzzy matching proposals
-                            </label>
                             <label className="inline-flex items-center gap-1.5 text-ink-muted">
                                 <span className="font-medium">Event Tables:</span>
                                 <select

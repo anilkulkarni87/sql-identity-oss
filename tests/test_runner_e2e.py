@@ -439,7 +439,7 @@ def test_pii_hashing_mode(idr_env, monkeypatch):
 """
 Deep E2E scenario tests for SQL Identity Resolution pipeline:
 1. Dry-run mode (NEW, MOVED, UNCHANGED diff calculation & non-mutation of current tables)
-2. Strict mode (deterministic-only bypass of fuzzy rules vs full fuzzy super-clustering)
+2. Strict mode (deterministic-only bypass of external_edges vs full scored ingestion)
 3. 4-hop transitive graph resolution across 3 source tables and 4 identifier types
 4. Identifier exclusions (EXACT and LIKE wildcard patterns)
 5. Preflight concurrency lock & automatic stale RUNNING recovery (>4h)
@@ -522,7 +522,7 @@ def test_dry_run_mode_computes_diffs_without_mutating_production_tables(duck_env
     assert summary[0]["unchanged_entities"] == 1
 
 
-def test_strict_mode_bypasses_fuzzy_matching(duck_env):
+def test_strict_mode_bypasses_external_edges(duck_env):
     adapter = duck_env
     adapter.execute("""
         CREATE TABLE raw_users (
@@ -531,6 +531,8 @@ def test_strict_mode_bypasses_fuzzy_matching(duck_env):
         INSERT INTO raw_users VALUES
             ('u1', 'steven@a.com', 'miller', 'Steven', '2026-01-01 00:00:00'),
             ('u2', 'stephen@b.com', 'miller', 'Stephen', '2026-01-01 00:00:00');
+        CREATE TABLE ml_user_pairs (l_key VARCHAR, r_key VARCHAR, prob DOUBLE);
+        INSERT INTO ml_user_pairs VALUES ('users:u1', 'users:u2', 0.93);
 
         INSERT INTO idr_meta.source_table (table_id, table_fqn, entity_type, entity_key_expr, watermark_column, watermark_lookback_minutes, is_active) VALUES
             ('users', 'raw_users', 'PERSON', 'id', 'updated_at', 0, TRUE);
@@ -538,30 +540,30 @@ def test_strict_mode_bypasses_fuzzy_matching(duck_env):
             ('r_email', 'email', 'LOWERCASE', 1000, 1, TRUE);
         INSERT INTO idr_meta.identifier_mapping (table_id, identifier_type, identifier_value_expr, is_hashed) VALUES
             ('users', 'email', 'email', FALSE);
-        INSERT INTO idr_meta.entity_attribute_mapping (table_id, attribute_name, attribute_expr) VALUES
-            ('users', 'last_name', 'last_name'),
-            ('users', 'first_name', 'first_name');
-        INSERT INTO idr_meta.fuzzy_rule (rule_id, rule_name, blocking_key_expr, score_expr, threshold, priority, is_active) VALUES
-            ('f_name', 'Name Sim', 'last_name', 'jaro_winkler_similarity(<a>.first_name, <b>.first_name)', 0.80, 1, TRUE);
+        INSERT INTO idr_meta.external_edge_source (
+            edge_source_id, table_fqn, edge_type, left_entity_key_expr, right_entity_key_expr,
+            score_expr, min_score, max_degree, is_active
+        ) VALUES
+            ('ext_ml', 'ml_user_pairs', 'EXT_ML', 'l_key', 'r_key', 'prob', 0.80, 25, TRUE);
     """)
 
     runner = IDRRunner(adapter)
 
-    # 1. Run with strict=True -> fuzzy rule must be skipped
+    # 1. Run with strict=True -> external_edges must be skipped
     res_strict = runner.run(RunConfig(run_mode="FULL", strict=True))
     assert res_strict.status == "SUCCESS"
     rows_strict = adapter.query(
-        "SELECT entity_key, resolved_id, super_cluster_id FROM idr_out.identity_resolved_membership_current ORDER BY entity_key"
+        "SELECT entity_key, resolved_id FROM idr_out.identity_resolved_membership_current ORDER BY entity_key"
     )
-    assert rows_strict[0]["super_cluster_id"] != rows_strict[1]["super_cluster_id"]
+    assert rows_strict[0]["resolved_id"] != rows_strict[1]["resolved_id"]
 
-    # 2. Run with strict=False -> fuzzy rule merges u1 and u2 into a shared super_cluster_id
-    res_fuzzy = runner.run(RunConfig(run_mode="FULL", strict=False))
-    assert res_fuzzy.status == "SUCCESS"
-    rows_fuzzy = adapter.query(
-        "SELECT entity_key, resolved_id, super_cluster_id FROM idr_out.identity_resolved_membership_current ORDER BY entity_key"
+    # 2. Run with strict=False -> external_edges merges u1 and u2 into one cluster
+    res_ext = runner.run(RunConfig(run_mode="FULL", strict=False))
+    assert res_ext.status == "SUCCESS"
+    rows_ext = adapter.query(
+        "SELECT entity_key, resolved_id FROM idr_out.identity_resolved_membership_current ORDER BY entity_key"
     )
-    assert rows_fuzzy[0]["super_cluster_id"] == rows_fuzzy[1]["super_cluster_id"]
+    assert rows_ext[0]["resolved_id"] == rows_ext[1]["resolved_id"]
 
 
 def test_four_hop_transitive_chain_across_three_sources(duck_env):
