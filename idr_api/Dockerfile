@@ -21,7 +21,10 @@ COPY idr_enterprise/ idr_enterprise/
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir ".[${IDR_PIP_EXTRAS}]" \
     && pip uninstall -y setuptools wheel \
-    && rm -rf /root/.cache/pip
+    && rm -rf /root/.cache/pip \
+       /usr/local/lib/python*/ensurepip \
+       /usr/local/lib/python*/site-packages/setuptools* \
+       /usr/local/lib/python*/site-packages/wheel*
 
 # Create data directory
 RUN mkdir -p /data
