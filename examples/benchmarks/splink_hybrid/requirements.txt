@@ -1,0 +1,6 @@
+# Optional dependencies for running the official FEBRL4 + Splink 4 backend.
+# Core sql-identity-resolution does NOT depend on these packages; run_benchmark.py
+# falls back cleanly to a DuckDB SQL Fellegi-Sunter scorer when they are absent.
+splink>=4.0.0
+recordlinkage>=0.16
+pandas>=2.0.0

@@ -15,6 +15,9 @@
 - Engine Safeguards: https://anilkulkarni87.github.io/sql-identity-oss/#docs/engine-safeguards.md
 - Databricks App Deployment: https://anilkulkarni87.github.io/sql-identity-oss/#docs/databricks-app.md
 - Warehouses, Schema & Benchmarks: https://anilkulkarni87.github.io/sql-identity-oss/#docs/warehouses-and-schema.md
+- Accuracy & Hybrid Benchmarks (`FEBRL4` / Splink): https://anilkulkarni87.github.io/sql-identity-oss/#docs/benchmarks.md
+- Security Policy & Deployment Checklist: https://github.com/anilkulkarni87/sql-identity-oss/blob/main/SECURITY.md
+- `idr-context` Client Recipes: https://github.com/anilkulkarni87/sql-identity-oss/blob/main/examples/context/client_recipes.md
 - Autonomous Agent Skill (`SKILL.md`): https://github.com/anilkulkarni87/sql-identity-oss/blob/main/skills/sql-identity-resolution/SKILL.md
 
 ## Headless Interfaces
@@ -22,13 +25,15 @@
   - Lifecycle: `idr init`, `idr doctor`, `idr bootstrap`, `idr config apply|validate|history|rollback|export-dbt`, `idr run --mode FULL|INCR [--config <file> --dry-run [--critique]] [--emit-profile-provenance --emit-profile-quality --activation-delta]`, `idr evaluate`, `idr privacy forget`, `idr plugins list`, `idr capabilities --json`
   - Discovery & Stewardship: `idr discover tables|columns`, `idr clusters list|get|search`, `idr profiles get|quality|provenance`, `idr overrides add|list|remove`, `idr exclusions add|list|remove`, `idr external-edges list|add|remove`, `idr runs list|get|delta`, `idr lenses list|create|delete|diff`
   - Semantic & Segments: `idr semantic inspect|export|publish`, `idr segments suggest|create|list|preview|materialize|delete`
+  - Domain Context Wrapper (`idr-context`): `idr-context kb ingest|search|list`, `idr-context policy init|bootstrap|verify`, `idr-context metrics query`, `idr-context mcp --context <dir> [--transport stdio|streamable-http]`
   - AI & Prompt Evals: `idr ai test|models|ask|generate-config|review|profile-preview|compare|eval [--live]`, `idr explain [--inspect-prompt]`, `idr triage [--inspect-prompt]`
 - **Governance & Prompt Boundary (`v0.8.0`)**: Automatic 4-engine catalog `COMMENT` & tag ingestion (DuckDB comments, BigQuery `policy_tags`/`labels`, Snowflake `TAG_REFERENCES`, Databricks `column_tags`) feeds AI Config (`hint_entity_kind`, masked-column exclusion) and Semantic Catalog (`golden_profiles` PII inheritance); nested JSON masking normalizes warehouse mask sentinels (`***MASKED***`, `REDACTED`, `[REDACTED]`) to `<MASKED>`, auditable via `--inspect-prompt` (`prompt_sha256`).
 - **AI Assistant (Warehouse-Native + Ollama + BYOK)**: `IDR_LLM_PROVIDER` (`warehouse` | `ollama` | `openai` | `anthropic` | `gemini` | `openai_compatible`), `IDR_LLM_MODEL`, `IDR_LLM_BASE_URL`, `IDR_LLM_API_KEY`, `IDR_LLM_MASK_PII` (auto-enabled for non-local endpoints; `warehouse` uses Snowflake Cortex, Databricks `ai_query`, BigQuery ML, or local Ollama on DuckDB)
 - **Python SDK**: `from idr_core.runner import IDRRunner, RunConfig`
 - **Plugin Entry Points**: `idr.canonicalizers`, `idr.survivorship_strategies`, `idr.adapters`
 - **dbt Package**: `dbt_idr` (7 seed CSVs via `idr dbt export` or `idr config export-dbt`)
-- **MCP Server (39 tools)**: `idr mcp` (`stdio`) or FastAPI `POST /mcp` (`streamable-http`) — includes `resolve_entity_360`, `forget_entity_identity` (2-step token), `list_external_edges`, `get_semantic_catalog`, `export_semantic_spec`, `suggest_segments`, `preview_segment`, `materialize_segment`, `run_tiered_triage`, `get_activation_delta`, `generate_idr_rules`, `explain_cluster_bridge`, plus resource `idr://semantic/golden-catalog`
+- **MCP Server (39 base tools + 9 `idr_context` tools)**: `idr mcp` (`stdio`) or opt-in authenticated `POST /mcp` (`IDR_ENABLE_REMOTE_MCP=true`, `MCPAuthMiddleware`, strict per-user adapter scoping) — includes `resolve_entity_360`, `forget_entity_identity` & `manage_identity_override` (both default `dry_run=True` with single-use tokens), `list_external_edges`, `get_semantic_catalog`, `export_semantic_spec`, `suggest_segments`, `preview_segment`, `materialize_segment`, `run_tiered_triage`, `get_activation_delta`, `generate_idr_rules`, `explain_cluster_bridge`, plus resource `idr://semantic/golden-catalog`.
+- **Security Posture**: PyJWT (`RS256`/JWK) OIDC auth, `IDR_TRUSTED_PROXIES` CIDR allowlist for Databricks Apps headers, `IDR_ENFORCE_RBAC=true`, loopback Docker defaults, non-optional remote PII masking + DNS/metadata SSRF blocking, and fail-closed RTBF across all derived tables. See `SECURITY.md`.
 - **Webhooks**: set `IDR_WEBHOOK_URL` (+ optional `IDR_WEBHOOK_SECRET`) for `run.completed`, `run.failed`, `guardrail.skipped_groups_spike`, `crosswalk.cluster_changes`, `privacy.erasure_completed`
 
 ## Autonomous Agent End-to-End Workflow
