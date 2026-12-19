@@ -1,0 +1,104 @@
+# ==============================================================================
+# FEBRL3 Hybrid Benchmark: Multi-Duplicate Deduplication (Cluster Sizes 1..6)
+# ==============================================================================
+# Single-source deduplication stress-testing transitive chaining, max_degree,
+# Golden Layer v2 provenance/quality, and Multi-Lens reconciliation.
+# ==============================================================================
+
+sources:
+  - id: febrl3
+    table: raw.febrl3
+    entity_type: PRIMARY
+    entity_kind: person
+    entity_key: rec_id
+    watermark_column: updated_at
+    identifiers:
+      - type: SSN
+        expr: "NULLIF(TRIM(soc_sec_id), '')"
+      - type: NAME_DOB_ZIP
+        expr: "CASE WHEN NULLIF(TRIM(surname), '') IS NOT NULL AND NULLIF(TRIM(date_of_birth), '') IS NOT NULL AND NULLIF(TRIM(postcode), '') IS NOT NULL THEN CONCAT(LOWER(TRIM(surname)), '|', TRIM(date_of_birth), '|', TRIM(postcode)) ELSE NULL END"
+    attributes:
+      - name: given_name
+        expr: given_name
+      - name: surname
+        expr: surname
+      - name: suburb
+        expr: suburb
+      - name: state
+        expr: state
+      - name: postcode
+        expr: postcode
+      - name: date_of_birth
+        expr: date_of_birth
+      - name: customer_segment
+        expr: customer_segment
+      - name: marketing_opt_in
+        expr: marketing_opt_in
+
+rules:
+  - id: R_SSN_EXACT
+    type: SSN
+    priority: 1
+    canonicalize: NONE
+    max_group_size: 50
+
+  - id: R_NAME_DOB_ZIP
+    type: NAME_DOB_ZIP
+    priority: 2
+    canonicalize: LOWERCASE
+    max_group_size: 50
+
+external_edges:
+  - id: splink_febrl3_pairs
+    table: ml_out.splink_candidate_pairs
+    edge_type: SPLINK_PROB
+    left_entity_key: unique_id_l
+    right_entity_key: unique_id_r
+    left_source: source_dataset_l
+    right_source: source_dataset_r
+    score_expr: match_probability
+    min_score: 0.85
+    max_degree: 10
+    match_reason_expr: match_key
+    is_active: true
+
+lenses:
+  - id: strict_deterministic
+    include_types: [SSN, NAME_DOB_ZIP]
+    is_active: true
+
+  - id: hybrid_splink
+    include_types: [SSN, NAME_DOB_ZIP, SPLINK_PROB]
+    min_edge_score: 0.85
+    is_active: true
+
+survivorship:
+  - attribute: given_name
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: surname
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: suburb
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: state
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: postcode
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: date_of_birth
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: customer_segment
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: marketing_opt_in
+    strategy: RECENCY
+    recency_field: updated_at
+
+golden_profile_options:
+  emit_provenance: true
+  emit_quality: true
+  lenses: [strict_deterministic, hybrid_splink]

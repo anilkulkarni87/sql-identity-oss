@@ -10,7 +10,7 @@
 [![Databricks](https://img.shields.io/badge/Databricks-✓-FF3621?logo=databricks&logoColor=white)](https://databricks.com/)
 [![DuckDB](https://img.shields.io/badge/DuckDB-✓-FFF000?logo=duckdb&logoColor=black)](https://duckdb.org/)
 
-**Headless, warehouse-native entity resolution** for modern data warehouses. Unify entities across any domain—customers, patients & providers, B2B organizations, suppliers, or financial accounts—via CLI, Python, dbt, FastAPI, or Remote MCP (`/mcp`), with an optional Workbench UI. **Zero data movement. 100% SQL-auditable.**
+**Governed identity context for AI agents — warehouse-native, zero-PII, and 100% SQL-auditable.** Unify entities across any domain—customers, patients & providers, B2B organizations, suppliers, or financial accounts—via CLI, Python, dbt, FastAPI, or MCP (`stdio` / opt-in authenticated Streamable HTTP), with an optional Workbench UI and isolated `idr_context` wrapper for team playbooks and k-anonymized analytics. **Zero data movement.**
 
 ## ⚡ 60-Second Demo
 
@@ -39,11 +39,12 @@ That's it! The engine will:
 
 ## ✨ Key Features (`v0.8.0`)
 
-- **Unified Core Package (`v0.8.0`)** — Headless-first execution via `idr_core`, full-parity CLI (`--json`), Python SDK, `dbt_idr`, FastAPI (66 endpoints), and Remote `/mcp`.
+- **Unified Core Package (`v0.8.0`)** — Headless-first execution via `idr_core`, full-parity CLI (`--json`), Python SDK, `dbt_idr`, FastAPI (63 `/api/*` endpoints + `/metrics` + SPA), and opt-in authenticated Remote `/mcp`.
+- **🛡️ Governed Domain Context Wrapper (`idr_context`)** — Isolated optional wrapper (`pip install -e '.[context]'`, `idr-context` CLI) pairing an unconstrained team Knowledge Base (SQLite FTS5) with an optional `policy.yaml` (`idr-context policy bootstrap|verify`), 4-dialect k-anonymized `query_golden_metrics`, and a policy-enforcing MCP server (**9 tools, 3 resources, 3 prompts**). See [Client Recipes](examples/context/client_recipes.md).
 - **🏆 Golden Layer v2** — Consolidated `idr_out.golden_profiles` with per-attribute lineage (`golden_profile_provenance`), completeness & conflict scoring (`golden_profile_quality`), cross-source type reconciliation (`UNION ALL` widening + native Snowflake scalar casting), and lens-scoped profiles (`golden_profiles_<lens>`).
 - **🧭 Domain-Generic Semantic Publishing & Governed Segments** — Zero-PII `SemanticCatalog` (`idr semantic inspect`) across dynamic `entity_kind`s (`patient`/`provider`, `organization`/`supplier`, `person`), inheriting source catalog `COMMENT` & governance tags (`policy_tags`, `TAG_REFERENCES`, UC `column_tags`); native exports (`idr semantic export`) to **Snowflake Semantic Views**, **Databricks Metric Views**, **dbt + MetricFlow**, and JSON manifests; warehouse `COMMENT` / `SET OPTIONS` publishing; read-only SQL validated segments (`idr segments create|preview|materialize`) with quality/confidence gates and Zero-PII AI discovery (`idr segments suggest`).
 - **🖥️ Full-Parity CLI & Autonomous 4-Platform Agent Skill** — Complete `--json` CLI coverage (`discover`, `clusters`, `profiles`, `overrides`, `exclusions`, `runs`, `lenses`, `semantic`, `segments`, `capabilities`), `idr ai eval` offline/live prompt contract benchmarks, and a live-verified agent runbook in [SKILL.md](skills/sql-identity-resolution/SKILL.md).
-- **🤖 38-Tool Agent-Native MCP Server & Zero-PII AI Architect** — 38 MCP tools + `/mcp` Streamable HTTP (`resolve_entity_360`, `get_semantic_catalog`, `export_semantic_spec`, `suggest_segments`, `preview_segment`, `materialize_segment`, `forget_entity_identity` with 2-step confirmation tokens), built-in **AI Copilot (`⌘K`)**, **AI Suggest Config** (5-step SSE), and **Closed-Loop Dry-Run AI Graph Critique**.
+- **🤖 39-Tool Base MCP Server (+9 `idr_context` Tools) & Zero-PII AI Architect** — 39 core MCP tools (`resolve_entity_360`, `get_semantic_catalog`, `export_semantic_spec`, `suggest_segments`, `preview_segment`, `materialize_segment`, `forget_entity_identity` & `manage_identity_override` defaulting to `dry_run=True` with single-use confirmation tokens), built-in **AI Copilot (`⌘K`)**, **AI Suggest Config** (5-step SSE), and **Closed-Loop Dry-Run AI Graph Critique**.
 - **🎨 Daylight / Dark Workbench (`idr ui`)** — 4-tab Identity Studio, `Run Pipeline` slide-over drawer, 7:5 Cytoscape Explorer with Multi-Lens diff & GDPR Forget, and the new **Semantic & Segments** (`/semantic`) workbench.
 - **🎯 Confidence Scoring, Lenses & Event Webhooks** — Continuous cluster confidence (`0.0–1.0`), policy-scoped lenses (`strict_person`, `household`, `org_parent`), opt-in `identity_activation_delta`, ephemeral `--dry-run`, config rollback, and HMAC-signed webhooks.
 
@@ -69,7 +70,7 @@ graph LR
     subgraph "Interfaces"
         CLI["CLI (--json) & SKILL.md"]
         API["REST API & Workbench UI"]
-        MCP["38-Tool MCP (/mcp)"]
+        MCP["39-Tool MCP + 9 idr_context Tools"]
         BI["Snowflake / Databricks / dbt"]
     end
 
@@ -127,7 +128,7 @@ idr ui --db demo.duckdb
 
 ### Option 2: AI Agent (MCP) & Local Ollama / BYOK / Prompt Evals
 
-Enable your AI assistant (Antigravity, Codex, Cursor, Claude) via the 38-tool FastMCP server, or run prompt contracts & built-in AI triage:
+Enable your AI assistant (Antigravity, Codex, Cursor, Claude, Open WebUI/Ollama) via the 39-tool base FastMCP server or the 9-tool policy-enforcing `idr-context` wrapper (`stdio` default; remote `/mcp` disabled by default behind `IDR_ENABLE_REMOTE_MCP=true` + auth):
 
 ```bash
 # Prompt contract & cross-warehouse policy-equivalence benchmark ($0 offline + optional live cloud benchmark)
@@ -186,9 +187,31 @@ Pre-built configurations for common use cases (and custom domain isolation via `
 | [Financial](examples/templates/financial/) | Counterparty & account linking | account_id, email, SSN |
 | [B2B SaaS](examples/templates/b2b_saas/) | Organization & lead deduplication | email, domain, EIN, company_name |
 
-## 🧪 Testing & Production Benchmarks
+## 🔐 Security & Compliance Posture
 
-- **Live Benchmarks (6.3M Entities, 15 Source Tables → 5.38M Edges → 1.54M Clusters)**:
+See [SECURITY.md](SECURITY.md) for the full deployment checklist and reporting policy:
+- **Auth & Isolation:** PyJWT (`RS256`/JWK) OIDC validation, optional `IDR_TRUSTED_PROXIES` CIDR allowlist for Databricks Apps headers, conditional RBAC (`IDR_ENFORCE_RBAC=true`), and baseline security headers + sliding-window rate limiting.
+- **Credential Safety:** `GET /api/setup/discovered-connections` passes through `require_write_access`, allow-lists non-secret fields only, and binds TTL-limited `discovery_id` handles to the requesting user.
+- **Safe Defaults & Remote MCP:** All Compose stacks bind published ports to `127.0.0.1` with dev auth off (`IDR_ALLOW_INSECURE_DEV_AUTH=false`). Remote `/mcp` is disabled by default (`IDR_ENABLE_REMOTE_MCP=false`), authenticated via `MCPAuthMiddleware`, and scoped strictly per user.
+- **Zero-PII & Fail-Closed RTBF:** Remote LLM endpoints enforce mandatory PII masking plus scheme/metadata/DNS-link-local SSRF blocking; `PrivacyManager.forget()` cascades across core, lens, quality/provenance, grouped, segment, and evaluation tables and fails closed on any error.
+- **CI Gates:** Blocking `ruff check .`, `pip-audit`, package smoke tests (`idr` + `idr-context`), and GitHub CodeQL (`python`, `javascript-typescript`).
+
+## 🧪 Testing & Benchmarks
+
+- **Hybrid Accuracy Suite (Official Public Datasets, DuckDB `1.5.6`):**
+
+| Dataset (`entity_kind`) | Matcher | Deterministic SQL F1 (R) | Probabilistic / ML F1 (R) | Hybrid F1 (R) | Precision | Total Runtime |
+|---|---|---:|---:|---:|---:|---:|
+| **FEBRL4** (`person`, 10K, w/ SSN) | Splink `5.0.0` | 0.9798 (0.9604) | 0.9949 (0.9906) | **0.9982 (0.9972)** | 0.9992 | 0.938s |
+| **FEBRL4 No-SSN** (`person`, 10K, CRM) | Splink `5.0.0` | 0.6633 (0.4962) | 0.9825 (0.9672) | **0.9825 (0.9672)** | 0.9983 | 0.766s |
+| **FEBRL3 Dedup** (`person`, 5K, w/ SSN) | Splink `5.0.0` | 0.9671 (0.9364) | 0.9937 (0.9882) | **0.9974 (0.9956)** | 0.9992 | 0.543s |
+| **FEBRL3 No-SSN** (`person`, 5K, CRM) | Splink `5.0.0` | 0.5411 (0.3709) | 0.9774 (0.9566) | **0.9774 (0.9566)** | 0.9992 | 0.533s |
+| **Magellan `Abt-Buy`** (`product`, 2.2K) | TF-IDF (unsupervised) | 0.4990 (0.3488) | 0.5671 (0.4347) | **0.6724 (0.5894)** | 0.7827 | 1.209s |
+| **NCVR Temporal** (`person`, **1.33M**, 6-yr drift) | Splink `5.0.0` | 0.7972 (0.6684) | **0.9140** (0.8956) | **0.9126 (0.8981)** | 0.9276 | 57.97s |
+
+  Exact **100% parity** with Splink native clustering on FEBRL4/3, **+17.3 pts F1** over SKU SQL / **+10.5 pts F1** over TF-IDF on `Abt-Buy` (`entity_kind: product`), and **+11.5 pts F1 / +104.7K recovered voters** over deterministic SQL on **1.33M real NCVR voters** (plus `114` fewer FPs than Splink native clustering via `max_degree=5`). Reproduce via [examples/benchmarks/](examples/benchmarks/). Full sweeps, stage timings, and error anatomy in [docs/benchmarks.md](docs/benchmarks.md).
+
+- **Live Scale Benchmarks (6.3M Entities, 15 Source Tables → 5.38M Edges → 1.54M Clusters)**:
   - **DuckDB (Local)**: **94s (1.6 min)** (~67,000 entities/sec)
   - **Snowflake**: **170s (2.8 min)** (~37,000 entities/sec)
   - **Databricks SQL Warehouse**: **296s (4.9 min)** (~21,300 entities/sec)

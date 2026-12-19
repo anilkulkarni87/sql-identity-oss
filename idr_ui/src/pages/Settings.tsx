@@ -40,7 +40,7 @@ export default function Settings() {
     const handleQuickConnect = async (conn: any) => {
         setConnectingId(conn.id)
         try {
-            await api.setupConnect(conn.platform, conn.params || {})
+            await api.setupConnect(conn.platform, conn.params || {}, conn.discovery_id)
             await queryClient.invalidateQueries({ queryKey: ['setupStatus'] })
             await queryClient.invalidateQueries({ queryKey: ['health'] })
             await queryClient.invalidateQueries({ queryKey: ['aiConfig'] })

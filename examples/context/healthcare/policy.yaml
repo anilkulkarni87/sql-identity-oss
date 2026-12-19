@@ -1,0 +1,24 @@
+version: 1
+pack_id: healthcare_outreach
+name: Clinical Care Outreach Policy
+description: Pins patient entity_kind, redacts clinical_note, enforces quality floors and HIPAA-style small-cell suppression.
+domain: healthcare
+entity_kind: patient
+default_lens_id: default
+allowed_lenses: [default]
+mandatory_filters: []
+denied_columns:
+  - clinical_note
+quality_floors:
+  min_completeness: 0.75
+  min_confidence: 0.85
+  exclude_conflicts: true
+privacy:
+  min_k_anonymity: 11
+governance:
+  require_materialize_confirmation: true
+  max_segment_entities: 250000
+term_aliases:
+  high_risk_cohort: "risk_tier = 'HIGH'"
+verified_questions:
+  - "Show patient counts by care_program and risk_tier with average annual_claim_cost."

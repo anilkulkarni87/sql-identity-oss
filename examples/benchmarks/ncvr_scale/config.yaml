@@ -1,0 +1,134 @@
+# ==============================================================================
+# NCVR 1M+ Scale Temporal Benchmark (2020 Snapshot vs. Current Statewide)
+# ==============================================================================
+# Evaluates real-world longitudinal linkage over 1M+ North Carolina voters with
+# real address moves, marriage surname changes, typo drift, and hard household
+# negatives. `ncid` is held out strictly inside `raw.ncvr_truth`.
+# ==============================================================================
+
+sources:
+  - id: ncvr_2020
+    table: raw.ncvr_2020
+    entity_type: PRIMARY
+    entity_kind: person
+    entity_key: rec_id
+    watermark_column: updated_at
+    identifiers:
+      - type: NAME_YOB_ZIP
+        expr: "CASE WHEN NULLIF(TRIM(first_name), '') IS NOT NULL AND NULLIF(TRIM(last_name), '') IS NOT NULL AND NULLIF(TRIM(birth_year), '') IS NOT NULL AND NULLIF(TRIM(zip_code), '') IS NOT NULL THEN CONCAT(LOWER(TRIM(first_name)), '|', LOWER(TRIM(last_name)), '|', TRIM(birth_year), '|', TRIM(zip_code)) ELSE NULL END"
+      - type: NAME_YOB_ADDR
+        expr: "CASE WHEN NULLIF(TRIM(first_name), '') IS NOT NULL AND NULLIF(TRIM(last_name), '') IS NOT NULL AND NULLIF(TRIM(birth_year), '') IS NOT NULL AND NULLIF(TRIM(res_street_address), '') IS NOT NULL THEN CONCAT(LOWER(TRIM(first_name)), '|', LOWER(TRIM(last_name)), '|', TRIM(birth_year), '|', LOWER(TRIM(res_street_address))) ELSE NULL END"
+    attributes:
+      - name: first_name
+        expr: first_name
+      - name: last_name
+        expr: last_name
+      - name: birth_year
+        expr: birth_year
+      - name: zip_code
+        expr: zip_code
+      - name: res_street_address
+        expr: res_street_address
+      - name: county
+        expr: county
+      - name: party
+        expr: party
+      - name: gender
+        expr: gender
+
+  - id: ncvr_current
+    table: raw.ncvr_current
+    entity_type: PRIMARY
+    entity_kind: person
+    entity_key: rec_id
+    watermark_column: updated_at
+    identifiers:
+      - type: NAME_YOB_ZIP
+        expr: "CASE WHEN NULLIF(TRIM(first_name), '') IS NOT NULL AND NULLIF(TRIM(last_name), '') IS NOT NULL AND NULLIF(TRIM(birth_year), '') IS NOT NULL AND NULLIF(TRIM(zip_code), '') IS NOT NULL THEN CONCAT(LOWER(TRIM(first_name)), '|', LOWER(TRIM(last_name)), '|', TRIM(birth_year), '|', TRIM(zip_code)) ELSE NULL END"
+      - type: NAME_YOB_ADDR
+        expr: "CASE WHEN NULLIF(TRIM(first_name), '') IS NOT NULL AND NULLIF(TRIM(last_name), '') IS NOT NULL AND NULLIF(TRIM(birth_year), '') IS NOT NULL AND NULLIF(TRIM(res_street_address), '') IS NOT NULL THEN CONCAT(LOWER(TRIM(first_name)), '|', LOWER(TRIM(last_name)), '|', TRIM(birth_year), '|', LOWER(TRIM(res_street_address))) ELSE NULL END"
+    attributes:
+      - name: first_name
+        expr: first_name
+      - name: last_name
+        expr: last_name
+      - name: birth_year
+        expr: birth_year
+      - name: zip_code
+        expr: zip_code
+      - name: res_street_address
+        expr: res_street_address
+      - name: county
+        expr: county
+      - name: party
+        expr: party
+      - name: gender
+        expr: gender
+
+rules:
+  - id: R_NAME_YOB_ZIP
+    type: NAME_YOB_ZIP
+    priority: 1
+    canonicalize: LOWERCASE
+    max_group_size: 20
+
+  - id: R_NAME_YOB_ADDR
+    type: NAME_YOB_ADDR
+    priority: 2
+    canonicalize: LOWERCASE
+    max_group_size: 20
+
+external_edges:
+  - id: splink_ncvr_pairs
+    table: ml_out.ncvr_splink_pairs
+    edge_type: SPLINK_PROB
+    left_entity_key: unique_id_l
+    right_entity_key: unique_id_r
+    left_source: source_dataset_l
+    right_source: source_dataset_r
+    score_expr: match_probability
+    min_score: 0.98
+    max_degree: 5
+    match_reason_expr: match_key
+    is_active: true
+
+lenses:
+  - id: strict_deterministic
+    include_types: [NAME_YOB_ZIP, NAME_YOB_ADDR]
+    is_active: true
+
+  - id: hybrid_splink
+    include_types: [NAME_YOB_ZIP, NAME_YOB_ADDR, SPLINK_PROB]
+    min_edge_score: 0.98
+    is_active: true
+
+survivorship:
+  - attribute: first_name
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: last_name
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: birth_year
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: zip_code
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: res_street_address
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: county
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: party
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: gender
+    strategy: RECENCY
+    recency_field: updated_at
+
+golden_profile_options:
+  emit_provenance: true
+  emit_quality: true
+  lenses: [strict_deterministic, hybrid_splink]

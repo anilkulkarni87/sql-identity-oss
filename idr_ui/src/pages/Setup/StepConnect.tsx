@@ -22,6 +22,7 @@ interface StepConnectProps {
 export default function StepConnect({ onNext, isConnected = false, onCancel }: StepConnectProps) {
     const [platform, setPlatform] = useState('duckdb');
     const [params, setParams] = useState<any>({});
+    const [discoveryId, setDiscoveryId] = useState<string | undefined>(undefined);
     const [loading, setLoading] = useState(false);
     const [connectingId, setConnectingId] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -47,6 +48,7 @@ export default function StepConnect({ onNext, isConnected = false, onCancel }: S
             if (primaryConn) {
                 setPlatform(primaryConn.platform);
                 setParams({ ...(primaryConn.params || {}) });
+                setDiscoveryId(primaryConn.discovery_id);
             }
         }
     }, [discoveredConnections, hasUserSelectedPlatform, params]);
@@ -61,12 +63,19 @@ export default function StepConnect({ onNext, isConnected = false, onCancel }: S
         const matched = discoveredConnections.find(c => c.platform === newPlatform);
         if (matched) {
             setParams({ ...(matched.params || {}) });
+            setDiscoveryId(matched.discovery_id);
         } else {
             setParams(newPlatform === 'databricks' ? { catalog: 'main', schema: 'default' } : {});
+            setDiscoveryId(undefined);
         }
     };
 
-    const submitConnection = async (selectedPlatform: string, selectedParams: any, connId?: string) => {
+    const submitConnection = async (
+        selectedPlatform: string,
+        selectedParams: any,
+        connId?: string,
+        selectedDiscoveryId?: string
+    ) => {
         if (warning && pendingData) {
             onNext(pendingData);
             return;
@@ -78,7 +87,11 @@ export default function StepConnect({ onNext, isConnected = false, onCancel }: S
         setWarning(null);
 
         try {
-            const data = await api.setupConnect(selectedPlatform, selectedParams);
+            const data = await api.setupConnect(
+                selectedPlatform,
+                selectedParams,
+                selectedDiscoveryId ?? discoveryId
+            );
 
             if (data.warning) {
                 setWarning(data.warning);
@@ -106,12 +119,13 @@ export default function StepConnect({ onNext, isConnected = false, onCancel }: S
         setHasUserSelectedPlatform(true);
         setPlatform(conn.platform);
         setParams({ ...(conn.params || {}) });
+        setDiscoveryId(conn.discovery_id);
         setError(null);
         setWarning(null);
         setPendingData(null);
 
         if (autoConnect) {
-            submitConnection(conn.platform, conn.params || {}, conn.id);
+            submitConnection(conn.platform, conn.params || {}, conn.id, conn.discovery_id);
         }
     };
 

@@ -371,6 +371,7 @@ export const api = {
             name: string
             description: string
             params: Record<string, string>
+            discovery_id?: string
             masked_summary?: string
         }>
     }>('/setup/discovered-connections'),
@@ -383,13 +384,13 @@ export const api = {
         activation_delta?: ActivationDeltaConfig
     }>('/setup/config'),
 
-    setupConnect: (platform: string, params: Record<string, unknown>) => fetchJson<{
+    setupConnect: (platform: string, params: Record<string, unknown>, discoveryId?: string) => fetchJson<{
         status: string
         platform: string
         warning?: string
     }>('/setup/connect', {
         method: 'POST',
-        body: JSON.stringify({ platform, params }),
+        body: JSON.stringify(discoveryId ? { platform, params, discovery_id: discoveryId } : { platform, params }),
     }),
 
     discoverTables: (schema?: string) => fetchJson<{

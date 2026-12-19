@@ -17,6 +17,7 @@ COPY idr_core/ idr_core/
 COPY idr_api/ idr_api/
 COPY idr_mcp/ idr_mcp/
 COPY idr_enterprise/ idr_enterprise/
+COPY idr_context/ idr_context/
 
 RUN pip install --no-cache-dir ".[${IDR_PIP_EXTRAS}]" \
     && pip uninstall -y pip setuptools wheel \

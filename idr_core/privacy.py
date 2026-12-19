@@ -8,11 +8,16 @@ compliance receipt to idr_meta.privacy_audit_log.
 """
 
 import hashlib
+import json
+import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .adapters.base import IDRAdapter, get_dialect_config
+from .config import validate_identifier
+
+LOGGER = logging.getLogger(__name__)
 
 
 class PrivacyManager:
@@ -29,6 +34,57 @@ class PrivacyManager:
     @staticmethod
     def _escape_sql(val: str) -> str:
         return str(val).replace("'", "''")
+
+    def _dynamic_derived_delete_specs(
+        self, rid_in: str, all_rid_in: str
+    ) -> Tuple[List[Tuple[str, str]], List[str]]:
+        """Discover lens golden profiles, grouped outputs, and materialized segments."""
+        specs: List[Tuple[str, str]] = []
+        errors: List[str] = []
+
+        if self.adapter.table_exists("idr_meta.lens_definition"):
+            try:
+                rows = self.adapter.query("SELECT lens_id FROM idr_meta.lens_definition")
+                for row in rows:
+                    raw_id = str(row.get("lens_id") or "").strip().lower()
+                    if raw_id and raw_id != "default":
+                        safe_id = validate_identifier(raw_id, "lens_id")
+                        specs.append((f"idr_out.golden_profiles_{safe_id}", f"resolved_id IN ({all_rid_in})"))
+            except Exception as exc:
+                LOGGER.warning("RTBF discover lens_definition failed: %s", exc)
+                errors.append("discover lens_definition failed")
+
+        if self.adapter.table_exists("idr_meta.config_extension"):
+            try:
+                rows = self.adapter.query(
+                    "SELECT value_json FROM idr_meta.config_extension WHERE extension_key = 'grouped_outputs'"
+                )
+                for row in rows:
+                    raw_json = row.get("value_json")
+                    items = json.loads(raw_json) if raw_json else []
+                    if isinstance(items, list):
+                        for item in items:
+                            gid = str((item or {}).get("id") or "").strip().lower()
+                            if gid:
+                                safe_gid = validate_identifier(gid, "grouped_output_id")
+                                specs.append((f"idr_out.grouped_{safe_gid}", f"resolved_id IN ({rid_in})"))
+            except Exception as exc:
+                LOGGER.warning("RTBF discover grouped_outputs failed: %s", exc)
+                errors.append("discover grouped_outputs failed")
+
+        if self.adapter.table_exists("idr_meta.segment_definition"):
+            try:
+                rows = self.adapter.query("SELECT segment_id FROM idr_meta.segment_definition")
+                for row in rows:
+                    sid = str(row.get("segment_id") or "").strip().lower()
+                    if sid:
+                        safe_sid = validate_identifier(sid, "segment_id")
+                        specs.append((f"idr_out.segment_{safe_sid}", f"resolved_id IN ({all_rid_in})"))
+            except Exception as exc:
+                LOGGER.warning("RTBF discover segment_definition failed: %s", exc)
+                errors.append("discover segment_definition failed")
+
+        return specs, errors
 
     def discover_subject(
         self,
@@ -168,6 +224,8 @@ class PrivacyManager:
         edges_purged = 0
         profiles_purged = 0
         tables_cleaned: List[str] = []
+        errors: List[str] = []
+        all_resolved_ids: List[str] = list(resolved_ids)
 
         if entity_keys or resolved_ids:
             ek_in = (
@@ -178,6 +236,23 @@ class PrivacyManager:
             rid_in = (
                 ", ".join(f"'{self._escape_sql(c)}'" for c in resolved_ids)
                 if resolved_ids
+                else "''"
+            )
+            lens_rids: Set[str] = set()
+            if entity_keys and self.adapter.table_exists("idr_out.identity_lens_membership_current"):
+                try:
+                    lrows = self.adapter.query(
+                        f"SELECT DISTINCT resolved_id FROM idr_out.identity_lens_membership_current "
+                        f"WHERE entity_key IN ({ek_in})"
+                    )
+                    lens_rids = {str(r["resolved_id"]) for r in lrows if r.get("resolved_id")}
+                except Exception as exc:
+                    LOGGER.warning("RTBF discover lens resolved_ids failed: %s", exc)
+                    errors.append("discover lens resolved_ids failed")
+            all_resolved_ids = sorted(set(resolved_ids) | lens_rids)
+            all_rid_in = (
+                ", ".join(f"'{self._escape_sql(c)}'" for c in all_resolved_ids)
+                if all_resolved_ids
                 else "''"
             )
 
@@ -201,7 +276,7 @@ class PrivacyManager:
                 )
 
             if not dry_run:
-                # 1. Purge output tables
+                # 1. Purge core + derived output tables
                 delete_specs = [
                     (
                         "idr_out.identity_resolved_membership_current",
@@ -228,12 +303,33 @@ class PrivacyManager:
                         f"resolved_id IN ({rid_in})",
                     ),
                     (
+                        "idr_out.golden_profile_provenance",
+                        f"resolved_id IN ({rid_in})",
+                    ),
+                    (
+                        "idr_out.golden_profile_quality",
+                        f"resolved_id IN ({rid_in})",
+                    ),
+                    (
                         "idr_out.resolved_id_crosswalk",
                         f"previous_resolved_id IN ({rid_in}) OR current_resolved_id IN ({rid_in})",
                     ),
                     (
                         "idr_out.identity_activation_delta",
-                        f"resolved_id IN ({rid_in}) OR superseded_by_resolved_id IN ({rid_in})",
+                        f"resolved_id IN ({all_rid_in}) OR superseded_by_resolved_id IN ({all_rid_in})",
+                    ),
+                    (
+                        "idr_out.identity_lens_membership_current",
+                        f"entity_key IN ({ek_in}) OR resolved_id IN ({all_rid_in})",
+                    ),
+                    (
+                        "idr_out.identity_lens_clusters_current",
+                        f"resolved_id IN ({all_rid_in})",
+                    ),
+                    (
+                        "idr_out.evaluation_sample",
+                        f"entity_key_a IN ({ek_in}) OR entity_key_b IN ({ek_in}) "
+                        f"OR resolved_id_a IN ({rid_in}) OR resolved_id_b IN ({rid_in})",
                     ),
                     # 2. Purge work/staging tables if present
                     (
@@ -257,16 +353,27 @@ class PrivacyManager:
                         f"entity_key IN ({ek_in}) OR label IN ({rid_in})",
                     ),
                 ]
+                if identifier_value:
+                    norm_val = self._escape_sql(identifier_value.strip().lower())
+                    raw_val = self._escape_sql(identifier_value.strip())
+                    delete_specs.append(
+                        (
+                            "idr_out.skipped_identifier_groups",
+                            f"LOWER(identifier_value_norm) = '{norm_val}' OR identifier_value_norm = '{raw_val}'",
+                        )
+                    )
+                dyn_specs, dyn_errors = self._dynamic_derived_delete_specs(rid_in, all_rid_in)
+                delete_specs.extend(dyn_specs)
+                errors.extend(dyn_errors)
 
                 for table_name, where_clause in delete_specs:
                     try:
                         if self.adapter.table_exists(table_name):
                             self.adapter.execute(f"DELETE FROM {table_name} WHERE {where_clause}")
                             tables_cleaned.append(table_name)
-                    except Exception:
-                        pass
-
-        status = "DRY_RUN" if dry_run else ("COMPLETED" if (entity_keys or resolved_ids) else "NOT_FOUND")
+                    except Exception as exc:
+                        LOGGER.warning("RTBF DELETE %s failed: %s", table_name, exc)
+                        errors.append(f"DELETE {table_name} failed")
 
         suppressed_count = 0
         if not dry_run and entity_keys:
@@ -309,8 +416,18 @@ class PrivacyManager:
                                 {select_sql}
                             """)
                     suppressed_count = len(hashes)
-            except Exception:
-                pass
+            except Exception as exc:
+                LOGGER.warning("RTBF persist privacy_suppression failed: %s", exc)
+                errors.append("persist privacy_suppression failed")
+
+        if dry_run:
+            status = "DRY_RUN"
+        elif errors:
+            status = "FAILED"
+        elif entity_keys or resolved_ids:
+            status = "COMPLETED"
+        else:
+            status = "NOT_FOUND"
 
         # Write cryptographic audit log (zero cleartext PII)
         if not dry_run and self.adapter.table_exists("idr_meta.privacy_audit_log"):
@@ -329,7 +446,7 @@ class PrivacyManager:
                 )
             """)
 
-        if not dry_run and status == "SUCCESS":
+        if not dry_run and status == "COMPLETED":
             from idr_core.webhooks import emit_webhook_event
 
             emit_webhook_event(
@@ -352,13 +469,14 @@ class PrivacyManager:
             "search_type": search_type,
             "target_hash": target_hash,
             "resolved_id_hash": resolved_id_hash,
-            "resolved_ids": resolved_ids,
+            "resolved_ids": all_resolved_ids,
             "entity_keys": entity_keys,
             "entities_purged": int(entities_purged),
             "edges_purged": int(edges_purged),
             "profiles_purged": int(profiles_purged),
             "suppressed_entities": suppressed_count,
             "tables_cleaned": tables_cleaned,
+            "errors": errors,
             "executed_at": datetime.now(timezone.utc).isoformat(),
         }
 

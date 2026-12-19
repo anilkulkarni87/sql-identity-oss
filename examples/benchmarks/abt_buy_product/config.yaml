@@ -1,0 +1,112 @@
+# ==============================================================================
+# Magellan Abt-Buy Product Benchmark: Non-Person Catalog Resolution
+# ==============================================================================
+# Demonstrates domain-neutral `entity_kind: product` isolation and
+# matcher-agnostic `external_edges` ingesting unsupervised TF-IDF cosine
+# similarity scores alongside deterministic SKU/model-token rules.
+# ==============================================================================
+
+sources:
+  - id: abt
+    table: raw.abt_products
+    entity_type: PRIMARY
+    entity_kind: product
+    entity_key: product_id
+    watermark_column: updated_at
+    identifiers:
+      - type: SKU_TOKEN
+        expr: "NULLIF(TRIM(model_token), '')"
+        issuer: "NULLIF(TRIM(brand), '')"
+    attributes:
+      - name: canonical_name
+        expr: name
+      - name: brand
+        expr: brand
+      - name: model_token
+        expr: model_token
+      - name: price_usd
+        expr: price_usd
+      - name: price_band
+        expr: price_band
+      - name: category
+        expr: category
+
+  - id: buy
+    table: raw.buy_products
+    entity_type: PRIMARY
+    entity_kind: product
+    entity_key: product_id
+    watermark_column: updated_at
+    identifiers:
+      - type: SKU_TOKEN
+        expr: "NULLIF(TRIM(model_token), '')"
+        issuer: "NULLIF(TRIM(brand), '')"
+    attributes:
+      - name: canonical_name
+        expr: name
+      - name: brand
+        expr: brand
+      - name: model_token
+        expr: model_token
+      - name: price_usd
+        expr: price_usd
+      - name: price_band
+        expr: price_band
+      - name: category
+        expr: category
+
+rules:
+  - id: R_BRAND_SKU
+    type: SKU_TOKEN
+    priority: 1
+    canonicalize: NONE
+    max_group_size: 20
+
+external_edges:
+  - id: tfidf_product_pairs
+    table: ml_out.product_candidate_pairs
+    edge_type: TEXT_SIM
+    left_entity_key: product_id_l
+    right_entity_key: product_id_r
+    left_source: source_l
+    right_source: source_r
+    score_expr: similarity_score
+    min_score: 0.50
+    max_degree: 3
+    match_reason_expr: match_method
+    is_active: true
+
+lenses:
+  - id: strict_sku
+    include_types: [SKU_TOKEN]
+    is_active: true
+
+  - id: hybrid_text_sim
+    include_types: [SKU_TOKEN, TEXT_SIM]
+    min_edge_score: 0.50
+    is_active: true
+
+survivorship:
+  - attribute: canonical_name
+    strategy: PRIORITY
+    source_priority: [abt, buy]
+  - attribute: brand
+    strategy: PRIORITY
+    source_priority: [abt, buy]
+  - attribute: model_token
+    strategy: PRIORITY
+    source_priority: [abt, buy]
+  - attribute: price_usd
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: price_band
+    strategy: PRIORITY
+    source_priority: [abt, buy]
+  - attribute: category
+    strategy: PRIORITY
+    source_priority: [abt, buy]
+
+golden_profile_options:
+  emit_provenance: true
+  emit_quality: true
+  lenses: [strict_sku, hybrid_text_sim]

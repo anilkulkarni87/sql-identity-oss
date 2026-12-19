@@ -12,6 +12,7 @@ Why this exists:
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 from typing import Dict, Tuple
@@ -74,7 +75,7 @@ def _line_count(path: Path) -> int:
 def test_source_file_size_ratchet():
     """Enforce <= 800 lines on new source files and ratcheted ceilings on legacy monoliths."""
     violations = []
-    source_roots = ("idr_core", "idr_api", "idr_mcp", "idr_ui/src")
+    source_roots = ("idr_core", "idr_api", "idr_mcp", "idr_context", "idr_ui/src")
 
     for root_rel in source_roots:
         root = REPO_ROOT / root_rel
@@ -237,3 +238,23 @@ def test_explorer_cluster_switch_state_reset_guards():
     assert (
         "<AiClusterForensicsBar key={selectedCluster}" in explorer_src
     ), "AiClusterForensicsBar must be keyed by selectedCluster to prevent in-flight race conditions"
+
+
+@pytest.mark.hygiene
+@pytest.mark.unit
+def test_idr_core_does_not_import_idr_context():
+    """Enforce strict one-way wrapper boundary: idr_core must never import idr_context."""
+    violations = []
+    core_root = REPO_ROOT / "idr_core"
+    for path in sorted(core_root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "idr_context" or alias.name.startswith("idr_context."):
+                        violations.append(f"{path.relative_to(REPO_ROOT)}: import {alias.name}")
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if mod == "idr_context" or mod.startswith("idr_context."):
+                    violations.append(f"{path.relative_to(REPO_ROOT)}: from {mod} import ...")
+    assert not violations, "idr_core must not import idr_context:\n  - " + "\n  - ".join(violations)

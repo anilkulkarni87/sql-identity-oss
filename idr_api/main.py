@@ -39,6 +39,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from idr_api.dependencies import get_manager
+from idr_api.mcp_auth import (
+    InMemoryRateLimitMiddleware,
+    MCPAuthMiddleware,
+    SecurityHeadersMiddleware,
+    is_remote_mcp_enabled,
+    validate_startup_security,
+)
 from idr_api.routers import (
     ai,
     connection,
@@ -181,14 +188,15 @@ async def lifespan(app: FastAPI):
     _auto_connect_on_startup()
 
     async with AsyncExitStack() as stack:
-        try:
-            from idr_mcp.server import get_mcp_http_app
-            from idr_mcp.server import mcp as idr_fastmcp
+        if is_remote_mcp_enabled():
+            try:
+                from idr_mcp.server import get_mcp_http_app
+                from idr_mcp.server import mcp as idr_fastmcp
 
-            if get_mcp_http_app() is not None and hasattr(idr_fastmcp, "session_manager"):
-                await stack.enter_async_context(idr_fastmcp.session_manager.run())
-        except Exception as e:
-            print(f"WARNING: MCP session_manager not started: {e}")
+                if get_mcp_http_app() is not None and hasattr(idr_fastmcp, "session_manager"):
+                    await stack.enter_async_context(idr_fastmcp.session_manager.run())
+            except Exception as e:
+                print(f"WARNING: MCP session_manager not started: {e}")
         yield
 
 
@@ -226,6 +234,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(InMemoryRateLimitMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 
 # Include Routers
 app.include_router(setup.router)
@@ -238,15 +248,16 @@ app.include_router(schema.router)
 app.include_router(ai.router)
 app.include_router(semantic.router)
 
-# Mount Remote MCP (Streamable HTTP) before SPA catch-all
-try:
-    from idr_mcp.server import get_mcp_http_app
+# Mount Remote MCP (Streamable HTTP) only when explicitly opted in via IDR_ENABLE_REMOTE_MCP=true
+if is_remote_mcp_enabled():
+    try:
+        from idr_mcp.server import get_mcp_http_app
 
-    _mcp_http_app = get_mcp_http_app()
-    if _mcp_http_app is not None:
-        app.mount("/mcp", _mcp_http_app)
-except Exception as e:
-    print(f"WARNING: Failed to mount /mcp Streamable HTTP endpoint: {e}")
+        _mcp_http_app = get_mcp_http_app()
+        if _mcp_http_app is not None:
+            app.mount("/mcp", MCPAuthMiddleware(_mcp_http_app))
+    except Exception as e:
+        print(f"WARNING: Failed to mount /mcp Streamable HTTP endpoint: {e}")
 
 
 @app.get("/api/health")
@@ -318,4 +329,7 @@ except Exception as e:
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    _host = os.getenv("IDR_API_HOST", "127.0.0.1")
+    _port = int(os.getenv("IDR_API_PORT", "8000"))
+    validate_startup_security(_host)
+    uvicorn.run(app, host=_host, port=_port)

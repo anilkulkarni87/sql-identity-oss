@@ -264,7 +264,7 @@ idr demo --rows 10000 --port 8000
 | File | Mode | What's Included |
 | :--- | :--- | :--- |
 | [`Dockerfile`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/Dockerfile) | **All-in-One** | Single container with React UI, FastAPI, `/mcp`, and all 4 warehouse drivers (`DuckDB`, `Snowflake`, `BigQuery`, `Databricks`). |
-| [`docker-compose.yml`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/docker-compose.yml) | **Local Split Dev** | Separate `api` (`:8000`) and Nginx `ui` (`:3000`) containers with dev auth enabled. |
+| [`docker-compose.yml`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/docker-compose.yml) | **Local Split Dev** | Separate `api` (`127.0.0.1:8000`) and Nginx `ui` (`127.0.0.1:3000`) containers with dev auth off by default (`IDR_ALLOW_INSECURE_DEV_AUTH=false`). |
 | [`docker-compose.prod.yml`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/docker-compose.prod.yml) | **Production (GHCR)** | Prebuilt `idr-api` and `idr-ui` images with OIDC auth enforced (`IDR_ALLOW_INSECURE_DEV_AUTH=false`). |
 | [`docker-compose.enterprise.yml`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/docker-compose.enterprise.yml) | **Enterprise Stack** | `api`, `ui`, `keycloak` (`:8080` OIDC), `redis` (`:6379` session store), `prometheus` (`:9090`), and `grafana` (`:3001`). |
 
@@ -292,4 +292,23 @@ docker compose -f docker-compose.prod.yml up -d
 # Enterprise SSO + Redis + Prometheus + Grafana
 IDR_PIP_EXTRAS=all docker compose -f docker-compose.enterprise.yml up --build
 ```
+
+---
+
+## Governed Domain Context (`idr-context`) & Hybrid Benchmarks
+
+- **Connect any team's playbooks & MCP client** (Claude, Cursor, Open WebUI + Ollama, LangGraph):
+  ```bash
+  pip install -e ".[context,duckdb]"
+  idr-context kb ingest ./examples/context/marketing --json
+  idr-context policy bootstrap ./my_policy.yaml --domain marketing -p duckdb --db demo.duckdb --json
+  idr-context metrics query --policy ./my_policy.yaml --dims _entity_kind --metrics entity_count,avg_completeness -p duckdb --db demo.duckdb --json
+  ```
+  See [examples/context/client_recipes.md](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/examples/context/client_recipes.md).
+- **Reproduce the FEBRL4 Splink hybrid accuracy benchmark:**
+  ```bash
+  python examples/benchmarks/splink_hybrid/run_benchmark.py --n-entities 5000 --json
+  ```
+  See [docs/benchmarks.md](benchmarks.md).
+
 

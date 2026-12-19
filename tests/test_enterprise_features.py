@@ -635,13 +635,19 @@ def test_mcp_forget_and_override_tools(adapter):
 
     ConnectionManager.instance().set_adapter(adapter, {"platform": "duckdb"})
 
-    # 1. Add, list, and remove override via MCP tool
+    # 1. Add, list, and remove override via MCP tool (two-step confirmation required)
+    add_prev = manage_identity_override(
+        action="add", override_type="FORCE_LINK", entity_key_a="crm:1", entity_key_b="crm:2", dry_run=True
+    )
+    assert add_prev["status"] == "DRY_RUN"
     add_res = manage_identity_override(
         action="add",
         override_type="FORCE_LINK",
         entity_key_a="crm:1",
         entity_key_b="crm:2",
         reason="Agent confirmed merge",
+        dry_run=False,
+        confirmation_token=add_prev["confirmation_token"],
     )
     assert add_res["status"] == "SUCCESS"
 
@@ -649,11 +655,16 @@ def test_mcp_forget_and_override_tools(adapter):
     assert len(list_res["overrides"]) == 1
     assert list_res["overrides"][0]["override_type"] == "FORCE_LINK"
 
+    rem_prev = manage_identity_override(
+        action="remove", override_type="FORCE_LINK", entity_key_a="crm:1", entity_key_b="crm:2", dry_run=True
+    )
     rem_res = manage_identity_override(
         action="remove",
         override_type="FORCE_LINK",
         entity_key_a="crm:1",
         entity_key_b="crm:2",
+        dry_run=False,
+        confirmation_token=rem_prev["confirmation_token"],
     )
     assert rem_res["status"] == "SUCCESS"
     assert len(manage_identity_override(action="list")["overrides"]) == 0

@@ -211,14 +211,12 @@ def build_external_edge_sql(
             sp.match_reason AS identifier_value_norm,
             sp.edge_score,
             CASE
-                WHEN EXISTS (
-                    SELECT 1 FROM exceeded_entities ee
-                    WHERE ee.entity_key = sp.left_entity_key
-                       OR ee.entity_key = sp.right_entity_key
-                ) THEN 1
+                WHEN eel.entity_key IS NOT NULL OR eer.entity_key IS NOT NULL THEN 1
                 ELSE 0
             END AS is_hub_skipped
         FROM scoped_pairs sp
+        LEFT JOIN exceeded_entities eel ON eel.entity_key = sp.left_entity_key
+        LEFT JOIN exceeded_entities eer ON eer.entity_key = sp.right_entity_key
     """.strip()
 
     insert_edges_sql = """

@@ -4,7 +4,7 @@ services:
     pull_policy: always
     container_name: idr-api
     ports:
-      - "${IDR_API_PORT:-8000}:8000"
+      - "${IDR_BIND_HOST:-127.0.0.1}:${IDR_API_PORT:-8000}:8000"
     environment:
       - PYTHONUNBUFFERED=1
       - IDR_DATABASE=${IDR_DATABASE:-/data/idr.duckdb}
@@ -16,6 +16,7 @@ services:
       - IDR_AUTH_JWKS_TTL_SECONDS=${IDR_AUTH_JWKS_TTL_SECONDS:-300}
       - IDR_AUTH_JWKS_HTTP_TIMEOUT_SECONDS=${IDR_AUTH_JWKS_HTTP_TIMEOUT_SECONDS:-5}
       - IDR_ALLOW_INSECURE_DEV_AUTH=${IDR_ALLOW_INSECURE_DEV_AUTH:-false}
+      - IDR_ENABLE_REMOTE_MCP=${IDR_ENABLE_REMOTE_MCP:-false}
       - IDR_CONNECTION_IDLE_TTL_SECONDS=${IDR_CONNECTION_IDLE_TTL_SECONDS:-3600}
       - IDR_SESSION_STORE_CLASS=${IDR_SESSION_STORE_CLASS:-}
     volumes:
@@ -37,7 +38,7 @@ services:
     pull_policy: always
     container_name: idr-ui
     ports:
-      - "${IDR_UI_PORT:-3000}:80"
+      - "${IDR_BIND_HOST:-127.0.0.1}:${IDR_UI_PORT:-3000}:80"
     environment:
       - VITE_API_BASE_URL=${VITE_API_BASE_URL:-http://localhost:8000}
     depends_on:
