@@ -215,6 +215,18 @@ def _handle_metrics(args: argparse.Namespace) -> int:
     return 0
 
 
+def _build_authenticated_http_mcp_app(mcp: Any, host: str) -> Any:
+    """Wrap Streamable HTTP MCP app with auth and enforce startup bind checks."""
+    from idr_api.mcp_auth import MCPAuthMiddleware, validate_startup_security
+
+    validate_startup_security(host)
+    if not hasattr(mcp, "streamable_http_app"):
+        raise RuntimeError(
+            "FastMCP 'streamable_http_app' is unavailable. Install 'sql-identity-resolution[context]'."
+        )
+    return MCPAuthMiddleware(mcp.streamable_http_app())
+
+
 def _handle_mcp(args: argparse.Namespace) -> int:
     from idr_core.connection_manager import ConnectionManager
     from idr_mcp import server as base_mcp
@@ -234,7 +246,10 @@ def _handle_mcp(args: argparse.Namespace) -> int:
     )
     try:
         if args.transport in ("streamable-http", "http"):
-            mcp.run(transport="streamable-http")
+            import uvicorn
+
+            asgi_app = _build_authenticated_http_mcp_app(mcp, args.host)
+            uvicorn.run(asgi_app, host=args.host, port=args.port)
         else:
             mcp.run()
     finally:
@@ -341,6 +356,8 @@ def build_parser() -> argparse.ArgumentParser:
         default="stdio",
         help="MCP transport protocol",
     )
+    mcp_p.add_argument("--host", default="127.0.0.1", help="Bind host for streamable-http transport")
+    mcp_p.add_argument("--port", type=int, default=8000, help="Bind port for streamable-http transport")
     _add_connection_args(mcp_p)
 
     return parser
@@ -371,7 +388,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return _handle_metrics(args)
         if args.command == "mcp":
             return _handle_mcp(args)
-    except (PolicyViolationError, ValueError, FileNotFoundError) as exc:
+    except (PolicyViolationError, ValueError, FileNotFoundError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

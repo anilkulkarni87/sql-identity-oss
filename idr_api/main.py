@@ -40,7 +40,9 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 from idr_api.dependencies import get_manager
 from idr_api.mcp_auth import (
+    InMemoryRateLimitMiddleware,
     MCPAuthMiddleware,
+    SecurityHeadersMiddleware,
     is_remote_mcp_enabled,
     validate_startup_security,
 )
@@ -232,6 +234,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(InMemoryRateLimitMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 
 # Include Routers
 app.include_router(setup.router)

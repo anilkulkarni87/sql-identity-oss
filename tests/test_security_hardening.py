@@ -434,3 +434,333 @@ def test_rtbf_purges_all_derived_tables_fires_webhook_and_fails_closed(duckdb_ad
         f"SELECT status FROM idr_meta.privacy_audit_log WHERE request_id = '{fail_res['request_id']}'"
     )
     assert audit_status == "FAILED"
+
+
+# --- Medium Security & CI Hardening ---
+
+
+@pytest.mark.unit
+def test_pyjwt_rs256_jwk_verification(monkeypatch):
+    import time
+
+    import jwt as pyjwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from fastapi import HTTPException
+    from jwt.algorithms import RSAAlgorithm
+
+    priv_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    other_priv_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pub_jwk = json.loads(RSAAlgorithm.to_jwk(priv_key.public_key()))
+    pub_jwk["kid"] = "k-test-1"
+
+    async def fake_fetch_jwks(force=False):
+        return {"k-test-1": pub_jwk}
+
+    monkeypatch.setattr(deps, "OIDC_ISSUER", "https://issuer.test")
+    monkeypatch.setattr(deps, "OIDC_AUDIENCE", "idr-api")
+    monkeypatch.setattr(deps, "_fetch_jwks", fake_fetch_jwks)
+
+    now = int(time.time())
+    valid_token = pyjwt.encode(
+        {"sub": "alice", "iss": "https://issuer.test", "aud": "idr-api", "exp": now + 300, "roles": ["admin"]},
+        priv_key,
+        algorithm="RS256",
+        headers={"kid": "k-test-1"},
+    )
+    user = asyncio.run(deps.get_current_user(token=valid_token))
+    assert user["sub"] == "alice"
+
+    bad_sig_token = pyjwt.encode(
+        {"sub": "alice", "iss": "https://issuer.test", "aud": "idr-api", "exp": now + 300},
+        other_priv_key,
+        algorithm="RS256",
+        headers={"kid": "k-test-1"},
+    )
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(deps.get_current_user(token=bad_sig_token))
+    assert exc.value.status_code == 401
+
+    wrong_aud_token = pyjwt.encode(
+        {"sub": "alice", "iss": "https://issuer.test", "aud": "other-app", "exp": now + 300},
+        priv_key,
+        algorithm="RS256",
+        headers={"kid": "k-test-1"},
+    )
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(deps.get_current_user(token=wrong_aud_token))
+    assert exc.value.status_code == 401
+
+    expired_token = pyjwt.encode(
+        {"sub": "alice", "iss": "https://issuer.test", "aud": "idr-api", "exp": now - 10},
+        priv_key,
+        algorithm="RS256",
+        headers={"kid": "k-test-1"},
+    )
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(deps.get_current_user(token=expired_token))
+    assert exc.value.status_code == 401
+
+
+@pytest.mark.unit
+def test_databricks_trusted_proxy_allowlist(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(deps, "OIDC_ISSUER", "")
+    monkeypatch.setenv("DATABRICKS_APP_NAME", "sql-idr-app")
+    monkeypatch.setenv("IDR_TRUSTED_PROXIES", "10.0.0.0/8,127.0.0.1")
+
+    trusted_req = SimpleNamespace(
+        client=SimpleNamespace(host="10.1.2.3"),
+        headers={"x-forwarded-email": "alice@corp.test"},
+    )
+    user = asyncio.run(deps.get_current_user(token=None, request=trusted_req))
+    assert user["email"] == "alice@corp.test"
+
+    untrusted_req = SimpleNamespace(
+        client=SimpleNamespace(host="203.0.113.5"),
+        headers={"x-forwarded-email": "spoofed@corp.test"},
+    )
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(deps.get_current_user(token=None, request=untrusted_req))
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.unit
+def test_security_headers_present_on_api_responses():
+    client = TestClient(app)
+    resp = client.get("/api/health")
+    assert resp.status_code == 200
+    assert resp.headers.get("x-content-type-options") == "nosniff"
+    assert resp.headers.get("x-frame-options") == "DENY"
+    assert resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+    assert "camera=()" in (resp.headers.get("permissions-policy") or "")
+
+
+@pytest.mark.unit
+def test_in_memory_rate_limiter_enforces_limit_and_exempts_health():
+    async def ok_app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    mw = mcp_auth.InMemoryRateLimitMiddleware(ok_app, limit_per_minute=2)
+
+    def _call(path: str, ip: str = "192.0.2.10") -> tuple[int, dict[bytes, bytes]]:
+        msgs = []
+
+        async def cap(msg):
+            msgs.append(msg)
+
+        scope = {"type": "http", "method": "GET", "path": path, "client": (ip, 12345), "headers": []}
+        asyncio.run(mw(scope, lambda: None, cap))
+        hdrs = dict(msgs[0].get("headers") or [])
+        return msgs[0]["status"], hdrs
+
+    assert _call("/api/metrics/summary")[0] == 200
+    assert _call("/api/metrics/summary")[0] == 200
+    status3, hdrs3 = _call("/api/metrics/summary")
+    assert status3 == 429
+    assert b"retry-after" in {k.lower() for k in hdrs3}
+
+    # Health endpoint is always exempt
+    assert _call("/api/health")[0] == 200
+    assert _call("/api/health")[0] == 200
+    assert _call("/api/health")[0] == 200
+
+
+@pytest.mark.unit
+def test_idr_context_http_mcp_wraps_auth_and_checks_bind(monkeypatch):
+    from idr_context.cli import _build_authenticated_http_mcp_app
+
+    class _FakeMCP:
+        def streamable_http_app(self):
+            async def dummy(scope, receive, send):
+                return None
+
+            return dummy
+
+    wrapped = _build_authenticated_http_mcp_app(_FakeMCP(), "127.0.0.1")
+    assert isinstance(wrapped, mcp_auth.MCPAuthMiddleware)
+
+    monkeypatch.setattr(deps, "OIDC_ISSUER", "")
+    monkeypatch.setattr(deps, "ALLOW_INSECURE_DEV_AUTH", True)
+    monkeypatch.delenv("DATABRICKS_APP_NAME", raising=False)
+    monkeypatch.delenv("IDR_ALLOW_PUBLIC_DEV_AUTH", raising=False)
+    with pytest.raises(RuntimeError, match="Refusing to bind"):
+        _build_authenticated_http_mcp_app(_FakeMCP(), "0.0.0.0")
+
+
+# --- Follow-Up Security Review Gaps ---
+
+
+@pytest.mark.unit
+def test_ollama_models_ssrf_and_dns_link_local_blocked(monkeypatch):
+    app.dependency_overrides[deps.get_current_user] = lambda: {"sub": "user-1", "roles": ["viewer"]}
+    try:
+        client = TestClient(app)
+        resp_meta = client.get(
+            "/api/ai/ollama/models",
+            params={"base_url": "http://169.254.169.254/latest/meta-data/"},
+        )
+        assert resp_meta.status_code == 400
+        assert "metadata" in resp_meta.json()["detail"].lower()
+
+        def fake_getaddrinfo(_host, _port):
+            return [(2, 1, 6, "", ("169.254.169.254", 0))]
+
+        with patch("idr_core.llm.socket.getaddrinfo", side_effect=fake_getaddrinfo):
+            assert validate_llm_base_url("ollama", "http://evil.example.test:11434") is not None
+            resp_dns = client.get(
+                "/api/ai/ollama/models",
+                params={"base_url": "http://evil.example.test:11434"},
+            )
+            assert resp_dns.status_code == 400
+            assert "link-local" in resp_dns.json()["detail"].lower()
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.unit
+def test_discovery_allow_list_and_per_user_binding():
+    fake_conns = [
+        {
+            "id": "dbx_1",
+            "source": "env",
+            "platform": "databricks",
+            "name": "DBX",
+            "description": "Databricks",
+            "params": {
+                "server_hostname": "dbc.example.com",
+                "http_path": "/sql/1.0/warehouses/abc",
+                "catalog": "main",
+                "custom_api_secret": "SHOULD_NEVER_LEAK",
+            },
+        }
+    ]
+    current = {"sub": "admin-1", "roles": ["admin"]}
+    app.dependency_overrides[deps.get_current_user] = lambda: current
+    setup_router._DISCOVERED_CONN_CACHE.clear()
+    try:
+        client = TestClient(app)
+        with patch("idr_core.credential_discovery.discover_all_connections", return_value=fake_conns):
+            r = client.get("/api/setup/discovered-connections")
+        assert r.status_code == 200
+        assert "SHOULD_NEVER_LEAK" not in r.text
+        conn = r.json()["connections"][0]
+        assert conn["params"]["server_hostname"] == "dbc.example.com"
+        assert "custom_api_secret" not in conn["params"]
+        disc_id = conn["discovery_id"]
+
+        # Another user cannot redeem admin-1's discovery_id
+        current = {"sub": "admin-2", "roles": ["admin"]}
+        r_cross = client.post(
+            "/api/setup/connect",
+            json={"platform": "databricks", "params": {}, "discovery_id": disc_id},
+        )
+        assert r_cross.status_code == 403
+    finally:
+        app.dependency_overrides.clear()
+        setup_router._DISCOVERED_CONN_CACHE.clear()
+
+
+@pytest.mark.unit
+def test_all_compose_files_default_to_loopback_ports():
+    prod = (REPO_ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8")
+    assert "${IDR_BIND_HOST:-127.0.0.1}:${IDR_API_PORT:-8000}:8000" in prod
+    assert "${IDR_BIND_HOST:-127.0.0.1}:${IDR_UI_PORT:-3000}:80" in prod
+    assert "IDR_ENABLE_REMOTE_MCP:-false" in prod
+
+    ent = (REPO_ROOT / "docker-compose.enterprise.yml").read_text(encoding="utf-8")
+    for port_map in ("8000:8000", "3000:80", "8080:8080", "6379:6379", "9090:9090", "3001:3000"):
+        assert f"${{IDR_BIND_HOST:-127.0.0.1}}:{port_map}" in ent
+    assert "KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}" in ent
+    assert "GF_SECURITY_ADMIN_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD:-admin}" in ent
+
+
+@pytest.mark.integration
+def test_real_fastmcp_http_propagates_user_context(duckdb_adapter, monkeypatch):
+    pytest.importorskip("mcp.server.fastmcp")
+    from contextlib import asynccontextmanager
+
+    from fastapi import FastAPI
+
+    http_app = mcp_server.get_mcp_http_app()
+    assert http_app is not None
+    assert hasattr(mcp_server.mcp, "session_manager")
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        async with mcp_server.mcp.session_manager.run():
+            yield
+
+    test_app = FastAPI(lifespan=lifespan)
+    test_app.mount("/mcp", mcp_auth.MCPAuthMiddleware(http_app))
+
+    # Map bearer tokens to distinct users via get_current_user mock
+    async def fake_auth(token=None, request=None):
+        if token == "tok-a":
+            return {"sub": "mcp-user-a", "roles": ["admin"]}
+        if token == "tok-b":
+            return {"sub": "mcp-user-b", "roles": ["admin"]}
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    monkeypatch.setattr(deps, "get_current_user", fake_auth)
+    ConnectionManager.instance().disconnect()
+    manager = deps.get_manager()
+    manager.set_adapter_for_user("mcp-user-a", duckdb_adapter, {"platform": "duckdb"})
+    # Clear global ConnectionManager pointer so only per-user scoped lookup can succeed
+    ConnectionManager.instance()._adapter = None
+
+    headers_base = {"accept": "application/json, text/event-stream"}
+    init_body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "pytest", "version": "1.0"},
+        },
+    }
+    call_body = {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {"name": "get_system_status", "arguments": {}},
+    }
+
+    try:
+        with TestClient(test_app, base_url="http://127.0.0.1:8000") as client:
+            # 1. Unauthenticated request rejected with 401
+            r_unauth = client.post("/mcp/mcp", json=init_body, headers=headers_base)
+            assert r_unauth.status_code == 401
+
+            # 2. user-a sees its connected DuckDB adapter inside real FastMCP tool execution
+            hdr_a = {**headers_base, "authorization": "Bearer tok-a"}
+            r_init_a = client.post("/mcp/mcp", json=init_body, headers=hdr_a)
+            assert r_init_a.status_code == 200, r_init_a.text
+            sid_a = r_init_a.headers.get("mcp-session-id")
+            if sid_a:
+                hdr_a["mcp-session-id"] = sid_a
+            r_call_a = client.post("/mcp/mcp", json=call_body, headers=hdr_a)
+            assert r_call_a.status_code == 200, r_call_a.text
+            assert "DISCONNECTED" not in r_call_a.text
+
+            # 3. user-b has no adapter connected -> must NOT see user-a's adapter
+            hdr_b = {**headers_base, "authorization": "Bearer tok-b"}
+            r_init_b = client.post("/mcp/mcp", json=init_body, headers=hdr_b)
+            assert r_init_b.status_code == 200, r_init_b.text
+            sid_b = r_init_b.headers.get("mcp-session-id")
+            if sid_b:
+                hdr_b["mcp-session-id"] = sid_b
+            r_call_b = client.post("/mcp/mcp", json=call_body, headers=hdr_b)
+            assert r_call_b.status_code == 200, r_call_b.text
+            assert '"lifecycle_state":"DISCONNECTED"' in r_call_b.text
+            assert '"is_configured":false' in r_call_b.text
+    finally:
+        manager.disconnect_user("mcp-user-a")
+
+

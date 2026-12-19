@@ -27,11 +27,11 @@ You can expect an initial acknowledgement within 72 hours.
 `sql-identity-oss` is safe by default for local single-user workflows. Before exposing the API, UI, or remote MCP server on a shared network:
 
 1. **Bind to loopback or sit behind a TLS-terminating reverse proxy:**
-   - `docker-compose.yml` binds ports `8000` and `3000` to `127.0.0.1` by default.
+   - `docker-compose.yml`, `docker-compose.prod.yml`, and `docker-compose.enterprise.yml` all default published ports to `127.0.0.1`.
 2. **Disable insecure dev auth and configure OIDC:**
    - Keep `IDR_ALLOW_INSECURE_DEV_AUTH=false` (default).
    - Set `IDR_AUTH_ISSUER`, `IDR_AUTH_AUDIENCE`, and `IDR_AUTH_JWKS_URL`.
-   - Enable role enforcement with `IDR_ENFORCE_RBAC=true`.
+   - Enable role enforcement with `IDR_ENFORCE_RBAC=true`. (Note: `require_write_access` always blocks explicit `viewer`/`readonly` roles, while users with *no* role claims are only rejected when `IDR_ENFORCE_RBAC=true`.)
    - Startup fails closed if binding to a non-loopback host (`0.0.0.0`) with insecure dev auth enabled and no OIDC issuer configured.
 3. **Keep remote `/mcp` disabled unless authenticated:**
    - Remote Streamable HTTP `/mcp` is **disabled by default** (`IDR_ENABLE_REMOTE_MCP=false`).
@@ -42,7 +42,7 @@ You can expect an initial acknowledgement within 72 hours.
    - Cloud metadata / link-local SSRF targets (`169.254.169.254`, `metadata.google.internal`, `fe80::/10`) are rejected in `base_url`.
    - For regulated workloads, use local Ollama or in-warehouse LLMs (`snowflake` Cortex, `databricks` `ai_query`, `bigquery` `ML.GENERATE_TEXT`).
 5. **Credential discovery & warehouse access:**
-   - `GET /api/setup/discovered-connections` requires admin/operator access and **never** returns plaintext secrets (`password`, `access_token`, `private_key*`, `client_secret`, etc.).
+   - `GET /api/setup/discovered-connections` passes through `require_write_access` (strictly admin/operator-only when `IDR_ENFORCE_RBAC=true`), allow-lists non-secret metadata fields, and binds TTL-limited `discovery_id` handles to the requesting user.
    - Use least-privilege warehouse roles scoped strictly to configured source tables and `idr_meta` / `idr_work` / `idr_out`.
 6. **Right-to-be-Forgotten (GDPR/CCPA):**
    - `PrivacyManager.forget()` cascades across core tables, lens tables (`golden_profiles_<lens>`), provenance/quality tables, grouped state tables, materialized segments, `evaluation_sample`, and `skipped_identifier_groups`.

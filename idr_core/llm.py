@@ -16,6 +16,7 @@ import ipaddress
 import json
 import os
 import re
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -56,10 +57,17 @@ def validate_llm_base_url(provider: str, base_url: Optional[str]) -> Optional[st
         return f"Blocked base_url host '{host}': cloud metadata endpoints are not allowed."
     try:
         ip = ipaddress.ip_address(host)
-        if ip.is_link_local or ip.is_unspecified and (provider or "").strip().lower() not in ("ollama", "openai_compatible"):
+        if ip.is_link_local or (ip.is_unspecified and (provider or "").strip().lower() not in ("ollama", "openai_compatible")):
             return f"Blocked base_url address '{host}': link-local/metadata addresses are not allowed."
     except ValueError:
-        pass
+        if host not in ("localhost", "host.docker.internal"):
+            try:
+                for info in socket.getaddrinfo(host, None):
+                    resolved = ipaddress.ip_address(info[4][0])
+                    if resolved.is_link_local:
+                        return f"Blocked base_url host '{host}': resolves to a link-local/metadata address."
+            except OSError:
+                pass
     return None
 
 
@@ -142,6 +150,8 @@ def _ollama_root_url(base_url: Optional[str]) -> str:
 def list_ollama_models(base_url: Optional[str] = None, timeout: float = 2.5) -> List[str]:
     """Query local Ollama `/api/tags` to list available models."""
     root = _ollama_root_url(base_url)
+    if validate_llm_base_url("ollama", root):
+        return []
     req = urllib.request.Request(f"{root}/api/tags", method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:

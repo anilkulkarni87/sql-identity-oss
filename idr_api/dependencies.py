@@ -1,3 +1,5 @@
+import ipaddress
+import json
 import os
 import time
 from asyncio import Lock
@@ -15,20 +17,58 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 
 try:
-    from jose import JWTError, jwt
+    import jwt as _pyjwt
+    from jwt import InvalidTokenError as JWTError
+    from jwt.algorithms import ECAlgorithm, RSAAlgorithm
+
+    class _JwtFacade:
+        """Thin compatibility facade over PyJWT preserving JWK dict decoding."""
+
+        @staticmethod
+        def get_unverified_header(token: str) -> Dict[str, Any]:
+            return _pyjwt.get_unverified_header(token)
+
+        @staticmethod
+        def decode(
+            token: str,
+            key: Any,
+            algorithms: Optional[list[str]] = None,
+            audience: Optional[str] = None,
+            issuer: Optional[str] = None,
+            options: Optional[Dict[str, Any]] = None,
+            **kwargs: Any,
+        ) -> Dict[str, Any]:
+            resolved_key = key
+            if isinstance(key, dict):
+                kty = str(key.get("kty") or "RSA").upper()
+                alg_cls = ECAlgorithm if kty == "EC" else RSAAlgorithm
+                resolved_key = alg_cls.from_jwk(json.dumps(key))
+            clean_options = dict(options or {})
+            clean_options.pop("verify_at_hash", None)
+            return _pyjwt.decode(
+                token,
+                resolved_key,
+                algorithms=algorithms or ["RS256"],
+                audience=audience,
+                issuer=issuer,
+                options=clean_options or None,
+                **kwargs,
+            )
+
+    jwt = _JwtFacade()
 except ImportError:
 
     class JWTError(Exception):  # type: ignore[no-redef]
-        """Fallback JWTError when python-jose is not installed."""
+        """Fallback JWTError when PyJWT is not installed."""
 
     class _JwtFallback:
         @staticmethod
         def get_unverified_header(_token: str) -> Dict[str, Any]:
-            raise RuntimeError("python-jose is required for OIDC JWT verification")
+            raise RuntimeError("PyJWT[crypto] is required for OIDC JWT verification")
 
         @staticmethod
         def decode(*_args: Any, **_kwargs: Any) -> Dict[str, Any]:
-            raise RuntimeError("python-jose is required for OIDC JWT verification")
+            raise RuntimeError("PyJWT[crypto] is required for OIDC JWT verification")
 
     jwt = _JwtFallback()  # type: ignore[assignment]
 
@@ -252,6 +292,30 @@ async def _get_jwk_for_token(token: str) -> Dict[str, Any]:
     )
 
 
+def _is_trusted_proxy_request(request: Optional[Request]) -> bool:
+    """Validate client IP against IDR_TRUSTED_PROXIES (comma-separated IPs/CIDRs) when configured."""
+    raw = os.getenv("IDR_TRUSTED_PROXIES", "").strip()
+    if not raw:
+        return True
+    client_host = request.client.host if (request is not None and request.client is not None) else ""
+    if not client_host:
+        return False
+    try:
+        client_ip = ipaddress.ip_address(client_host)
+    except ValueError:
+        return False
+    for entry in raw.split(","):
+        candidate = entry.strip()
+        if not candidate:
+            continue
+        try:
+            if client_ip in ipaddress.ip_network(candidate, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 async def get_current_user(
     token: str = Depends(oauth2_scheme),
     request: Request = None,
@@ -266,6 +330,11 @@ async def get_current_user(
     # 1. Unconfigured OIDC Auth
     if not OIDC_ISSUER:
         if os.getenv("DATABRICKS_APP_NAME"):
+            if not _is_trusted_proxy_request(request):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Untrusted proxy source for forwarded identity headers",
+                )
             headers = request.headers if request is not None else {}
             db_user = (
                 headers.get("x-forwarded-email")

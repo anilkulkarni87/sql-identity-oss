@@ -201,7 +201,11 @@ def get_ollama_models(
     store: LLMConfigStore = Depends(get_llm_config_store),
 ):
     cfg = store.get(get_user_key(current_user))
-    models = list_ollama_models(base_url or cfg.base_url)
+    target_url = base_url or cfg.base_url
+    url_err = validate_llm_base_url("ollama", target_url)
+    if url_err:
+        raise HTTPException(status_code=400, detail=url_err)
+    models = list_ollama_models(target_url)
     return {"models": models}
 
 
