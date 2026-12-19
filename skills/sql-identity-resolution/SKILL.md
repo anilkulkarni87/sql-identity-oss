@@ -264,7 +264,7 @@ Nested JSON payloads are recursively masked and warehouse-specific mask sentinel
 
 ## 4. MCP Server & Governed `dbt_idr` Handoff
 
-- **Start FastMCP Server (38 tools):** `idr mcp` (stdio) or `IDR_MCP_TRANSPORT=streamable-http idr mcp`.
+- **Start FastMCP Server (39 base tools + 9 `idr_context` tools = 48 total):** `idr mcp` (stdio) or `IDR_MCP_TRANSPORT=streamable-http idr mcp` (`idr-context mcp --context <dir>` for the governed domain-context wrapper).
   - Use `resolve_entity_360` / `get_golden_profile` / `get_triage_queue` / `run_tiered_triage` / `explain_cluster_bridge` / `get_activation_delta`, plus `get_semantic_catalog` / `export_semantic_spec` / `suggest_segments` / `preview_segment` / `materialize_segment`.
   - Destructive MCP tools (`forget_entity_identity`, `manage_identity_override`) require 2-step confirmation tokens (`idr_conf_...`) after `dry_run=True`.
 - **Export pure-Jinja `dbt_idr` seeds:**

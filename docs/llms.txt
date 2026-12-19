@@ -1,10 +1,13 @@
-# SQL Identity Resolution (`sql-identity-oss` v0.8.0)
+# SQL Identity Resolution (`sql-identity-oss` v0.8.0 / main)
 
-> Headless, warehouse-native deterministic & external-edge entity resolution, Golden Layer v2, Zero-PII Semantic Publishing, and Governed Segments for DuckDB, Snowflake, BigQuery, and Databricks. Zero data movement. 100% SQL-auditable.
+> Headless, warehouse-native deterministic & external-edge entity resolution, Golden Layer v2, Zero-PII Semantic Publishing, Governed Segments, and Domain Context (`idr_context`) for DuckDB, Snowflake, BigQuery, and Databricks. Zero data movement. 100% SQL-auditable.
+> Install note: the pre-built `v0.8.0` wheel on GitHub Releases predates `idr_context`, P0 security hardening, and the `Abt-Buy` / 1.33M `NCVR` benchmarks. Install via `pip install "sql-identity-resolution[duckdb,api,mcp,context] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"` for all features listed below.
 
 ## Docs Index
 - Home & Interactive Explorer: https://anilkulkarni87.github.io/sql-identity-oss/
 - Quickstart: https://anilkulkarni87.github.io/sql-identity-oss/#docs/getting-started.md
+- Domain Context & Governed Agent MCP (`idr_context`): https://anilkulkarni87.github.io/sql-identity-oss/#docs/domain-context.md
+- Security Architecture & Deployment Checklist: https://anilkulkarni87.github.io/sql-identity-oss/#docs/security.md
 - Semantic Context & Governed Segments: https://anilkulkarni87.github.io/sql-identity-oss/#docs/semantic-and-segments.md
 - Architecture & 8-Stage Pipeline: https://anilkulkarni87.github.io/sql-identity-oss/#docs/concepts-and-architecture.md
 - Algorithm & Graph Engine: https://anilkulkarni87.github.io/sql-identity-oss/#docs/algorithm-and-graph-engine.md
@@ -15,7 +18,7 @@
 - Engine Safeguards: https://anilkulkarni87.github.io/sql-identity-oss/#docs/engine-safeguards.md
 - Databricks App Deployment: https://anilkulkarni87.github.io/sql-identity-oss/#docs/databricks-app.md
 - Warehouses, Schema & Benchmarks: https://anilkulkarni87.github.io/sql-identity-oss/#docs/warehouses-and-schema.md
-- Accuracy & Hybrid Benchmarks (`FEBRL4` / Splink): https://anilkulkarni87.github.io/sql-identity-oss/#docs/benchmarks.md
+- Benchmarks (FEBRL4/3, Abt-Buy, 1.33M NCVR & 6.3M Scale): https://anilkulkarni87.github.io/sql-identity-oss/#docs/benchmarks.md
 - Security Policy & Deployment Checklist: https://github.com/anilkulkarni87/sql-identity-oss/blob/main/SECURITY.md
 - `idr-context` Client Recipes: https://github.com/anilkulkarni87/sql-identity-oss/blob/main/examples/context/client_recipes.md
 - Autonomous Agent Skill (`SKILL.md`): https://github.com/anilkulkarni87/sql-identity-oss/blob/main/skills/sql-identity-resolution/SKILL.md
@@ -32,7 +35,7 @@
 - **Python SDK**: `from idr_core.runner import IDRRunner, RunConfig`
 - **Plugin Entry Points**: `idr.canonicalizers`, `idr.survivorship_strategies`, `idr.adapters`
 - **dbt Package**: `dbt_idr` (7 seed CSVs via `idr dbt export` or `idr config export-dbt`)
-- **MCP Server (39 base tools + 9 `idr_context` tools)**: `idr mcp` (`stdio`) or opt-in authenticated `POST /mcp` (`IDR_ENABLE_REMOTE_MCP=true`, `MCPAuthMiddleware`, strict per-user adapter scoping) — includes `resolve_entity_360`, `forget_entity_identity` & `manage_identity_override` (both default `dry_run=True` with single-use tokens), `list_external_edges`, `get_semantic_catalog`, `export_semantic_spec`, `suggest_segments`, `preview_segment`, `materialize_segment`, `run_tiered_triage`, `get_activation_delta`, `generate_idr_rules`, `explain_cluster_bridge`, plus resource `idr://semantic/golden-catalog`.
+- **MCP Server (48 tools total: 39 base + 9 `idr_context` tools)**: `idr mcp` (`stdio`) or opt-in authenticated `POST /mcp` (`IDR_ENABLE_REMOTE_MCP=true`, `MCPAuthMiddleware`, strict per-user adapter scoping) — includes `resolve_entity_360`, `forget_entity_identity` & `manage_identity_override` (both default `dry_run=True` with single-use tokens), `list_external_edges`, `get_semantic_catalog`, `export_semantic_spec`, `suggest_segments`, `preview_segment`, `materialize_segment`, `run_tiered_triage`, `get_activation_delta`, `generate_idr_rules`, `explain_cluster_bridge`, plus resource `idr://semantic/golden-catalog` and 9 `idr_context` KB/policy/metrics tools.
 - **Security Posture**: PyJWT (`RS256`/JWK) OIDC auth, `IDR_TRUSTED_PROXIES` CIDR allowlist for Databricks Apps headers, `IDR_ENFORCE_RBAC=true`, loopback Docker defaults, non-optional remote PII masking + DNS/metadata SSRF blocking, and fail-closed RTBF across all derived tables. See `SECURITY.md`.
 - **Webhooks**: set `IDR_WEBHOOK_URL` (+ optional `IDR_WEBHOOK_SECRET`) for `run.completed`, `run.failed`, `guardrail.skipped_groups_spike`, `crosswalk.cluster_changes`, `privacy.erasure_completed`
 

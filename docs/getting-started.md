@@ -10,33 +10,45 @@ title: Getting Started & Installation
 
 ## 1. Installation
 
-Install the pre-built `v0.8.0` wheel from GitHub Releases (includes the bundled Web UI; PyPI distribution coming soon) or install the headless CLI directly from `git+https://github.com/anilkulkarni87/sql-identity-oss.git@main`:
+> **Version note:** The latest pre-built wheel on GitHub Releases is **`v0.8.0`**, which **predates** `idr_context`, the P0 security hardening updates (PyJWT strict OIDC, `IDR_ENFORCE_RBAC`, `IDR_TRUSTED_PROXIES`, opt-in remote `/mcp`, fail-closed RTBF), and the `Abt-Buy` / 1.33M `NCVR` benchmarks. Install from `main` (or editable source) for the full feature set documented on this site.
 
-=== "All Extras (Recommended)"
+=== "From `main` (Latest Features, Recommended)"
+
+    ```bash
+    pip install "sql-identity-resolution[duckdb,api,mcp,context] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
+    ```
+
+=== "Domain Context (`idr-context`, from `main`)"
+
+    ```bash
+    pip install "sql-identity-resolution[context,duckdb] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
+    ```
+
+=== "All Extras (Pre-built `v0.8.0` Wheel)"
 
     ```bash
     pip install "sql-identity-resolution[all] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
     ```
 
-=== "DuckDB + Web UI + MCP"
+=== "DuckDB + Web UI + MCP (`v0.8.0` Wheel)"
 
     ```bash
     pip install "sql-identity-resolution[duckdb,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
     ```
 
-=== "Snowflake"
+=== "Snowflake (`v0.8.0` Wheel)"
 
     ```bash
     pip install "sql-identity-resolution[snowflake] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
     ```
 
-=== "BigQuery"
+=== "BigQuery (`v0.8.0` Wheel)"
 
     ```bash
     pip install "sql-identity-resolution[bigquery] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
     ```
 
-=== "Databricks"
+=== "Databricks (`v0.8.0` Wheel)"
 
     ```bash
     pip install "sql-identity-resolution[databricks] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
@@ -52,15 +64,19 @@ Install the pre-built `v0.8.0` wheel from GitHub Releases (includes the bundled 
 
 ### Available Extras Summary
 
+Core dependencies installed automatically: `pyyaml`, `pydantic`.
+
 | Extra | Installed Packages | Purpose |
 | :--- | :--- | :--- |
-| `duckdb` | `duckdb` | Local embedded analytics and zero-setup testing |
-| `snowflake` | `snowflake-connector-python` | Snowflake cloud data warehouse adapter |
-| `bigquery` | `google-cloud-bigquery` | Google Cloud BigQuery adapter |
+| `duckdb` | `duckdb`, `pytz`, `pandas` | Local embedded analytics and zero-setup testing |
+| `snowflake` | `snowflake-snowpark-python`, `snowflake-connector-python` | Snowflake cloud data warehouse adapter |
+| `bigquery` | `google-cloud-bigquery`, `pandas`, `db-dtypes` | Google Cloud BigQuery adapter |
 | `databricks` | `databricks-sql-connector` | Databricks SQL Warehouse / Unity Catalog adapter |
-| `ui` / `api` | `fastapi`, `uvicorn`, `pydantic`, `pyjwt` | FastAPI backend and React Web UI server (`idr ui`) |
-| `mcp` | `fastmcp` | Model Context Protocol server (`idr mcp`) for AI assistants |
+| `api` | `fastapi`, `uvicorn`, `PyJWT[crypto]`, `httpx`, `prometheus-client` | FastAPI backend, OIDC auth, and React Web UI server (`idr ui`) |
+| `mcp` | `mcp[fastmcp]` | Model Context Protocol server (`idr mcp`, 39 base tools) |
+| `context` | `mcp[fastmcp]` | Governed Domain Context CLI & MCP server (`idr-context`, 9 context tools) |
 | `enterprise` | `redis` | Distributed Redis session lease store for multi-replica API deployments |
+| `all` | All warehouse, `api`, `mcp`, `context`, and `enterprise` packages | Full installation across all engines and interfaces |
 
 ---
 
@@ -255,24 +271,26 @@ pipx install "sql-identity-resolution[duckdb,api,mcp]"
 idr demo --rows 10000 --port 8000
 ```
 
-`idr demo` generates a synthetic DuckDB dataset, runs the full identity resolution pipeline, and launches the bundled Explorer UI + `/mcp` server at `http://127.0.0.1:8000`.
+`idr demo` generates a synthetic DuckDB dataset, runs the full identity resolution pipeline, and launches the bundled Explorer UI at `http://127.0.0.1:8000`. Remote HTTP `/mcp` is **disabled by default** (`IDR_ENABLE_REMOTE_MCP=false`); use `idr mcp` or `idr-context mcp` over `stdio` for local desktop AI clients, or see [Security & Hardening](security.md) before enabling remote `/mcp`.
 
 ---
 
 ## Docker & Self-Hosted Deployment
 
+All Compose files default published host ports to loopback (`${IDR_BIND_HOST:-127.0.0.1}`) and enforce `IDR_ALLOW_INSECURE_DEV_AUTH=false`. Override `KEYCLOAK_ADMIN_PASSWORD` and `GF_SECURITY_ADMIN_PASSWORD` before any shared deployment, and review [Security & Hardening](security.md).
+
 | File | Mode | What's Included |
 | :--- | :--- | :--- |
-| [`Dockerfile`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/Dockerfile) | **All-in-One** | Single container with React UI, FastAPI, `/mcp`, and all 4 warehouse drivers (`DuckDB`, `Snowflake`, `BigQuery`, `Databricks`). |
+| [`Dockerfile`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/Dockerfile) | **All-in-One** | Single container with React UI, FastAPI, opt-in `/mcp`, and all 4 warehouse drivers (`DuckDB`, `Snowflake`, `BigQuery`, `Databricks`). |
 | [`docker-compose.yml`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/docker-compose.yml) | **Local Split Dev** | Separate `api` (`127.0.0.1:8000`) and Nginx `ui` (`127.0.0.1:3000`) containers with dev auth off by default (`IDR_ALLOW_INSECURE_DEV_AUTH=false`). |
-| [`docker-compose.prod.yml`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/docker-compose.prod.yml) | **Production (GHCR)** | Prebuilt `idr-api` and `idr-ui` images with OIDC auth enforced (`IDR_ALLOW_INSECURE_DEV_AUTH=false`). |
-| [`docker-compose.enterprise.yml`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/docker-compose.enterprise.yml) | **Enterprise Stack** | `api`, `ui`, `keycloak` (`:8080` OIDC), `redis` (`:6379` session store), `prometheus` (`:9090`), and `grafana` (`:3001`). |
+| [`docker-compose.prod.yml`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/docker-compose.prod.yml) | **Production (GHCR)** | Prebuilt `idr-api` and `idr-ui` images bound to `127.0.0.1` (`IDR_BIND_HOST`) with OIDC auth enforced (`IDR_ALLOW_INSECURE_DEV_AUTH=false`). |
+| [`docker-compose.enterprise.yml`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/docker-compose.enterprise.yml) | **Enterprise Stack** | `api`, `ui`, `keycloak` (`127.0.0.1:8080` OIDC), `redis` (`127.0.0.1:6379`), `prometheus` (`127.0.0.1:9090`), and `grafana` (`127.0.0.1:3001`) with parameterized passwords. |
 
 ### All-in-One Quickstart
 
 ```bash
 docker build -t sql-identity-oss .
-docker run -p 8000:8000 \
+docker run -p 127.0.0.1:8000:8000 \
   -e IDR_ALLOW_INSECURE_DEV_AUTH=true \
   -v $(pwd)/data:/data \
   sql-identity-oss
@@ -281,15 +299,18 @@ docker run -p 8000:8000 \
 ### Split Dev / Enterprise Stacks
 
 ```bash
-# Local dev (all 4 warehouse connectors)
+# Local dev (all 4 warehouse connectors, loopback ports)
 IDR_PIP_EXTRAS=all docker compose up --build
 
-# Production GHCR images (with OIDC)
+# Production GHCR images (with OIDC; set IDR_BIND_HOST only behind a TLS reverse proxy)
 IDR_AUTH_ISSUER=https://your-idp/realms/idr \
 IDR_AUTH_JWKS_URL=https://your-idp/realms/idr/protocol/openid-connect/certs \
+IDR_ENFORCE_RBAC=true \
 docker compose -f docker-compose.prod.yml up -d
 
-# Enterprise SSO + Redis + Prometheus + Grafana
+# Enterprise SSO + Redis + Prometheus + Grafana (override default passwords for shared use)
+KEYCLOAK_ADMIN_PASSWORD=change-me \
+GF_SECURITY_ADMIN_PASSWORD=change-me \
 IDR_PIP_EXTRAS=all docker compose -f docker-compose.enterprise.yml up --build
 ```
 
@@ -299,16 +320,16 @@ IDR_PIP_EXTRAS=all docker compose -f docker-compose.enterprise.yml up --build
 
 - **Connect any team's playbooks & MCP client** (Claude, Cursor, Open WebUI + Ollama, LangGraph):
   ```bash
-  pip install -e ".[context,duckdb]"
+  pip install "sql-identity-resolution[context,duckdb] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
   idr-context kb ingest ./examples/context/marketing --json
   idr-context policy bootstrap ./my_policy.yaml --domain marketing -p duckdb --db demo.duckdb --json
   idr-context metrics query --policy ./my_policy.yaml --dims _entity_kind --metrics entity_count,avg_completeness -p duckdb --db demo.duckdb --json
   ```
-  See [examples/context/client_recipes.md](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/examples/context/client_recipes.md).
-- **Reproduce the FEBRL4 Splink hybrid accuracy benchmark:**
+  See [Domain Context & Governed Agent MCP](domain-context.md) and [examples/context/client_recipes.md](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/examples/context/client_recipes.md).
+- **Reproduce the FEBRL4/3, Abt-Buy, and 1.33M NCVR hybrid accuracy benchmarks:**
   ```bash
   python examples/benchmarks/splink_hybrid/run_benchmark.py --n-entities 5000 --json
   ```
-  See [docs/benchmarks.md](benchmarks.md).
+  See [Benchmarks: Accuracy & Multi-Warehouse Performance](benchmarks.md).
 
 

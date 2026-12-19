@@ -1,8 +1,10 @@
 # Benchmarks: Accuracy & Multi-Warehouse Performance
 
-`sql-identity-resolution` publishes two complementary benchmark suites:
+`sql-identity-resolution` publishes **four complementary benchmark suites**:
 1. **Official FEBRL3 & FEBRL4 Hybrid Accuracy Suite** — comparing Deterministic SQL, Probabilistic Linkage (`external_edges`), **Splink native clustering parity**, and Hybrid reconciliation across 1:1 linkage (with & without SSN), multi-duplicate deduplication (cluster sizes up to 6), threshold sweeps (`0.70`–`0.95`), and exact zero-PII FP/FN error anatomy.
-2. **6.3M-Entity Multi-Warehouse Runtime Benchmark** — measuring end-to-end scale across DuckDB, Snowflake, Databricks SQL Warehouse, and Google BigQuery.
+2. **Magellan `Abt-Buy` Product Catalog Benchmark** — non-person entity resolution (`entity_kind: product`, `issuer: brand` SKU scoping) using unsupervised `scikit-learn` TF-IDF cosine similarity via `external_edges`.
+3. **1.33M North Carolina Voter Registration (NCVR) Temporal Benchmark** — real-world longitudinal linkage across 6 years of snapshots (`444.5B` candidate pairs) evaluating accuracy, threshold sensitivity, and SQL scalability with Splink `5.0.0`.
+4. **6.3M-Entity Multi-Warehouse Runtime Benchmark** — measuring end-to-end scale across DuckDB, Snowflake, Databricks SQL Warehouse, and Google BigQuery.
 
 ---
 
@@ -111,7 +113,7 @@ Single-source `dedupe_only` linkage over `2,000` true entities (max true cluster
 
 - **Exact Splink native clustering parity:** Across all **4** runs, warehouse SQL Label Propagation produced the **exact same** TP, FP, FN, and cluster count as `linker.clustering.cluster_pairwise_predictions_at_threshold()` — zero accuracy loss from moving clustering into SQL.
 - **Note on transitive chaining:** Even at `0.9992` precision, most FP pairs are **transitive chain pairs** (`3/4` on FEBRL4 w/ SSN, `6/8` on FEBRL4 no-SSN, `4/5` on FEBRL3 w/ SSN) caused by a single bad bridge edge merging two valid clusters. Raising `min_score` to `0.95` on FEBRL4 No-SSN eliminates half of those FPs (`8 → 4`).
-- **Offline CI vs. published numbers:** All numbers above come from the **real official FEBRL3 & FEBRL4 datasets + real Splink `5.0.0` EM**. The offline unit test suite ([tests/test_splink_hybrid_example.py](../tests/test_splink_hybrid_example.py)) uses smaller synthetic FEBRL-schema datasets and DuckDB Fellegi–Sunter fallback so CI stays fast and network-free.
+- **Offline CI vs. published numbers:** All numbers above come from the **real official FEBRL3 & FEBRL4 datasets + real Splink `5.0.0` EM**. The offline unit test suite ([tests/test_splink_hybrid_example.py](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/tests/test_splink_hybrid_example.py)) uses smaller synthetic FEBRL-schema datasets and DuckDB Fellegi–Sunter fallback so CI stays fast and network-free.
 
 ---
 
@@ -149,7 +151,7 @@ uv run --with scikit-learn --with duckdb --with pyyaml --with pydantic \
 - **Why Hybrid dominates both alone here:** At `min_score=0.50`, Hybrid beats Deterministic SKU SQL by **+17.34 pts F1** (`+24.06 pts` Recall, `390 → 659` TP) and beats unsupervised TF-IDF alone by **+10.53 pts F1** (`+15.47 pts` Recall, `486 → 659` TP). At high precision (`0.60`), the gap over TF-IDF widens to **+23.15 pts F1** (`0.4067 → 0.6382`).
 - **Error anatomy (`min_score=0.50`):** `183` FP = `27` `deterministic_exact_fp` + `46` `text_sim_direct_fp` + `110` `transitive_chain_fp`; `459` FN = `272` `below_threshold_fn` + `6` `degree_capped_fn` + `181` `below_floor_fn`.
 - **Golden Layer v2 & `idr_context`:** `1,458` profiles, `7,719` provenance rows, `1,458` quality rows, both `strict_sku` and `hybrid_text_sim` lenses materialized; `model_token` auto-shielded while `price_band` returned `4` k-anonymized buckets (`policy_valid=true`).
-- **Context on supervised SOTA:** Fine-tuned transformer matchers (e.g., Ditto/DeBERTa trained on labeled Abt-Buy pairs) reach `0.85–0.90` F1. This benchmark intentionally uses **zero-label unsupervised TF-IDF** (`1.2s` CPU) to prove `external_edges` works seamlessly with non-Splink matchers on messy text. Offline CI test: [tests/test_abt_buy_product_example.py](../tests/test_abt_buy_product_example.py).
+- **Context on supervised SOTA:** Fine-tuned transformer matchers (e.g., Ditto/DeBERTa trained on labeled Abt-Buy pairs) reach `0.85–0.90` F1. This benchmark intentionally uses **zero-label unsupervised TF-IDF** (`1.2s` CPU) to prove `external_edges` works seamlessly with non-Splink matchers on messy text. Offline CI test: [tests/test_abt_buy_product_example.py](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/tests/test_abt_buy_product_example.py).
 
 ---
 
@@ -192,7 +194,7 @@ uv run --with splink --with duckdb --with pyyaml --with pydantic \
 - **Zero-PII error anatomy (`min_score=0.98`, Hybrid):** `31,972` FP = `3,272` `deterministic_exact_fp` + `12,952` `splink_direct_fp` + `15,748` `transitive_chain_fp`; `46,489` FN = `7,420` `below_threshold_fn` + `0` `degree_capped_fn` + `39,069` `unblocked_or_below_0_50_fn` (`12,692` overmerged clusters, max cluster size `12` vs. true `2`).
 - **Stage-by-stage `hybrid_final` breakdown (`48.71s`, `981,312` edges, `910,852` clusters, `7.29M` provenance rows, both lenses):** `preflight` `0.047s` · `entity_extraction` `0.148s` · `identifier_extraction` `2.942s` · `edge_building` `1.122s` · `label_propagation` `4.702s` · `lens_resolution` `5.825s` · `output_generation` `33.916s`.
 - **`idr_context` verified at 1.33M scale:** All 5 identifier columns (`birth_year`, `first_name`, `last_name`, `res_street_address`, `zip_code`) auto-shielded; `county` k-anonymized metrics returned `2` buckets (`min_k_anonymity=25`, `policy_valid=true`).
-- **Real scalability bugs caught & fixed in core:** Running this 1.33M benchmark uncovered two $O(N^2)$ SQL predicates that we replaced with 4-dialect equi-hash joins: (1) correlated `EXISTS (... OR ...)` hub-skipping in `idr_core/external_edges.py` (**>240s → `0.45s`** on 451K external edges) and (2) non-equi `LEFT JOIN ... ON w.winning_resolved_id IS NULL AND ...` + correlated collision checks in `idr_core/stages/graph.py` (**103.1s → `0.26s`**, cutting `label_propagation` from `162.8s → 4.7s`). Offline CI test: [tests/test_ncvr_scale_example.py](../tests/test_ncvr_scale_example.py).
+- **Real scalability bugs caught & fixed in core:** Running this 1.33M benchmark uncovered two $O(N^2)$ SQL predicates that we replaced with 4-dialect equi-hash joins: (1) correlated `EXISTS (... OR ...)` hub-skipping in `idr_core/external_edges.py` (**>240s → `0.45s`** on 451K external edges) and (2) non-equi `LEFT JOIN ... ON w.winning_resolved_id IS NULL AND ...` + correlated collision checks in `idr_core/stages/graph.py` (**103.1s → `0.26s`**, cutting `label_propagation` from `162.8s → 4.7s`). Offline CI test: [tests/test_ncvr_scale_example.py](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/tests/test_ncvr_scale_example.py).
 
 ---
 

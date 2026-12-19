@@ -6,6 +6,7 @@ SQL-IDR includes first-class support for **Databricks Apps** (`app.yaml` + FastA
 
 1. **Zero-Config Authentication (`idr_api/dependencies.py`):**
    When `DATABRICKS_APP_NAME` is set by the Databricks Apps runtime, workspace SSO is handled at the platform proxy level (`x-forwarded-email` / `x-forwarded-user` headers) with no separate OIDC setup required.
+   > **Security requirement (`IDR_TRUSTED_PROXIES`):** Set `IDR_TRUSTED_PROXIES` in `app.yaml` to a comma-separated list of trusted proxy IPs/CIDRs in production. When `IDR_TRUSTED_PROXIES` is left empty, forwarded identity headers are accepted from **any** source IP. See [Security & Hardening](security.md).
 2. **Automatic SQL Warehouse Connection (`idr_api/main.py`):**
    On startup, if `DATABRICKS_WAREHOUSE_ID` is injected (via `app.yaml` `valueFrom: sql-warehouse`), the API automatically connects using the app's Service Principal OAuth (`databricks.sdk.core.Config()`) and registers a `DatabricksAdapter`.
    Set `IDR_DATABRICKS_CATALOG` in `app.yaml` if you want to pin a default Unity Catalog.
