@@ -1,0 +1,4 @@
+# Optional dependencies for the Magellan Abt-Buy product benchmark.
+# Deliberately kept out of core `pyproject.toml` dependencies.
+scikit-learn>=1.4.0
+pandas>=2.0.0

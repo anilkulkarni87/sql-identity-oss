@@ -198,16 +198,17 @@ See [SECURITY.md](SECURITY.md) for the full deployment checklist and reporting p
 
 ## 🧪 Testing & Benchmarks
 
-- **Hybrid Accuracy Suite (Official FEBRL4 & FEBRL3, Splink `5.0.0` + DuckDB `1.5.6`, `min_score=0.85`):**
+- **Hybrid Accuracy Suite (Official Public Datasets, DuckDB `1.5.6`):**
 
-| Dataset | Deterministic SQL F1 (R) | Probabilistic F1 (R) | Hybrid F1 (R) | Precision | Total Runtime |
-|---|---:|---:|---:|---:|---:|
-| **FEBRL4** (10K, w/ SSN) | 0.9798 (0.9604) | 0.9949 (0.9906) | **0.9982 (0.9972)** | 0.9992 | 0.938s |
-| **FEBRL4 No-SSN** (10K, CRM) | 0.6633 (0.4962) | 0.9825 (0.9672) | **0.9825 (0.9672)** | 0.9983 | 0.766s |
-| **FEBRL3 Dedup** (5K, w/ SSN) | 0.9671 (0.9364) | 0.9937 (0.9882) | **0.9974 (0.9956)** | 0.9992 | 0.543s |
-| **FEBRL3 No-SSN** (5K, CRM) | 0.5411 (0.3709) | 0.9774 (0.9566) | **0.9774 (0.9566)** | 0.9992 | 0.533s |
+| Dataset (`entity_kind`) | Matcher | Deterministic SQL F1 (R) | Probabilistic / ML F1 (R) | Hybrid F1 (R) | Precision | Total Runtime |
+|---|---|---:|---:|---:|---:|---:|
+| **FEBRL4** (`person`, 10K, w/ SSN) | Splink `5.0.0` | 0.9798 (0.9604) | 0.9949 (0.9906) | **0.9982 (0.9972)** | 0.9992 | 0.938s |
+| **FEBRL4 No-SSN** (`person`, 10K, CRM) | Splink `5.0.0` | 0.6633 (0.4962) | 0.9825 (0.9672) | **0.9825 (0.9672)** | 0.9983 | 0.766s |
+| **FEBRL3 Dedup** (`person`, 5K, w/ SSN) | Splink `5.0.0` | 0.9671 (0.9364) | 0.9937 (0.9882) | **0.9974 (0.9956)** | 0.9992 | 0.543s |
+| **FEBRL3 No-SSN** (`person`, 5K, CRM) | Splink `5.0.0` | 0.5411 (0.3709) | 0.9774 (0.9566) | **0.9774 (0.9566)** | 0.9992 | 0.533s |
+| **Magellan `Abt-Buy`** (`product`, 2.2K) | TF-IDF (unsupervised) | 0.4990 (0.3488) | 0.5671 (0.4347) | **0.6724 (0.5894)** | 0.7827 | 1.209s |
 
-  Exact **100% parity** with Splink native clustering across all 4 runs (0 accuracy loss in SQL Label Propagation). Reproduce via [examples/benchmarks/splink_hybrid/](examples/benchmarks/splink_hybrid/). Full threshold sweeps (`0.70`–`0.95`) and error anatomy in [docs/benchmarks.md](docs/benchmarks.md).
+  Exact **100% parity** with Splink native clustering across all 4 FEBRL runs (0 accuracy loss in SQL Label Propagation), plus **+17.3 pts F1** over SKU SQL and **+10.5 pts F1** over unsupervised TF-IDF on `Abt-Buy` (`entity_kind: product`). Reproduce via [examples/benchmarks/splink_hybrid/](examples/benchmarks/splink_hybrid/) and [examples/benchmarks/abt_buy_product/](examples/benchmarks/abt_buy_product/). Full threshold sweeps and error anatomy in [docs/benchmarks.md](docs/benchmarks.md).
 
 - **Live Scale Benchmarks (6.3M Entities, 15 Source Tables → 5.38M Edges → 1.54M Clusters)**:
   - **DuckDB (Local)**: **94s (1.6 min)** (~67,000 entities/sec)

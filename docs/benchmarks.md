@@ -115,6 +115,44 @@ Single-source `dedupe_only` linkage over `2,000` true entities (max true cluster
 
 ---
 
+### 1.5 Non-Person Domain Benchmark: Magellan `Abt-Buy` (`entity_kind: product`, Unsupervised TF-IDF `external_edges`)
+
+Proves two architectural properties beyond person linkage:
+1. **Domain-neutrality:** Resolves retail product catalogs (`entity_kind: product`) using `issuer`-scoped SKU tokens (`issuer: brand` on `SKU_TOKEN` — preventing cross-brand collisions like Nikon `S550` vs. Sony `S550`).
+2. **Matcher-agnosticism:** Ingests **unsupervised** `scikit-learn` `1.9.1` name-only TF-IDF cosine similarity (`0.55 * word(1,2) + 0.45 * char_wb(3,5)` with top-1-per-side pruning; avoids Buy.com's 40.4% missing `description` column) through `external_edges` — zero Splink, zero GPU, zero labeled training data.
+
+**Environment:** Official Magellan `Abt-Buy` (`1,081` Abt + `1,092` Buy = `2,173` records, `1,076` true connected components / `1,118` true pairs), `min_score=0.50`, `max_degree=3`, `1,184` candidate pairs $\ge 0.30$ in `1.036s` (DuckDB `1.5.6`, Python `3.11.0`, `scikit-learn 1.9.1`).
+
+```bash
+uv run --with scikit-learn --with duckdb --with pyyaml --with pydantic \
+  python examples/benchmarks/abt_buy_product/run_benchmark.py --download-abt-buy --matcher tfidf --sweep --json
+```
+
+| Mode | Precision | Recall | F1 | TP | FP | FN | Predicted Clusters | Engine Runtime | Total Runtime |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Deterministic SKU SQL (`--strict`)** | 0.8764 | 0.3488 | 0.4990 | 390 | 55 | 728 | 1,765 | 0.120s | 0.120s |
+| **Unsupervised TF-IDF (`external_edges` only)** | 0.8154 | 0.4347 | 0.5671 | 486 | 110 | 632 | 1,646 | 0.152s | 1.188s |
+| **Hybrid (`R_BRAND_SKU` + TF-IDF)** | 0.7827 | 0.5894 | **0.6724** | 659 | 183 | 459 | 1,458 | 0.173s | 1.209s |
+
+#### Threshold Sweep (`min_score` 0.35 → 0.65)
+
+| `min_score` | TF-IDF Only P / R / F1 (TP / FP / FN) | Hybrid P / R / F1 (TP / FP / FN) |
+|---:|---|---|
+| **0.35** | 0.6545 / 0.7236 / 0.6873 (809 / 427 / 309) | 0.6227 / 0.7764 / 0.6911 (868 / 526 / 250) |
+| **0.40** | 0.6959 / 0.6449 / 0.6695 (721 / 315 / 397) | 0.6647 / 0.7218 / **0.6921** (807 / 407 / 311) |
+| **0.45** | 0.7437 / 0.5501 / 0.6324 (615 / 212 / 503) | 0.6893 / 0.6547 / 0.6716 (732 / 330 / 386) |
+| **0.50** | 0.8154 / 0.4347 / 0.5671 (486 / 110 / 632) | 0.7827 / 0.5894 / **0.6724** (659 / 183 / 459) |
+| **0.55** | 0.8494 / 0.3381 / 0.4837 (378 / 67 / 740) | 0.8144 / 0.5456 / 0.6535 (610 / 139 / 508) |
+| **0.60** | 0.9416 / 0.2594 / 0.4067 (290 / 18 / 828) | 0.8791 / 0.5009 / 0.6382 (560 / 77 / 558) |
+| **0.65** | 0.9500 / 0.1869 / 0.3124 (209 / 11 / 909) | 0.8908 / 0.4597 / 0.6065 (514 / 63 / 604) |
+
+- **Why Hybrid dominates both alone here:** At `min_score=0.50`, Hybrid beats Deterministic SKU SQL by **+17.34 pts F1** (`+24.06 pts` Recall, `390 → 659` TP) and beats unsupervised TF-IDF alone by **+10.53 pts F1** (`+15.47 pts` Recall, `486 → 659` TP). At high precision (`0.60`), the gap over TF-IDF widens to **+23.15 pts F1** (`0.4067 → 0.6382`).
+- **Error anatomy (`min_score=0.50`):** `183` FP = `27` `deterministic_exact_fp` + `46` `text_sim_direct_fp` + `110` `transitive_chain_fp`; `459` FN = `272` `below_threshold_fn` + `6` `degree_capped_fn` + `181` `below_floor_fn`.
+- **Golden Layer v2 & `idr_context`:** `1,458` profiles, `7,719` provenance rows, `1,458` quality rows, both `strict_sku` and `hybrid_text_sim` lenses materialized; `model_token` auto-shielded while `price_band` returned `4` k-anonymized buckets (`policy_valid=true`).
+- **Context on supervised SOTA:** Fine-tuned transformer matchers (e.g., Ditto/DeBERTa trained on labeled Abt-Buy pairs) reach `0.85–0.90` F1. This benchmark intentionally uses **zero-label unsupervised TF-IDF** (`1.2s` CPU) to prove `external_edges` works seamlessly with non-Splink matchers on messy text. Offline CI test: [tests/test_abt_buy_product_example.py](../tests/test_abt_buy_product_example.py).
+
+---
+
 ## 2. Production Scale Benchmark (6.3M Entities, 4 Warehouses)
 
 Full stage-by-stage breakdown in [Supported Warehouses & Production Benchmarks](warehouses-and-schema.md#5-production-benchmarks-real-world-runtimes).
