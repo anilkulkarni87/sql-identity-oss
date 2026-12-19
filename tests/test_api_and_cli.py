@@ -252,7 +252,10 @@ class TestConnectEndpoint:
         assert resp.status_code == 200
         conns = resp.json().get("connections", [])
         assert isinstance(conns, list)
-        assert any(c["platform"] == "databricks" for c in conns)
+        dbx = [c for c in conns if c["platform"] == "databricks"]
+        assert dbx
+        assert "dapi_test" not in resp.text
+        assert dbx[0]["discovery_id"].startswith("disc_")
 
 
 # ============================================================

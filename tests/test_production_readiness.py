@@ -337,7 +337,18 @@ def test_mcp_get_system_status_auto_discovers_connected_adapter(tmp_path):
     # Simulate ConnectionManager not holding the adapter directly yet
     ConnectionManager.instance()._adapter = None
 
-    status = mcp_srv.get_system_status()
+    # Unscoped calls must NOT leak another user's adapter via get_any_adapter()
+    unscoped = mcp_srv.get_system_status()
+    assert unscoped["lifecycle_state"] == "DISCONNECTED"
+
+    # Scoped authenticated MCP request resolves strictly its own user's adapter
+    from idr_api.mcp_auth import CURRENT_MCP_USER_KEY
+
+    tok = CURRENT_MCP_USER_KEY.set("test-user")
+    try:
+        status = mcp_srv.get_system_status()
+    finally:
+        CURRENT_MCP_USER_KEY.reset(tok)
     assert status["lifecycle_state"] == "CONFIGURED_READY"
     assert status["is_configured"] is True
     mgr.disconnect()

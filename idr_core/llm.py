@@ -12,6 +12,7 @@ Enforces automatic PII masking whenever the target endpoint is non-local.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -29,6 +30,37 @@ from idr_core.pii_governance import (
 )
 
 Tuple_Provider_Model = Tuple[str, str]
+
+
+_METADATA_HOSTS = frozenset(
+    {
+        "metadata.google.internal",
+        "metadata.goog",
+        "169.254.169.254",
+    }
+)
+
+
+def validate_llm_base_url(provider: str, base_url: Optional[str]) -> Optional[str]:
+    """Validate optional custom LLM base_url against scheme and cloud-metadata SSRF targets."""
+    raw = (base_url or "").strip()
+    if not raw:
+        return None
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme.lower() not in ("http", "https"):
+        return f"Invalid base_url scheme '{parsed.scheme}': only http and https are permitted."
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return "Invalid base_url: missing hostname."
+    if host in _METADATA_HOSTS:
+        return f"Blocked base_url host '{host}': cloud metadata endpoints are not allowed."
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_link_local or ip.is_unspecified and (provider or "").strip().lower() not in ("ollama", "openai_compatible"):
+            return f"Blocked base_url address '{host}': link-local/metadata addresses are not allowed."
+    except ValueError:
+        pass
+    return None
 
 
 def is_local_endpoint(provider: str, base_url: Optional[str] = None) -> bool:
@@ -138,9 +170,11 @@ class LLMConfig:
 
     @property
     def effective_mask_pii(self) -> bool:
+        if not self.is_local:
+            return True
         if self.mask_pii is not None:
             return bool(self.mask_pii)
-        return not self.is_local
+        return False
 
     def resolved_base_url(self) -> str:
         prov = self.provider.strip().lower()

@@ -90,26 +90,24 @@ def _consume_confirmation_token(token: Optional[str], expected_action_key: str) 
 
 
 def get_adapter():
-    """Get the active database adapter from IDR Core or FastAPI IDRManager, auto-recovering if possible."""
+    """Get active adapter: strictly user-scoped for remote /mcp HTTP, local ConnectionManager for stdio."""
+    try:
+        from idr_api.mcp_auth import get_scoped_mcp_adapter
+
+        scoped = get_scoped_mcp_adapter()
+        if scoped is not None:
+            return scoped
+    except ImportError:
+        pass
     manager = ConnectionManager.instance()
     adapter = manager.get_adapter()
     if not adapter:
-        try:
-            from idr_api.dependencies import get_manager
-
-            api_adapter = get_manager().get_any_adapter()
-            if api_adapter is not None:
-                return api_adapter
-        except Exception:
-            pass
         connect_from_env()
         adapter = manager.get_adapter()
-
     if not adapter:
         raise RuntimeError(
             "IDR Database not connected (state: DISCONNECTED). "
-            "Please configure warehouse environment variables (e.g. IDR_PLATFORM, IDR_DB_PATH) "
-            "or connect via the IDR Web UI."
+            "Configure warehouse environment variables (e.g. IDR_PLATFORM, IDR_DB_PATH) or connect via the Web UI."
         )
     return adapter
 
@@ -1097,7 +1095,7 @@ def manage_identity_override(
     entity_key_a: str = None,
     entity_key_b: str = None,
     reason: str = "Manual stewardship override",
-    dry_run: bool = False,
+    dry_run: bool = True,
     confirmation_token: str = None,
 ) -> Dict[str, Any]:
     """
@@ -1144,8 +1142,7 @@ def manage_identity_override(
                 "confirmation_expires_in_seconds": _CONFIRMATION_TTL_SECONDS,
             }
 
-        require_conf = os.environ.get("IDR_MCP_REQUIRE_CONFIRMATION", "").lower() in ("1", "true", "yes")
-        if act in ("add", "remove") and (confirmation_token is not None or require_conf):
+        if act in ("add", "remove"):
             err = _consume_confirmation_token(confirmation_token, action_key)
             if err:
                 return {"status": "CONFIRMATION_REQUIRED", "error": err}

@@ -30,7 +30,13 @@ from idr_core.ai_assistant import (
 )
 from idr_core.ai_config import AIConfigContext, draft_hash
 from idr_core.ai_review import AIReviewService, StaleReview
-from idr_core.llm import LLMClient, LLMConfig, list_ollama_models
+from idr_core.llm import (
+    LLMClient,
+    LLMConfig,
+    is_local_endpoint,
+    list_ollama_models,
+    validate_llm_base_url,
+)
 from idr_core.warehouse_ai import (
     allowed_providers_for_dialect,
     discover_warehouse_models,
@@ -162,6 +168,14 @@ def update_ai_config(
     elif prov == "warehouse":
         new_key = None
         new_base_url = None
+    url_err = validate_llm_base_url(prov, new_base_url)
+    if url_err:
+        raise HTTPException(status_code=400, detail=url_err)
+    if payload.mask_pii is False and not is_local_endpoint(prov, new_base_url):
+        raise HTTPException(
+            status_code=400,
+            detail="PII masking cannot be disabled for non-local LLM endpoints.",
+        )
     updated = LLMConfig(
         provider=prov,
         model=payload.model.strip(),

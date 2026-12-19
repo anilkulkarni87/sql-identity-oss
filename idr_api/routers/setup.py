@@ -2,6 +2,7 @@ import asyncio
 import copy
 import json
 import logging
+import secrets
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -16,14 +17,62 @@ from idr_core.config import (
     parse_config_snapshot_row,
 )
 
-from ..dependencies import get_current_user, get_manager, get_user_key, require_write_access
+from ..dependencies import (
+    ENFORCE_RBAC,
+    READ_ONLY_ROLES,
+    WRITE_ROLES,
+    extract_user_roles,
+    get_current_user,
+    get_manager,
+    get_user_key,
+    require_write_access,
+)
 
 router = APIRouter(prefix="/api/setup", tags=["setup"])
 manager = get_manager()
 
 _SETUP_CACHE_TTL_SECONDS = 30.0
+_DISCOVERED_TTL_SECONDS = 300.0
+_SECRET_PARAM_KEYS = frozenset(
+    {
+        "password",
+        "access_token",
+        "token",
+        "private_key",
+        "private_key_file",
+        "private_key_path",
+        "private_key_file_pwd",
+        "private_key_passphrase",
+        "client_secret",
+        "credentials_json",
+        "service_account_json",
+    }
+)
 _STATUS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 _CONFIG_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_DISCOVERED_CONN_CACHE: Dict[str, Tuple[float, str, Dict[str, Any]]] = {}
+
+
+def _prune_discovered_cache(now: Optional[float] = None) -> None:
+    ts = now if now is not None else time.monotonic()
+    expired = [k for k, (exp, _, _) in _DISCOVERED_CONN_CACHE.items() if exp <= ts]
+    for k in expired:
+        _DISCOVERED_CONN_CACHE.pop(k, None)
+
+
+def _strip_secret_params(params: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in (params or {}).items() if str(k).lower() not in _SECRET_PARAM_KEYS}
+
+
+def _check_write_role(current_user: Dict[str, Any]) -> None:
+    roles = extract_user_roles(current_user)
+    has_write = bool(roles & WRITE_ROLES)
+    is_explicit_viewer = bool(roles & READ_ONLY_ROLES) and not has_write
+    if is_explicit_viewer or (ENFORCE_RBAC and not has_write):
+        raise HTTPException(
+            status_code=403,
+            detail="Insufficient permissions: admin or operator role required",
+        )
 
 
 def _invalidate_setup_cache(user_key: str) -> None:
@@ -41,7 +90,8 @@ def _require_user_adapter(current_user: Dict[str, Any]):
 
 class ConnectRequest(BaseModel):
     platform: str
-    params: Dict[str, Any]
+    params: Dict[str, Any] = {}
+    discovery_id: Optional[str] = None
 
 
 class TableListRequest(BaseModel):
@@ -56,7 +106,20 @@ def connect_database(request: ConnectRequest, current_user: Dict[str, Any] = Dep
     """
     try:
         adapter = None
-        params = request.params
+        params = dict(request.params or {})
+        disc_id = request.discovery_id or params.pop("discovery_id", None)
+        if disc_id:
+            _check_write_role(current_user)
+            _prune_discovered_cache()
+            entry = _DISCOVERED_CONN_CACHE.get(str(disc_id))
+            if not entry:
+                raise HTTPException(400, "Unknown or expired discovery_id; refresh discovered connections")
+            _, cached_platform, cached_params = entry
+            if cached_platform != request.platform:
+                raise HTTPException(400, "discovery_id does not match requested platform")
+            merged = dict(cached_params)
+            merged.update({k: v for k, v in params.items() if v not in (None, "")})
+            params = merged
 
         if request.platform == "duckdb":
             from idr_core.adapters.duckdb import DuckDBAdapter
@@ -116,6 +179,8 @@ def connect_database(request: ConnectRequest, current_user: Dict[str, Any] = Dep
                 resp["default_schema"] = default_schema
             return resp
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(400, f"Connection failed: {str(e)}")
 
@@ -193,15 +258,29 @@ def get_status(current_user: Dict[str, Any] = Depends(get_current_user)):
 
 
 @router.get("/discovered-connections")
-def get_discovered_connections():
-    """Discover available warehouse connections from CLI configs, dbt profiles, env, and ADC."""
+def get_discovered_connections(
+    _current_user: Dict[str, Any] = Depends(require_write_access),
+):
+    """Discover available warehouse connections (admin/operator only; secrets kept server-side)."""
     from idr_core.credential_discovery import discover_all_connections
 
+    _prune_discovered_cache()
     try:
-        conns = discover_all_connections()
-    except Exception as e:
-        conns = []
-    return {"connections": conns}
+        raw_conns = discover_all_connections()
+    except Exception:
+        raw_conns = []
+    safe_conns: List[Dict[str, Any]] = []
+    expires_at = time.monotonic() + _DISCOVERED_TTL_SECONDS
+    for conn in raw_conns:
+        platform = str(conn.get("platform") or "")
+        raw_params = dict(conn.get("params") or {})
+        discovery_id = f"disc_{secrets.token_urlsafe(12)}"
+        _DISCOVERED_CONN_CACHE[discovery_id] = (expires_at, platform, raw_params)
+        item = {k: v for k, v in conn.items() if k != "params"}
+        item["discovery_id"] = discovery_id
+        item["params"] = _strip_secret_params(raw_params)
+        safe_conns.append(item)
+    return {"connections": safe_conns}
 
 
 # Define config model locally since it's not in idr_core

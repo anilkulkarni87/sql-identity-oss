@@ -437,6 +437,15 @@ def test_two_step_confirmation_guardrails(duckdb_adapter):
     )
     assert reused["status"] == "CONFIRMATION_REQUIRED"
 
+    ov_blocked = mcp_server.manage_identity_override(
+        action="add",
+        override_type="DO_NOT_LINK",
+        entity_key_a="crm:1",
+        entity_key_b="crm:2",
+        dry_run=False,
+    )
+    assert ov_blocked["status"] == "CONFIRMATION_REQUIRED"
+
     ov_preview = mcp_server.manage_identity_override(
         action="add",
         override_type="DO_NOT_LINK",
@@ -450,6 +459,7 @@ def test_two_step_confirmation_guardrails(duckdb_adapter):
         override_type="DO_NOT_LINK",
         entity_key_a="crm:1",
         entity_key_b="crm:2",
+        dry_run=False,
         confirmation_token=ov_preview["confirmation_token"],
     )
     assert ov_exec["status"] == "SUCCESS"
@@ -492,14 +502,29 @@ def test_triage_queue_and_submit_evaluation_label(duckdb_adapter, monkeypatch):
 
 
 @pytest.mark.integration
-def test_fastapi_mounts_remote_mcp_route():
-    """Verify /mcp is mounted on idr_api.main.app when FastMCP streamable_http_app is available."""
+def test_fastapi_mounts_remote_mcp_route(monkeypatch):
+    """Verify /mcp is disabled by default and mounts behind MCPAuthMiddleware when opted in."""
+    import subprocess
+    import sys
+
     import idr_api.main as api_main
     from idr_mcp.server import get_mcp_http_app
 
+    # Disabled by default in normal app instance
+    mount_paths = [getattr(r, "path", None) for r in api_main.app.routes]
+    assert "/mcp" not in mount_paths
+
+    # Enabled only with explicit opt-in, wrapped in MCPAuthMiddleware (fresh process avoids Prometheus registry collision)
     if get_mcp_http_app() is not None:
-        mount_paths = [getattr(r, "path", None) for r in api_main.app.routes]
-        assert "/mcp" in mount_paths
+        env = dict(os.environ, IDR_ENABLE_REMOTE_MCP="true")
+        code = (
+            "import idr_api.main as m; "
+            "from idr_api.mcp_auth import MCPAuthMiddleware; "
+            "rs = [r for r in m.app.routes if getattr(r, 'path', None) == '/mcp']; "
+            "assert len(rs) == 1 and isinstance(rs[0].app, MCPAuthMiddleware)"
+        )
+        proc = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr or proc.stdout
 
 
 @pytest.mark.unit

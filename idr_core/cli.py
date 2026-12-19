@@ -1532,6 +1532,16 @@ def handle_serve(args) -> int:
         )
         return 1
 
+    try:
+        from idr_api.mcp_auth import validate_startup_security
+
+        validate_startup_security(args.host)
+    except ImportError:
+        pass
+    except RuntimeError as exc:
+        print(f"❌ {exc}", file=sys.stderr)
+        return 1
+
     print(f"🚀 Starting IDR API Server on {args.host}:{args.port}")
     if getattr(args, "open", False):
         import threading
