@@ -764,3 +764,61 @@ def test_real_fastmcp_http_propagates_user_context(duckdb_adapter, monkeypatch):
         manager.disconnect_user("mcp-user-a")
 
 
+@pytest.mark.unit
+def test_pyjwt_rejects_token_missing_aud_claim():
+    import time
+
+    import jwt as pyjwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from jwt.algorithms import RSAAlgorithm
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = RSAAlgorithm.to_jwk(private_key.public_key(), as_dict=True)
+    jwk["kid"] = "test-kid-no-aud"
+
+    now = int(time.time())
+    token = pyjwt.encode(
+        {
+            "sub": "user-123",
+            "iss": "http://localhost:8080/realms/idr-realm",
+            "iat": now,
+            "exp": now + 300,
+        },
+        private_key,
+        algorithm="RS256",
+        headers={"kid": jwk["kid"]},
+    )
+
+    with pytest.raises(deps.JWTError):
+        deps.jwt.decode(
+            token,
+            jwk,
+            algorithms=["RS256"],
+            audience="account",
+            issuer="http://localhost:8080/realms/idr-realm",
+            options={"verify_at_hash": False},
+        )
+
+
+@pytest.mark.unit
+def test_keycloak_realm_emits_account_audience_claim():
+    realm = json.loads((REPO_ROOT / "deployment/keycloak/idr-realm.json").read_text())
+    clients = realm.get("clients", [])
+    idr_web = next((c for c in clients if c.get("clientId") == "idr-web"), None)
+    assert idr_web is not None, "idr-web client missing from Keycloak realm"
+
+    mappers = idr_web.get("protocolMappers", [])
+    aud_mappers = [
+        m
+        for m in mappers
+        if m.get("protocolMapper") == "oidc-audience-mapper"
+        and (m.get("config") or {}).get("included.custom.audience") == "account"
+        and (m.get("config") or {}).get("access.token.claim") == "true"
+    ]
+    assert aud_mappers, (
+        "idr-web client must configure oidc-audience-mapper with "
+        "included.custom.audience=account and access.token.claim=true"
+    )
+
+
+
