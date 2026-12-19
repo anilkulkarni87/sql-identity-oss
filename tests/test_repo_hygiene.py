@@ -258,3 +258,19 @@ def test_idr_core_does_not_import_idr_context():
                 if mod == "idr_context" or mod.startswith("idr_context."):
                     violations.append(f"{path.relative_to(REPO_ROOT)}: from {mod} import ...")
     assert not violations, "idr_core must not import idr_context:\n  - " + "\n  - ".join(violations)
+
+
+@pytest.mark.hygiene
+@pytest.mark.unit
+def test_github_pages_docs_integrity():
+    """Guard GitHub Pages reader entries, #docs/* references, relative links, and excluded paths."""
+    import importlib.util
+
+    script_path = REPO_ROOT / "tools/ci/verify_pages_docs.py"
+    spec = importlib.util.spec_from_file_location("verify_pages_docs", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    errors = mod.verify_pages_site(REPO_ROOT / "docs")
+    assert not errors, "GitHub Pages docs check failed:\n  - " + "\n  - ".join(errors)

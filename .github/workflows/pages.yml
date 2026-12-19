@@ -27,10 +27,20 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
+      - name: Stage & Validate Pages Artifact
+        run: |
+          rm -rf _site
+          mkdir -p _site
+          python3 -c "
+          import shutil
+          shutil.copytree('docs', '_site', dirs_exist_ok=True, ignore=shutil.ignore_patterns('.DS_Store', 'superpowers'))
+          "
+          python3 tools/ci/verify_pages_docs.py --site-dir _site
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v4
         with:
-          path: ./docs
+          path: ./_site
 
   deploy:
     environment:

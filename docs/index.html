@@ -4,7 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SQL Identity Resolution — Headless, Warehouse-Native Identity Engine</title>
-  <meta name="description" content="Headless, warehouse-native deterministic &amp; external-edge identity resolution, Golden Layer v2, Zero-PII Semantic Publishing, and Governed Segments for Snowflake, Databricks, BigQuery, and DuckDB. 39 MCP agent tools." />
+  <meta name="description" content="Headless, warehouse-native deterministic &amp; external-edge identity resolution, Golden Layer v2, Zero-PII Semantic Publishing, Governed Segments, and Domain Context (idr_context) for Snowflake, Databricks, BigQuery, and DuckDB. 48 MCP agent tools (39 base + 9 governed domain context) with strict OIDC, RBAC, and fail-closed RTBF." />
+  <link rel="canonical" href="https://anilkulkarni87.github.io/sql-identity-oss/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://anilkulkarni87.github.io/sql-identity-oss/" />
+  <meta property="og:title" content="SQL Identity Resolution — Headless, Warehouse-Native Identity Engine" />
+  <meta property="og:description" content="Unify entities &amp; publish governed context inside Snowflake, Databricks, BigQuery, and DuckDB. 48 MCP tools (39 base + 9 idr_context), zero data egress, and hardened security defaults." />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="SQL Identity Resolution — Warehouse-Native Identity Engine" />
+  <meta name="twitter:description" content="Deterministic + external-edge entity resolution, Golden Layer v2, idr_context KB/policy wrapper, and 48 MCP agent tools across 4 SQL engines." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -197,7 +205,7 @@
       <div class="flex items-center gap-2.5">
         <span class="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-mono font-medium text-[#475569]">
           <span class="h-1.5 w-1.5 rounded-full bg-[#059669]"></span>
-          v0.8.0 · Headless
+          v0.8.0 · main
         </span>
         <a href="https://github.com/anilkulkarni87/sql-identity-oss" target="_blank" rel="noopener"
            class="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 transition">
@@ -335,8 +343,8 @@
             <div class="text-xs font-medium text-[#475569] mt-1">100% SQL Parity</div>
           </div>
           <div class="p-5 sm:p-6">
-            <div class="font-mono text-2xl sm:text-3xl font-extrabold text-[#059669]">38 Tools</div>
-            <div class="text-xs font-medium text-[#475569] mt-1">MCP + Guardrails</div>
+            <div class="font-mono text-2xl sm:text-3xl font-extrabold text-[#059669]">48 Tools</div>
+            <div class="text-xs font-medium text-[#475569] mt-1">39 Base + 9 Context MCP</div>
           </div>
           <div class="p-5 sm:p-6">
             <div class="font-mono text-2xl sm:text-3xl font-extrabold text-[#0F172A]">0 Moves</div>
@@ -442,6 +450,73 @@
         </div>
         <div id="stage-bars" class="space-y-3.5 text-xs font-mono"></div>
       </div>
+
+      <!-- Accuracy & Hybrid Benchmarks Strip -->
+      <div class="mt-8 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+          <div>
+            <h3 class="text-lg font-bold text-[#0F172A]">Accuracy &amp; Hybrid Benchmarks (<code class="rounded bg-[#F1F5F9] border border-[#E2E8F0] px-1.5 py-0.5 font-mono text-xs text-[#0F172A]">external_edges</code>)</h3>
+            <p class="text-xs text-[#475569] mt-1">Reproducible public datasets proving probabilistic, unsupervised text-similarity, and 1.33M real-world temporal linkage inside SQL.</p>
+          </div>
+          <a href="#docs/benchmarks.md" class="text-xs font-mono font-semibold text-[#2563EB] hover:text-blue-700 whitespace-nowrap">Read Full Benchmark Guide →</a>
+        </div>
+        <div class="grid gap-4 md:grid-cols-3">
+          <div class="white-card rounded-2xl p-5 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-sm font-semibold text-[#0F172A]">FEBRL4 Person Linkage</span>
+                <span class="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-mono font-semibold text-[#059669]">Splink 5.0</span>
+              </div>
+              <div class="font-mono text-2xl font-extrabold text-[#0F172A] mt-2.5">0.9982 <span class="text-xs font-medium text-[#475569]">Hybrid F1</span></div>
+              <p class="text-xs text-[#475569] mt-1.5 leading-relaxed">No-SSN ablation lifts F1 from <strong class="font-mono text-[#0F172A]">0.6633 → 0.9825</strong> with <strong class="font-mono text-[#059669]">100%</strong> Splink native clustering parity.</p>
+            </div>
+          </div>
+          <div class="white-card rounded-2xl p-5 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-sm font-semibold text-[#0F172A]">Magellan Abt-Buy Products</span>
+                <span class="rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-[10px] font-mono font-semibold text-[#2563EB]">Unsupervised TF-IDF</span>
+              </div>
+              <div class="font-mono text-2xl font-extrabold text-[#0F172A] mt-2.5">0.6724 <span class="text-xs font-medium text-[#475569]">Hybrid F1</span></div>
+              <p class="text-xs text-[#475569] mt-1.5 leading-relaxed">Non-person <code class="font-mono text-[11px] text-[#0F172A]">entity_kind: product</code> + <code class="font-mono text-[11px] text-[#0F172A]">issuer: brand</code> beats SKU SQL (<strong class="font-mono text-[#0F172A]">0.4990</strong>) and TF-IDF alone (<strong class="font-mono text-[#0F172A]">0.5671</strong>).</p>
+            </div>
+          </div>
+          <div class="white-card rounded-2xl p-5 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-sm font-semibold text-[#0F172A]">NCVR 1.33M Temporal</span>
+                <span class="rounded-full bg-orange-50 border border-orange-200 px-2 py-0.5 text-[10px] font-mono font-semibold text-[#EA580C]">444.5B Pairs</span>
+              </div>
+              <div class="font-mono text-2xl font-extrabold text-[#0F172A] mt-2.5">0.9126 <span class="text-xs font-medium text-[#475569]">Hybrid F1</span></div>
+              <p class="text-xs text-[#475569] mt-1.5 leading-relaxed">Recovers <strong class="font-mono text-[#0F172A]">+104.7K</strong> voters in <strong class="font-mono text-[#0F172A]">48.7s</strong> engine time; <code class="font-mono text-[11px] text-[#0F172A]">max_degree=5</code> cuts 114 FPs vs. Splink native.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Platform Highlights: Domain Context & Security Defaults -->
+      <div class="mt-8 grid gap-4 md:grid-cols-2">
+        <div class="surface-card rounded-2xl p-6 flex flex-col justify-between gap-4">
+          <div class="space-y-2">
+            <div class="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-mono font-semibold text-[#2563EB]">New on main · idr_context</div>
+            <h3 class="text-lg font-bold text-[#0F172A]">Governed Domain Context (9 MCP Tools)</h3>
+            <p class="text-xs text-[#475569] leading-relaxed">
+              Attach team playbooks, glossaries, and SOPs (SQLite FTS5 with live incremental SHA-256 sync) alongside deterministic <code class="font-mono text-[11px] text-[#0F172A]">policy.yaml</code> guardrails—PII auto-shielding, <code class="font-mono text-[11px] text-[#0F172A]">k</code>-anonymity suppression, and 2-step confirmation tokens. Works with Claude Desktop, Cursor, Open WebUI + Ollama, and LangGraph.
+            </p>
+          </div>
+          <a href="#docs/domain-context.md" class="self-start text-xs font-mono font-semibold text-[#2563EB] hover:text-blue-700">Explore Domain Context Guide →</a>
+        </div>
+        <div class="surface-card rounded-2xl p-6 flex flex-col justify-between gap-4">
+          <div class="space-y-2">
+            <div class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-mono font-semibold text-[#059669]">Hardened Defaults</div>
+            <h3 class="text-lg font-bold text-[#0F172A]">Security-First Deployment Posture</h3>
+            <p class="text-xs text-[#475569] leading-relaxed">
+              Strict <code class="font-mono text-[11px] text-[#0F172A]">PyJWT[crypto]</code> OIDC validation, <code class="font-mono text-[11px] text-[#0F172A]">IDR_ENFORCE_RBAC</code>, <code class="font-mono text-[11px] text-[#0F172A]">IDR_TRUSTED_PROXIES</code> allow-listing, remote <code class="font-mono text-[11px] text-[#0F172A]">/mcp</code> disabled by default with per-user adapter scoping, mandatory remote PII masking + SSRF blocking, fail-closed RTBF across derived tables, and loopback Compose ports.
+            </p>
+          </div>
+          <a href="#docs/security.md" class="self-start text-xs font-mono font-semibold text-[#059669] hover:text-emerald-700">Read Security &amp; Deployment Checklist →</a>
+        </div>
+      </div>
     </section>
 
     <!-- 4. Interactive Scale & Warehouse Estimator -->
@@ -532,6 +607,7 @@
           <div id="int-tabs" class="flex flex-wrap gap-1.5 text-xs font-mono">
             <button data-int="yaml" class="int-tab px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-medium">Config YAML + Lenses</button>
             <button data-int="semantic" class="int-tab px-3 py-1.5 rounded-lg text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9]">Semantic & Segments</button>
+            <button data-int="context" class="int-tab px-3 py-1.5 rounded-lg text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9]">Domain Context</button>
             <button data-int="mcp" class="int-tab px-3 py-1.5 rounded-lg text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9]">Remote /mcp + Guardrails</button>
             <button data-int="dbt" class="int-tab px-3 py-1.5 rounded-lg text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9]">dbt (dbt_idr)</button>
             <button data-int="python" class="int-tab px-3 py-1.5 rounded-lg text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9]">Python SDK</button>
@@ -623,7 +699,10 @@
   <footer class="border-t border-[#E2E8F0] bg-[#F8FAFC] py-10 text-center text-xs text-[#475569]">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
       <div>SQL Identity Resolution · Apache 2.0 · Headless, Warehouse-Native Identity Engine</div>
-      <div class="flex items-center gap-5 font-mono">
+      <div class="flex flex-wrap items-center gap-5 font-mono">
+        <a href="#docs/domain-context.md" class="hover:text-[#2563EB] transition">Domain Context</a>
+        <a href="#docs/security.md" class="hover:text-[#2563EB] transition">Security</a>
+        <a href="https://github.com/anilkulkarni87/sql-identity-oss/blob/main/SECURITY.md" target="_blank" rel="noopener" class="hover:text-[#2563EB] transition">SECURITY.md</a>
         <a href="llms.txt" class="hover:text-[#2563EB] transition">llms.txt</a>
         <a href="https://github.com/anilkulkarni87/sql-identity-oss/blob/main/skills/sql-identity-resolution/SKILL.md" target="_blank" rel="noopener" class="hover:text-[#2563EB] transition">SKILL.md</a>
         <a href="https://github.com/anilkulkarni87/sql-identity-oss" target="_blank" rel="noopener" class="hover:text-[#2563EB] transition">GitHub</a>
@@ -647,13 +726,14 @@
 
     // Hero terminal tabs
     const termSnippets = {
-      quickstart: `# 1. Install pre-built v0.8.0 wheel from GitHub Releases (DuckDB, API & MCP extras)
-pip install "sql-identity-resolution[duckdb,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
+      quickstart: `# 1. Install latest from main (includes idr_context, security hardening & new benchmarks)
+#    Note: the tagged v0.8.0 wheel predates those updates.
+pip install "sql-identity-resolution[duckdb,api,mcp,context] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
 
 # 2. Run 10,000-row synthetic quickstart
 idr quickstart --rows 10000 --output demo.duckdb
 
-# 3. Inspect or launch optional Explorer + Semantic UI
+# 3. Inspect or launch optional Explorer + Semantic UI (127.0.0.1)
 idr profiles quality -p duckdb --db demo.duckdb --json
 idr ui -p duckdb --db demo.duckdb`,
       snowflake: `export IDR_PLATFORM=snowflake
@@ -689,14 +769,14 @@ idr semantic publish -p snowflake --apply-comments --json
 # Zero-PII AI discovery + quality-gated materialization
 idr segments suggest -p snowflake --goal "High-completeness conflict-free cohort" --json
 idr segments materialize high_value_clean -p snowflake --json`,
-      mcp: `# Start FastAPI with Remote MCP mounted at POST /mcp (Streamable HTTP)
-uvicorn idr_api.main:app --host 0.0.0.0 --port 8000
+      mcp: `# Remote /mcp is disabled by default — opt in with OIDC auth & per-user scoping
+IDR_ENABLE_REMOTE_MCP=true \
+IDR_AUTH_ISSUER=https://your-idp/realms/idr \
+uvicorn idr_api.main:app --host 127.0.0.1 --port 8000
 
-# Or standalone Streamable HTTP MCP server (38 tools)
-IDR_MCP_TRANSPORT=streamable-http idr-mcp
-
-# Agent tools: resolve_entity_360, get_semantic_catalog, export_semantic_spec,
-# suggest_segments, materialize_segment, run_tiered_triage, forget_entity_identity`
+# Local desktop stdio MCP (48 tools: 39 base + 9 idr_context)
+idr mcp --db demo.duckdb
+idr-context mcp --context ./examples/context/marketing -p duckdb --db demo.duckdb`,
     };
 
     const termEl = document.getElementById('hero-term-code');
@@ -865,8 +945,21 @@ idr segments create high_risk_clean -p snowflake --entity-kind patient \\
   --filter "risk_tier = 'HIGH' AND annual_claim_cost >= 20000" \\
   --min-completeness 0.7 --exclude-conflicts --min-confidence 0.8 --json
 idr segments materialize high_risk_clean -p snowflake --json`,
-      mcp: `# 1. Remote Streamable HTTP endpoint mounted inside FastAPI at /mcp (38 agent tools)
-#    Plus stdio (idr mcp) and standalone HTTP (IDR_MCP_TRANSPORT=streamable-http idr-mcp)
+      context: `# 1. Index team playbooks & SOPs (incremental SHA-256 sync on SQLite FTS5)
+idr-context kb ingest ./examples/context/marketing --json
+
+# 2. Bootstrap & verify deterministic policy.yaml against Golden Layer v2
+idr-context policy bootstrap ./my_policy.yaml --domain marketing -p duckdb --db demo.duckdb --json
+idr-context policy verify --policy ./my_policy.yaml -p duckdb --db demo.duckdb --json
+
+# 3. Query k-anonymized metrics or start the 9-tool governed MCP server
+idr-context metrics query --policy ./my_policy.yaml --dims _entity_kind --metrics entity_count,avg_completeness -p duckdb --db demo.duckdb --json
+idr-context mcp --context ./examples/context/marketing -p duckdb --db demo.duckdb`,
+      mcp: `# 1. Remote /mcp is DISABLED by default (set IDR_ENABLE_REMOTE_MCP=true to opt in)
+#    Runs behind MCPAuthMiddleware with strict per-user adapter scoping (no cross-user fallback)
+#    48 tools total: 39 base tools (idr_mcp) + 9 governed context tools (idr_context)
+IDR_ENABLE_REMOTE_MCP=true IDR_AUTH_ISSUER=https://your-idp/realms/idr \
+uvicorn idr_api.main:app --host 127.0.0.1 --port 8000
 
 # 2. Domain-neutral resolution, semantic discovery & governed segments:
 get_semantic_catalog(lens_id="default")
@@ -877,7 +970,7 @@ materialize_segment(segment_id="priority_clean", filter_sql="tier = 'GOLD'", exc
 # 3. Two-step safety guardrails & 3-tier triage:
 preview = forget_entity_identity(identifier_value="alice@example.com", dry_run=True)
 forget_entity_identity(identifier_value="alice@example.com", dry_run=False, confirmation_token=preview["confirmation_token"])
-# Resources: idr://semantic/golden-catalog | idr://spec/config-schema | idr://spec/cli-commands`,
+# Resources: idr://semantic/golden-catalog | idr://context/policy | idr://spec/config-schema`,
       dbt: `# Export live warehouse metadata or YAML directly to 7 dbt_idr seed CSVs
 idr dbt export --file idr_config.yaml --output-dir dbt_idr/seeds
 
@@ -913,17 +1006,18 @@ export IDR_WEBHOOK_SKIPPED_THRESHOLD="5"
     document.querySelectorAll('.int-tab').forEach(b => b.addEventListener('click', () => setIntTab(b.dataset.int)));
     setIntTab('yaml');
 
-    // Quickstart tabs (calibrated warehouse semantic accents)
+    // Quickstart tabs (latest main includes idr_context, security hardening & new benchmarks;
+    // tagged v0.8.0 wheel on GitHub Releases predates those changes)
     const qsSnippets = {
-      duckdb: `pip install "sql-identity-resolution[duckdb,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
+      duckdb: `pip install "sql-identity-resolution[duckdb,api,mcp,context] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
 idr quickstart --rows 10000 --output demo.duckdb`,
-      snowflake: `pip install "sql-identity-resolution[snowflake,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
+      snowflake: `pip install "sql-identity-resolution[snowflake,api,mcp,context] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
 idr init --platform snowflake
 idr run --platform snowflake --mode FULL`,
-      databricks: `pip install "sql-identity-resolution[databricks,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
+      databricks: `pip install "sql-identity-resolution[databricks,api,mcp,context] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
 idr init --platform databricks
 idr run --platform databricks --mode FULL`,
-      bigquery: `pip install "sql-identity-resolution[bigquery,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
+      bigquery: `pip install "sql-identity-resolution[bigquery,api,mcp,context] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
 idr init --platform bigquery --project my-gcp-project
 idr run --platform bigquery --project my-gcp-project --mode FULL`
     };
@@ -947,6 +1041,9 @@ idr run --platform bigquery --project my-gcp-project --mode FULL`
     // In-page Docs Reader
     const docPages = [
       { file: 'getting-started.md', label: 'Getting Started' },
+      { file: 'domain-context.md', label: 'Domain Context (idr_context)' },
+      { file: 'security.md', label: 'Security & Hardening' },
+      { file: 'benchmarks.md', label: 'Benchmarks (Accuracy & Scale)' },
       { file: 'semantic-and-segments.md', label: 'Semantic & Segments' },
       { file: 'concepts-and-architecture.md', label: 'Concepts & Architecture' },
       { file: 'algorithm-and-graph-engine.md', label: 'Algorithm & Graph Engine' },
@@ -1084,6 +1181,19 @@ idr run --platform bigquery --project my-gcp-project --mode FULL`
           throwOnError: false
         });
       }
+
+      contentEl.querySelectorAll('a[href]').forEach((a) => {
+        const href = a.getAttribute('href') || '';
+        const match = href.match(/^([a-zA-Z0-9._-]+\.(?:md|txt))(?:#.*)?$/);
+        if (match && docPages.some(p => p.file === match[1])) {
+          a.setAttribute('href', '#docs/' + match[1]);
+          a.addEventListener('click', (e) => {
+            e.preventDefault();
+            loadDoc(match[1], true);
+            document.getElementById('docs').scrollIntoView({ behavior: 'smooth' });
+          });
+        }
+      });
     }
 
     async function loadDoc(file, updateHash) {
@@ -1127,11 +1237,22 @@ idr run --platform bigquery --project my-gcp-project --mode FULL`
       }
     }
 
-    const hashDocMatch = window.location.hash.match(/^#docs\/(.+)$/);
-    const initialDoc = (hashDocMatch && docPages.some(p => p.file === hashDocMatch[1]))
-      ? hashDocMatch[1]
-      : docPages[0].file;
+    function resolveDocFromHash() {
+      const m = window.location.hash.match(/^#docs\/(.+)$/);
+      return (m && docPages.some(p => p.file === m[1])) ? m[1] : null;
+    }
+
+    const initialDoc = resolveDocFromHash() || docPages[0].file;
     loadDoc(initialDoc, false);
+
+    window.addEventListener('hashchange', () => {
+      const target = resolveDocFromHash();
+      if (target) {
+        loadDoc(target, false);
+        const docsEl = document.getElementById('docs');
+        if (docsEl) docsEl.scrollIntoView({ behavior: 'smooth' });
+      }
+    });
   </script>
 </body>
 </html>

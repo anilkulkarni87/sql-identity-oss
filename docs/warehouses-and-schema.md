@@ -206,9 +206,12 @@ Provision serverless IDR pipelines on Google Cloud:
 ### Enterprise Compose Stack with Keycloak SSO & Observability
 Simulate or deploy production IDR with SSO, Redis session leasing, and metrics:
 ```bash
+KEYCLOAK_ADMIN_PASSWORD=change-me \
+GF_SECURITY_ADMIN_PASSWORD=change-me \
 docker compose -f docker-compose.enterprise.yml up -d --build
 ```
-- **Keycloak SSO**: Bootstrapped via `deployment/keycloak/idr-realm.json` (`test` / `test` user).
+- **Loopback Defaults & Passwords**: All published ports bind to `${IDR_BIND_HOST:-127.0.0.1}` by default. Override `KEYCLOAK_ADMIN_PASSWORD` and `GF_SECURITY_ADMIN_PASSWORD` before any shared use, and review [Security & Hardening](security.md).
+- **Keycloak SSO**: Bootstrapped via `deployment/keycloak/idr-realm.json` (`test` / `test` evaluation user) with an `oidc-audience-mapper` (`idr-audience`) emitting `aud: "account"` for strict `PyJWT` verification.
 - **Prometheus Metrics**: Scrapes `http://api:8000/metrics` via `monitoring/prometheus/prometheus.yml`.
 - **Grafana Dashboard**: Pre-provisioned 6-panel dashboard (`monitoring/grafana/dashboards/idr_dashboard.json`) tracking entities processed, edges created, clusters impacted, and last run duration.
 

@@ -336,4 +336,24 @@ In the Web UI:
 - **Explorer (`/explorer`)**: Switch between **Primary Graph** and any lens using the **Lens** dropdown, or click **Compare Lenses** (`diff_lenses_summary` in MCP) to audit cross-lens merge differences.
 - **Semantic & Segments (`/semantic`)**: Switch the top-right **Lens selector** to inspect catalog stats, export semantic YAML, or materialize governed segments per lens.
 
+---
+
+## Security, Auth & Runtime Environment Reference
+
+For the full deployment checklist, OIDC/PyJWT architecture, SSRF protection, and fail-closed RTBF details, see [Security & Hardening](security.md).
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `IDR_AUTH_ISSUER` | `""` | Expected OIDC issuer URL (`iss` claim). |
+| `IDR_AUTH_AUDIENCE` | `"account"` | Expected OIDC audience (`aud` claim, strictly enforced). |
+| `IDR_AUTH_JWKS_URL` | `""` | Explicit JWKS endpoint URL. |
+| `IDR_ALLOW_INSECURE_DEV_AUTH` | `"false"` | Loopback-only local dev auth override. |
+| `IDR_ENFORCE_RBAC` | `"false"` | Require explicit write roles (`admin`/`operator`/`write`) on mutating routes. |
+| `IDR_TRUSTED_PROXIES` | `""` | Comma-separated CIDR/IP allow-list for Databricks Apps `x-forwarded-*` headers. |
+| `IDR_ENABLE_REMOTE_MCP` | `"false"` | Opt-in mount for authenticated, per-user-scoped `/mcp`. |
+| `IDR_RATE_LIMIT_PER_MINUTE` | `"300"` | Per-IP sliding-window API rate limit (`/api/health` and `/metrics` exempt). |
+| `IDR_BIND_HOST` | `"127.0.0.1"` | Host interface binding for Docker Compose ports. |
+| `IDR_LLM_MASK_PII` | `"true"` | Defense-in-depth PII masking (non-optional for remote LLM endpoints). |
+| `IDR_PII_ACCESS` | `"masked"` | MCP tool output masking mode (`"masked"` default; `"full"` explicit opt-in). |
+
 

@@ -59,8 +59,10 @@ idr ui --db demo.duckdb --port 8000
 ### Authentication Modes
 - **Local Development Mode (Default for `idr ui`)**:
   - When bound to a loopback address (`127.0.0.1` / `localhost`), `idr ui` automatically enables `IDR_ALLOW_INSECURE_DEV_AUTH=true`, and the React SPA (`IDRAuthProvider.tsx`) activates local dev auth on loopback hosts when `VITE_AUTH_AUTHORITY` is not set.
+  - Non-loopback bindings (`0.0.0.0`) fail closed at startup if `IDR_ALLOW_INSECURE_DEV_AUTH=true` and no OIDC issuer is configured.
 - **Enterprise OIDC / JWT Mode (Production)**:
-  - Set `IDR_AUTH_ISSUER`, `IDR_AUTH_AUDIENCE`, `VITE_AUTH_AUTHORITY`, and `VITE_AUTH_CLIENT_ID` (e.g., Keycloak, Okta, Auth0, Azure AD) to enforce Bearer JWT validation across all API routes.
+  - Uses `PyJWT[crypto]` (`RS256`/JWK) with strict `aud`, `iss`, `exp`, and `sub` validation. Set `IDR_AUTH_ISSUER`, `IDR_AUTH_AUDIENCE`, `IDR_AUTH_JWKS_URL`, `VITE_AUTH_AUTHORITY`, and `VITE_AUTH_CLIENT_ID` (e.g., Keycloak, Okta, Auth0, Azure AD) to enforce Bearer JWT validation across all API routes.
+  - Set `IDR_ENFORCE_RBAC=true` to strictly reject users missing write roles, and set `IDR_TRUSTED_PROXIES` (CIDR/IP allow-list) when running in Databricks Apps mode. Rate limiting (`IDR_RATE_LIMIT_PER_MINUTE`, default `300`) and security response headers are active by default. See [Security & Hardening](security.md) for the complete deployment checklist.
 
 For the complete proposal, privacy, policy, preview and comparison workflow, see
 [PII-safe AI configuration and review](ai-configuration-and-review.md).
@@ -230,11 +232,23 @@ Expose your identity graph and configuration tools to **Antigravity**, **Codex**
     If `idr` is installed inside a virtual environment (e.g. `.venv`), set `"command"` to `/path/to/venv/bin/python` and `"args"` to `["-m", "idr_mcp.server"]`.
 
 ### Remote MCP Transport (`streamable-http`) & Agent Self-Discovery
-- **Remote HTTP Endpoint**: FastAPI mounts FastMCP at `POST /mcp` (`streamable-http`), sharing the active warehouse `ConnectionManager` and OAuth/workspace SSO—no local `stdio` wrapper required for remote agents.
-- **Standalone HTTP**: Run `IDR_MCP_TRANSPORT=streamable-http idr-mcp` to expose Streamable HTTP directly.
+- **Remote HTTP Endpoint (Disabled by Default)**: FastAPI mounts FastMCP at `POST /mcp` (`streamable-http`) **only** when you explicitly set `IDR_ENABLE_REMOTE_MCP=true`. When enabled, `/mcp` runs behind `MCPAuthMiddleware` (requiring OIDC Bearer authentication) and enforces **strict per-user adapter scoping**—there is no shared global adapter fallback across users.
+  ```bash
+  # Local API server (loopback, /mcp disabled by default)
+  uvicorn idr_api.main:app --host 127.0.0.1 --port 8000
+
+  # Opt-in authenticated remote /mcp
+  IDR_ENABLE_REMOTE_MCP=true \
+  IDR_AUTH_ISSUER=https://your-idp/realms/idr \
+  IDR_AUTH_AUDIENCE=account \
+  IDR_AUTH_JWKS_URL=https://your-idp/realms/idr/protocol/openid-connect/certs \
+  uvicorn idr_api.main:app --host 127.0.0.1 --port 8000
+  ```
+- **Standalone HTTP**: Run `IDR_MCP_TRANSPORT=streamable-http idr-mcp` to expose Streamable HTTP directly (prefer `stdio` via `idr mcp` or `idr-context mcp` for local desktop clients).
 - **Self-Documenting Specs**: Exposes MCP Resources (`idr://spec/config-schema`, `idr://spec/cli-commands`, `idr://spec/canonicalizers`), the `model_config_from_tables` prompt, [`llms.txt`](llms.txt), and [`skills/sql-identity-resolution/SKILL.md`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/skills/sql-identity-resolution/SKILL.md).
 
-### Exposed MCP Tools (38 Agentic Tools)
+### Exposed MCP Tools (39 Base Tools + 9 Context Tools = 48 Total)
+The base `idr_mcp` server exposes **39 tools** (`34` in `idr_mcp/server.py` + `5` in `idr_mcp/semantic_tools.py`). The standalone `idr_context` wrapper adds **9 governed KB/policy/analytics tools**—see [Domain Context & Governed Agent MCP](domain-context.md) for the full context tool reference.
 - `resolve_entity_360(identifier_value, identifier_type)` (legacy alias `resolve_customer_360`) — Single-call Entity 360 context grounding across domains (canonical identity, golden profile, linked records & identifiers).
 - `get_semantic_catalog(lens_id, max_categorical_values)` — Retrieve the strictly Zero-PII Golden Layer v2 semantic catalog across `entity_kind`s, survivorship rules, and quality metrics.
 - `export_semantic_spec(format, lens_id, ...)` — Export `manifest`, `snowflake`, `databricks`, or `dbt` semantic specifications.
@@ -245,7 +259,7 @@ Expose your identity graph and configuration tools to **Antigravity**, **Codex**
 - `get_triage_queue(...)`, `run_tiered_triage(...)`, & `submit_evaluation_label(...)` — 3-tier over-merge triage cascade (`Tier 0 SQL` → `Tier 1 LLM` → `Tier 2 Escalation`) and ground-truth labeling.
 - `explain_cluster(...)`, `explain_cluster_bridge(...)`, `diagnose_run_anomalies()`, `diff_lenses_summary(...)`, `validate_unified_profile(...)`, `get_activation_delta(...)` — Bounded graph forensics, cross-lens diffs, and activation delta feeds.
 - `forget_entity_identity(...)` (alias `forget_customer_identity`) & `manage_identity_override(...)` — Two-step **preview-then-confirm** guardrails (`dry_run=True` returns a 5-minute `confirmation_token` + `blast_radius_summary`).
-- `get_cluster(...)`, `explain_edge(...)`, `search_identifier(...)`, `get_golden_profile(...)`, `list_skipped_groups()`, `get_metrics_summary()`, `get_system_status()`, `dry_run_pipeline()`, `export_dbt_seeds()`, & `run_history()` — Plus MCP Resource `idr://semantic/golden-catalog`.
+- `get_cluster(...)`, `explain_edge(...)`, `search_identifier(...)`, `get_golden_profile(...)`, `list_external_edges()`, `list_skipped_groups()`, `get_metrics_summary()`, `get_system_status()`, `dry_run_pipeline()`, `export_dbt_seeds()`, & `run_history()` — Plus MCP Resource `idr://semantic/golden-catalog`.
 
 ### Event Webhooks for Autonomous Ops (Headless)
 Set `IDR_WEBHOOK_URL` (and optional `IDR_WEBHOOK_SECRET` for `X-IDR-Signature: sha256=...` HMAC verification) to receive non-blocking JSON events on:
