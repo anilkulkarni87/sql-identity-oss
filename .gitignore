@@ -85,3 +85,11 @@ patent_private/
 
 setup_snowflake_key.sh
 keys/
+
+my_kb/
+
+# Local agent / tool caches
+.cursor/
+.freebuff/
+.impeccable/
+.idr_kb/

@@ -1,0 +1,5 @@
+# Optional dependencies for the 1M+ North Carolina Voter Registration (NCVR) benchmark.
+# Deliberately kept out of core `pyproject.toml` dependencies.
+splink>=4.0.0
+pandas>=2.0.0
+pyarrow>=14.0.0

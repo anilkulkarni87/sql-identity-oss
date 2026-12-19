@@ -153,6 +153,49 @@ uv run --with scikit-learn --with duckdb --with pyyaml --with pydantic \
 
 ---
 
+### 1.6 1M+ Scale Real-World Temporal Benchmark: North Carolina Voter Registration (NCVR, 1.33M Records)
+
+Evaluates real-world longitudinal linkage across **1,333,632 active/inactive voter records** from two official North Carolina State Board of Elections (NCSBE) snapshots (**`VR_Snapshot_20201103.zip`**: `657,260` records vs. **`ncvoter_Statewide.zip`**: `676,372` records) covering `GUILFORD` and `FORSYTH` counties (`877,555` true entities, `456,077` true cross-snapshot pairs, **444.5B** possible pairwise comparisons).
+
+- **Real-world noise:** 6 years of address/ZIP moves, marriage surname changes, integer-`age` → `birth_year` rounding in the 2020 snapshot, typos, and hard household negatives (relatives sharing surname + street address).
+- **Zero label leakage & zero PII output:** Persistent `ncid` is stripped into `raw.ncvr_truth` before extraction; scripts emit strictly aggregate metrics and never print or commit voter rows.
+- **Environment:** Splink `5.0.0` EM (`9.26s` total: `0.76s` blocking + `1.59s` predict + training + native clustering; `466,966` scored pairs $\ge 0.50$), DuckDB `1.5.6`, Python `3.11.0`, `min_score=0.98`, `max_degree=5`.
+
+```bash
+uv run --with splink --with duckdb --with pyyaml --with pydantic \
+  python examples/benchmarks/ncvr_scale/run_benchmark.py \
+  --download-ncvr --ncvr-dir /tmp/idr_ncvr --db /tmp/idr_ncvr/ncvr_bench.duckdb \
+  --matcher splink --sweep --json
+```
+
+| Mode | Precision | Recall | F1 | TP | FP | FN | Predicted Clusters | Engine Runtime | Total Runtime |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Deterministic SQL (`--strict`)** | 0.9873 | 0.6684 | 0.7972 | 304,856 | 3,908 | 151,221 | 1,025,850 | 13.13s | 13.13s |
+| **Probabilistic (`external_edges` only)** | 0.9332 | 0.8956 | **0.9140** | 408,443 | 29,231 | 47,634 | 913,197 | 62.29s | 71.55s |
+| **Splink Native Clustering (parity check)** | 0.9330 | 0.8956 | 0.9139 | 408,443 | 29,345 | 47,634 | 913,188 | — | 9.26s |
+| **Hybrid (`R_NAME_YOB_*` + Splink)** | 0.9276 | 0.8981 | **0.9126** | 409,588 | 31,972 | 46,489 | 910,852 | 48.71s | 57.97s |
+
+> **`max_degree=5` beat Splink native clustering on tail over-merging:** Same exact `408,443` TPs, with **`114` fewer FPs** (`29,231` vs. `29,345`) and smaller max cluster size (`12` vs. `14`).
+
+#### Threshold Sweep (`min_score` 0.90 → 0.999)
+
+| `min_score` | Probabilistic P / R / F1 (FP / FN) | Hybrid P / R / F1 (FP / FN) |
+|---:|---|---|
+| **0.90** | 0.8254 / 0.9092 / 0.8653 (87,697 / 41,410) | 0.8238 / 0.9094 / 0.8645 (88,693 / 41,337) |
+| **0.95** | 0.8324 / 0.8958 / 0.8629 (82,243 / 47,526) | 0.8278 / 0.8983 / 0.8616 (85,247 / 46,381) |
+| **0.98** | 0.9332 / 0.8956 / **0.9140** (29,231 / 47,634) | 0.9276 / 0.8981 / **0.9126** (31,972 / 46,489) |
+| **0.99** | 0.9344 / 0.8933 / 0.9134 (28,586 / 48,645) | 0.9288 / 0.8959 / 0.9120 (31,329 / 47,478) |
+| **0.999** | 0.9522 / 0.7753 / 0.8547 (17,758 / 102,502) | 0.9461 / 0.7811 / 0.8557 (20,294 / 99,841) |
+
+- **Sharp real-world threshold cliff at `0.98`:** Moving `min_score` from `0.95 → 0.98` cuts **53,275 Hybrid FPs (`-62.5%`)** while losing only **`108` TPs**, jumping F1 from **`0.8616 → 0.9126`**.
+- **Hybrid recovers 104,732 missed voters:** Over Deterministic SQL alone, Hybrid lifts Recall **`+22.97 pts`** (`0.6684 → 0.8981`) and F1 **`+11.54 pts`** (`0.7972 → 0.9126`), and recovers **`+1,145` TPs** beyond Splink alone.
+- **Zero-PII error anatomy (`min_score=0.98`, Hybrid):** `31,972` FP = `3,272` `deterministic_exact_fp` + `12,952` `splink_direct_fp` + `15,748` `transitive_chain_fp`; `46,489` FN = `7,420` `below_threshold_fn` + `0` `degree_capped_fn` + `39,069` `unblocked_or_below_0_50_fn` (`12,692` overmerged clusters, max cluster size `12` vs. true `2`).
+- **Stage-by-stage `hybrid_final` breakdown (`48.71s`, `981,312` edges, `910,852` clusters, `7.29M` provenance rows, both lenses):** `preflight` `0.047s` · `entity_extraction` `0.148s` · `identifier_extraction` `2.942s` · `edge_building` `1.122s` · `label_propagation` `4.702s` · `lens_resolution` `5.825s` · `output_generation` `33.916s`.
+- **`idr_context` verified at 1.33M scale:** All 5 identifier columns (`birth_year`, `first_name`, `last_name`, `res_street_address`, `zip_code`) auto-shielded; `county` k-anonymized metrics returned `2` buckets (`min_k_anonymity=25`, `policy_valid=true`).
+- **Real scalability bugs caught & fixed in core:** Running this 1.33M benchmark uncovered two $O(N^2)$ SQL predicates that we replaced with 4-dialect equi-hash joins: (1) correlated `EXISTS (... OR ...)` hub-skipping in `idr_core/external_edges.py` (**>240s → `0.45s`** on 451K external edges) and (2) non-equi `LEFT JOIN ... ON w.winning_resolved_id IS NULL AND ...` + correlated collision checks in `idr_core/stages/graph.py` (**103.1s → `0.26s`**, cutting `label_propagation` from `162.8s → 4.7s`). Offline CI test: [tests/test_ncvr_scale_example.py](../tests/test_ncvr_scale_example.py).
+
+---
+
 ## 2. Production Scale Benchmark (6.3M Entities, 4 Warehouses)
 
 Full stage-by-stage breakdown in [Supported Warehouses & Production Benchmarks](warehouses-and-schema.md#5-production-benchmarks-real-world-runtimes).

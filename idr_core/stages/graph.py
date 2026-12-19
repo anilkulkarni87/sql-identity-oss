@@ -818,7 +818,7 @@ class GraphStage(BaseStage):
                 LEFT JOIN winning_cluster w
                   ON l.label = w.raw_label AND w.win_rn = 1
                 LEFT JOIN reserved_ids ri
-                  ON w.winning_resolved_id IS NULL AND l.label = ri.reserved_id
+                  ON l.label = ri.reserved_id
             """)
             # Guard against the rare case where a fallback candidate (or its ':split:<hash>' suffix)
             # collides with a winning_resolved_id, another component's label, or an untouched historical ID.
@@ -826,21 +826,24 @@ class GraphStage(BaseStage):
             attempt = 0
             while True:
                 collisions = self.adapter.query("""
-                    SELECT DISTINCT s.label AS colliding_label
-                    FROM idr_work.lp_labels_stabilized s
-                    JOIN idr_work.lp_labels orig ON s.entity_key = orig.entity_key
-                    WHERE s.is_fallback = TRUE
-                      AND (
-                          EXISTS (
-                              SELECT 1 FROM idr_work.lp_labels_stabilized s2
-                              JOIN idr_work.lp_labels orig2 ON s2.entity_key = orig2.entity_key
-                              WHERE s2.label = s.label AND orig2.label != orig.label
-                          )
-                          OR s.label IN (
-                              SELECT DISTINCT resolved_id
-                              FROM idr_out.identity_resolved_membership_current
-                          )
-                      )
+                    WITH label_components AS (
+                        SELECT
+                            s.label,
+                            COUNT(DISTINCT orig.label) AS distinct_orig_labels,
+                            MAX(CASE WHEN s.is_fallback = TRUE THEN 1 ELSE 0 END) AS has_fallback
+                        FROM idr_work.lp_labels_stabilized s
+                        JOIN idr_work.lp_labels orig ON s.entity_key = orig.entity_key
+                        GROUP BY s.label
+                    ),
+                    prev_ids AS (
+                        SELECT DISTINCT resolved_id
+                        FROM idr_out.identity_resolved_membership_current
+                    )
+                    SELECT lc.label AS colliding_label
+                    FROM label_components lc
+                    LEFT JOIN prev_ids p ON lc.label = p.resolved_id
+                    WHERE lc.has_fallback = 1
+                      AND (lc.distinct_orig_labels > 1 OR p.resolved_id IS NOT NULL)
                 """)
                 if not collisions:
                     break
@@ -1301,29 +1304,32 @@ class GraphStage(BaseStage):
                     CASE WHEN w.winning_resolved_id IS NULL THEN TRUE ELSE FALSE END AS is_fallback
                 FROM idr_work.lp_labels_lens l
                 LEFT JOIN winning_cluster w ON l.label = w.raw_label AND w.win_rn = 1
-                LEFT JOIN reserved_ids ri ON w.winning_resolved_id IS NULL AND l.label = ri.reserved_id
+                LEFT JOIN reserved_ids ri ON l.label = ri.reserved_id
             """)
 
             max_retries = 5
             attempt = 0
             while True:
                 collisions = self.adapter.query(f"""
-                    SELECT DISTINCT s.label AS colliding_label
-                    FROM idr_work.lp_labels_lens_stabilized s
-                    JOIN idr_work.lp_labels_lens orig ON s.entity_key = orig.entity_key
-                    WHERE s.is_fallback = TRUE
-                      AND (
-                          EXISTS (
-                              SELECT 1 FROM idr_work.lp_labels_lens_stabilized s2
-                              JOIN idr_work.lp_labels_lens orig2 ON s2.entity_key = orig2.entity_key
-                              WHERE s2.label = s.label AND orig2.label != orig.label
-                          )
-                          OR s.label IN (
-                              SELECT DISTINCT resolved_id
-                              FROM idr_out.identity_lens_membership_current
-                              WHERE lens_id = '{lens_id}'
-                          )
-                      )
+                    WITH label_components AS (
+                        SELECT
+                            s.label,
+                            COUNT(DISTINCT orig.label) AS distinct_orig_labels,
+                            MAX(CASE WHEN s.is_fallback = TRUE THEN 1 ELSE 0 END) AS has_fallback
+                        FROM idr_work.lp_labels_lens_stabilized s
+                        JOIN idr_work.lp_labels_lens orig ON s.entity_key = orig.entity_key
+                        GROUP BY s.label
+                    ),
+                    prev_ids AS (
+                        SELECT DISTINCT resolved_id
+                        FROM idr_out.identity_lens_membership_current
+                        WHERE lens_id = '{lens_id}'
+                    )
+                    SELECT lc.label AS colliding_label
+                    FROM label_components lc
+                    LEFT JOIN prev_ids p ON lc.label = p.resolved_id
+                    WHERE lc.has_fallback = 1
+                      AND (lc.distinct_orig_labels > 1 OR p.resolved_id IS NOT NULL)
                 """)
                 if not collisions:
                     break

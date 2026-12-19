@@ -207,8 +207,9 @@ See [SECURITY.md](SECURITY.md) for the full deployment checklist and reporting p
 | **FEBRL3 Dedup** (`person`, 5K, w/ SSN) | Splink `5.0.0` | 0.9671 (0.9364) | 0.9937 (0.9882) | **0.9974 (0.9956)** | 0.9992 | 0.543s |
 | **FEBRL3 No-SSN** (`person`, 5K, CRM) | Splink `5.0.0` | 0.5411 (0.3709) | 0.9774 (0.9566) | **0.9774 (0.9566)** | 0.9992 | 0.533s |
 | **Magellan `Abt-Buy`** (`product`, 2.2K) | TF-IDF (unsupervised) | 0.4990 (0.3488) | 0.5671 (0.4347) | **0.6724 (0.5894)** | 0.7827 | 1.209s |
+| **NCVR Temporal** (`person`, **1.33M**, 6-yr drift) | Splink `5.0.0` | 0.7972 (0.6684) | **0.9140** (0.8956) | **0.9126 (0.8981)** | 0.9276 | 57.97s |
 
-  Exact **100% parity** with Splink native clustering across all 4 FEBRL runs (0 accuracy loss in SQL Label Propagation), plus **+17.3 pts F1** over SKU SQL and **+10.5 pts F1** over unsupervised TF-IDF on `Abt-Buy` (`entity_kind: product`). Reproduce via [examples/benchmarks/splink_hybrid/](examples/benchmarks/splink_hybrid/) and [examples/benchmarks/abt_buy_product/](examples/benchmarks/abt_buy_product/). Full threshold sweeps and error anatomy in [docs/benchmarks.md](docs/benchmarks.md).
+  Exact **100% parity** with Splink native clustering on FEBRL4/3, **+17.3 pts F1** over SKU SQL / **+10.5 pts F1** over TF-IDF on `Abt-Buy` (`entity_kind: product`), and **+11.5 pts F1 / +104.7K recovered voters** over deterministic SQL on **1.33M real NCVR voters** (plus `114` fewer FPs than Splink native clustering via `max_degree=5`). Reproduce via [examples/benchmarks/](examples/benchmarks/). Full sweeps, stage timings, and error anatomy in [docs/benchmarks.md](docs/benchmarks.md).
 
 - **Live Scale Benchmarks (6.3M Entities, 15 Source Tables → 5.38M Edges → 1.54M Clusters)**:
   - **DuckDB (Local)**: **94s (1.6 min)** (~67,000 entities/sec)
