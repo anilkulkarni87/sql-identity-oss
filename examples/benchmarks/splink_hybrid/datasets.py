@@ -88,7 +88,7 @@ def _make_base_record(i: int, rng: random.Random) -> Dict[str, Any]:
     suburb = _SUBURBS[state_idx + (6 if rng.random() < 0.5 else 0)]
     street_num = str(rng.randint(1, 250))
     address_1 = f"{street_num} {rng.choice(['main', 'high', 'park', 'george'])} st"
-    ssn = f"{1000000 + i * 101 + rng.randint(0, 9):07d}"
+    gov_id = f"{1000000 + i * 101 + rng.randint(0, 9):07d}"
     return {
         "given_name": given,
         "surname": surname,
@@ -97,21 +97,21 @@ def _make_base_record(i: int, rng: random.Random) -> Dict[str, Any]:
         "postcode": postcode,
         "state": state,
         "date_of_birth": dob,
-        "soc_sec_id": ssn,
+        "soc_sec_id": gov_id,
         "customer_segment": _SEGMENTS[i % len(_SEGMENTS)],
         "marketing_opt_in": rng.random() < 0.80,
     }
 
 
 def _corrupt_record(base: Dict[str, Any], rec_id: str, rng: random.Random, updated_at: str) -> Dict[str, Any]:
-    p_ssn = rng.random()
-    ssn = base["soc_sec_id"]
-    if p_ssn < 0.50:
-        dup_ssn: Optional[str] = ssn
-    elif p_ssn < 0.70:
-        dup_ssn = _corrupt_digits(ssn, rng)
+    p_id = rng.random()
+    gov_id = base["soc_sec_id"]
+    if p_id < 0.50:
+        dup_gov_id: Optional[str] = gov_id
+    elif p_id < 0.70:
+        dup_gov_id = _corrupt_digits(gov_id, rng)
     else:
-        dup_ssn = None
+        dup_gov_id = None
 
     return {
         "rec_id": rec_id,
@@ -122,7 +122,7 @@ def _corrupt_record(base: Dict[str, Any], rec_id: str, rng: random.Random, updat
         "postcode": _corrupt_digits(base["postcode"], rng) if rng.random() < 0.20 else base["postcode"],
         "state": base["state"],
         "date_of_birth": _corrupt_digits(base["date_of_birth"], rng) if rng.random() < 0.25 else base["date_of_birth"],
-        "soc_sec_id": dup_ssn,
+        "soc_sec_id": dup_gov_id,
         "customer_segment": base["customer_segment"],
         "marketing_opt_in": base["marketing_opt_in"],
         "updated_at": updated_at,

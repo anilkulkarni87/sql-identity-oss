@@ -73,11 +73,11 @@ def test_febrl4_no_ssn_ablation_and_threshold_sweep():
         n_entities=250,
         seed=42,
         matcher="auto",
-        no_ssn=True,
+        demographic_only=True,
         sweep_thresholds=[0.75, 0.85, 0.95],
     )
 
-    assert report["no_ssn"] is True
+    assert report["demographic_only"] is True
     det = report["modes"]["deterministic_only"]
     hyb = report["modes"]["hybrid"]
     assert hyb["recall"] > det["recall"]

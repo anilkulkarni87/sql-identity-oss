@@ -9,12 +9,15 @@ compliance receipt to idr_meta.privacy_audit_log.
 
 import hashlib
 import json
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .adapters.base import IDRAdapter, get_dialect_config
 from .config import validate_identifier
+
+LOGGER = logging.getLogger(__name__)
 
 
 class PrivacyManager:
@@ -48,7 +51,8 @@ class PrivacyManager:
                         safe_id = validate_identifier(raw_id, "lens_id")
                         specs.append((f"idr_out.golden_profiles_{safe_id}", f"resolved_id IN ({all_rid_in})"))
             except Exception as exc:
-                errors.append(f"discover lens_definition failed: {exc}")
+                LOGGER.warning("RTBF discover lens_definition failed: %s", exc)
+                errors.append("discover lens_definition failed")
 
         if self.adapter.table_exists("idr_meta.config_extension"):
             try:
@@ -65,7 +69,8 @@ class PrivacyManager:
                                 safe_gid = validate_identifier(gid, "grouped_output_id")
                                 specs.append((f"idr_out.grouped_{safe_gid}", f"resolved_id IN ({rid_in})"))
             except Exception as exc:
-                errors.append(f"discover grouped_outputs failed: {exc}")
+                LOGGER.warning("RTBF discover grouped_outputs failed: %s", exc)
+                errors.append("discover grouped_outputs failed")
 
         if self.adapter.table_exists("idr_meta.segment_definition"):
             try:
@@ -76,7 +81,8 @@ class PrivacyManager:
                         safe_sid = validate_identifier(sid, "segment_id")
                         specs.append((f"idr_out.segment_{safe_sid}", f"resolved_id IN ({all_rid_in})"))
             except Exception as exc:
-                errors.append(f"discover segment_definition failed: {exc}")
+                LOGGER.warning("RTBF discover segment_definition failed: %s", exc)
+                errors.append("discover segment_definition failed")
 
         return specs, errors
 
@@ -241,7 +247,8 @@ class PrivacyManager:
                     )
                     lens_rids = {str(r["resolved_id"]) for r in lrows if r.get("resolved_id")}
                 except Exception as exc:
-                    errors.append(f"discover lens resolved_ids failed: {exc}")
+                    LOGGER.warning("RTBF discover lens resolved_ids failed: %s", exc)
+                    errors.append("discover lens resolved_ids failed")
             all_resolved_ids = sorted(set(resolved_ids) | lens_rids)
             all_rid_in = (
                 ", ".join(f"'{self._escape_sql(c)}'" for c in all_resolved_ids)
@@ -365,7 +372,8 @@ class PrivacyManager:
                             self.adapter.execute(f"DELETE FROM {table_name} WHERE {where_clause}")
                             tables_cleaned.append(table_name)
                     except Exception as exc:
-                        errors.append(f"DELETE {table_name} failed: {exc}")
+                        LOGGER.warning("RTBF DELETE %s failed: %s", table_name, exc)
+                        errors.append(f"DELETE {table_name} failed")
 
         suppressed_count = 0
         if not dry_run and entity_keys:
@@ -409,7 +417,8 @@ class PrivacyManager:
                             """)
                     suppressed_count = len(hashes)
             except Exception as exc:
-                errors.append(f"persist privacy_suppression failed: {exc}")
+                LOGGER.warning("RTBF persist privacy_suppression failed: %s", exc)
+                errors.append("persist privacy_suppression failed")
 
         if dry_run:
             status = "DRY_RUN"

@@ -157,7 +157,7 @@ def generate_candidate_pairs(
     *,
     link_mode: str = "link_only",
     matcher: str = "auto",
-    no_ssn: bool = False,
+    demographic_only: bool = False,
     min_score: float = 0.85,
     truth_map: Optional[Dict[str, str]] = None,
 ) -> Tuple[str, Optional[str], int, float, Optional[Dict[str, Any]]]:
@@ -184,7 +184,7 @@ def generate_candidate_pairs(
                 cl.ExactMatch("postcode"),
                 cl.JaroWinklerAtThresholds("address_1", [0.9, 0.8]),
             ]
-            if not no_ssn:
+            if not demographic_only:
                 comparisons.append(cl.ExactMatch("soc_sec_id"))
 
             settings = SettingsCreator(
@@ -267,10 +267,10 @@ def generate_candidate_pairs(
         src_l, src_r = "'febrl3'", "'febrl3'"
         id_guard = "a.rec_id < b.rec_id AND "
 
-    ssn_expr = (
-        "0 AS eq_ssn"
-        if no_ssn
-        else "CASE WHEN a.soc_sec_id = b.soc_sec_id AND LENGTH(COALESCE(a.soc_sec_id, '')) > 0 THEN 1 ELSE 0 END AS eq_ssn"
+    gov_id_expr = (
+        "0 AS eq_gov_id"
+        if demographic_only
+        else "CASE WHEN a.soc_sec_id = b.soc_sec_id AND LENGTH(COALESCE(a.soc_sec_id, '')) > 0 THEN 1 ELSE 0 END AS eq_gov_id"
     )
     conn.execute(
         f"""
@@ -287,7 +287,7 @@ def generate_candidate_pairs(
                 jaro_winkler_similarity(COALESCE(a.suburb, ''), COALESCE(b.suburb, '')) AS jw_suburb,
                 CASE WHEN a.date_of_birth = b.date_of_birth AND LENGTH(COALESCE(a.date_of_birth, '')) > 0 THEN 1 ELSE 0 END AS eq_dob,
                 CASE WHEN a.postcode = b.postcode AND LENGTH(COALESCE(a.postcode, '')) > 0 THEN 1 ELSE 0 END AS eq_zip,
-                {ssn_expr}
+                {gov_id_expr}
             {from_clause}
               ON {id_guard}(
                   (a.date_of_birth = b.date_of_birth AND LENGTH(COALESCE(a.date_of_birth, '')) > 0)
@@ -303,7 +303,7 @@ def generate_candidate_pairs(
                 source_dataset_r,
                 (
                     -7.5
-                    + CASE WHEN eq_ssn = 1 THEN 9.0 ELSE 0.0 END
+                    + CASE WHEN eq_gov_id = 1 THEN 9.0 ELSE 0.0 END
                     + CASE WHEN eq_dob = 1 THEN 3.6 ELSE -0.8 END
                     + CASE WHEN eq_zip = 1 THEN 2.4 ELSE -0.4 END
                     + CASE WHEN jw_given >= 0.92 THEN 2.5 WHEN jw_given >= 0.80 THEN 1.4 ELSE -1.2 END
@@ -312,7 +312,7 @@ def generate_candidate_pairs(
                     + CASE WHEN jw_suburb >= 0.85 THEN 1.2 ELSE -0.2 END
                 ) AS logit_score,
                 CASE
-                    WHEN eq_ssn = 1 THEN 'fs_ssn+fields'
+                    WHEN eq_gov_id = 1 THEN 'fs_id+fields'
                     WHEN eq_dob = 1 AND jw_surname >= 0.80 THEN 'fs_dob_fuzzy_name'
                     ELSE 'fs_multi_field'
                 END AS match_key
@@ -477,7 +477,7 @@ def _run_sweep(
     evaluator: IDREvaluator,
     *,
     thresholds: List[float],
-    no_ssn: bool,
+    demographic_only: bool,
 ) -> List[Dict[str, Any]]:
     """Sweep `external_edges.min_score` without re-running Splink."""
     results: List[Dict[str, Any]] = []
@@ -490,7 +490,7 @@ def _run_sweep(
         adapter.execute("UPDATE idr_meta.rule SET is_active = FALSE")
         prob = _eval_mode(runner, evaluator, strict=False, emit_gl2=False)
 
-        if no_ssn:
+        if demographic_only:
             adapter.execute("UPDATE idr_meta.rule SET is_active = (rule_id != 'R_SSN_EXACT')")
         else:
             adapter.execute("UPDATE idr_meta.rule SET is_active = TRUE")
@@ -517,7 +517,7 @@ def _run_pipeline(
     truth_map: Dict[str, str],
     matcher: str,
     min_score: float,
-    no_ssn: bool,
+    demographic_only: bool,
     sweep_thresholds: Optional[List[float]],
 ) -> Dict[str, Any]:
     adapter = DuckDBAdapter(conn)
@@ -526,7 +526,7 @@ def _run_pipeline(
             conn,
             link_mode=link_mode,
             matcher=matcher,
-            no_ssn=no_ssn,
+            demographic_only=demographic_only,
             min_score=min_score,
             truth_map=truth_map,
         )
@@ -543,7 +543,7 @@ def _run_pipeline(
         evaluator = IDREvaluator(adapter)
 
         def _restore_det_rules() -> None:
-            if no_ssn:
+            if demographic_only:
                 adapter.execute("UPDATE idr_meta.rule SET is_active = (rule_id != 'R_SSN_EXACT')")
             else:
                 adapter.execute("UPDATE idr_meta.rule SET is_active = TRUE")
@@ -560,7 +560,9 @@ def _run_pipeline(
         # 3. Optional threshold sweep (reuses scored pairs)
         sweep_results: Optional[List[Dict[str, Any]]] = None
         if sweep_thresholds:
-            sweep_results = _run_sweep(adapter, runner, evaluator, thresholds=sweep_thresholds, no_ssn=no_ssn)
+            sweep_results = _run_sweep(
+                adapter, runner, evaluator, thresholds=sweep_thresholds, demographic_only=demographic_only
+            )
             adapter.execute(f"UPDATE idr_meta.external_edge_source SET min_score = {float(min_score)}")
             adapter.execute(f"UPDATE idr_meta.lens_definition SET min_edge_score = {float(min_score)} WHERE lens_id = 'hybrid_splink'")
 
@@ -590,7 +592,7 @@ def _run_pipeline(
         report: Dict[str, Any] = {
             "dataset_source": dataset_source,
             "link_mode": link_mode,
-            "no_ssn": no_ssn,
+            "demographic_only": demographic_only,
             "matcher_backend": matcher_backend,
             "splink_version": splink_version,
             "duckdb_version": duckdb.__version__,
@@ -641,7 +643,7 @@ def run_febrl4_benchmark(
     download_febrl4: bool = False,
     matcher: str = "auto",
     min_score: float = 0.85,
-    no_ssn: bool = False,
+    demographic_only: bool = False,
     sweep_thresholds: Optional[List[float]] = None,
     db_path: str = ":memory:",
 ) -> Dict[str, Any]:
@@ -665,7 +667,7 @@ def run_febrl4_benchmark(
         truth_map=dict(truth),
         matcher=matcher,
         min_score=min_score,
-        no_ssn=no_ssn,
+        demographic_only=demographic_only,
         sweep_thresholds=sweep_thresholds,
     )
 
@@ -678,7 +680,7 @@ def run_febrl3_benchmark(
     download_febrl: bool = False,
     matcher: str = "auto",
     min_score: float = 0.85,
-    no_ssn: bool = False,
+    demographic_only: bool = False,
     sweep_thresholds: Optional[List[float]] = None,
     db_path: str = ":memory:",
 ) -> Dict[str, Any]:
@@ -702,7 +704,7 @@ def run_febrl3_benchmark(
         truth_map=dict(truth),
         matcher=matcher,
         min_score=min_score,
-        no_ssn=no_ssn,
+        demographic_only=demographic_only,
         sweep_thresholds=sweep_thresholds,
     )
 
@@ -715,24 +717,24 @@ def run_full_suite(
     download_febrl: bool = False,
     seed: int = 42,
 ) -> Dict[str, Any]:
-    """Run the full benchmark suite: FEBRL4 (with & without SSN), FEBRL3 (with & without SSN), sweeps & parity."""
+    """Run the full benchmark suite: FEBRL4 & FEBRL3 (full ID and demographic-only), sweeps & parity."""
     sweep = list(DEFAULT_SWEEP_THRESHOLDS)
     return {
-        "febrl4_with_ssn": run_febrl4_benchmark(
+        "febrl4_full": run_febrl4_benchmark(
             seed=seed, febrl4_dir=febrl_dir, download_febrl4=download_febrl,
-            matcher=matcher, min_score=min_score, no_ssn=False, sweep_thresholds=sweep,
+            matcher=matcher, min_score=min_score, demographic_only=False, sweep_thresholds=sweep,
         ),
-        "febrl4_no_ssn": run_febrl4_benchmark(
+        "febrl4_demographic_only": run_febrl4_benchmark(
             seed=seed, febrl4_dir=febrl_dir, download_febrl4=download_febrl,
-            matcher=matcher, min_score=min_score, no_ssn=True, sweep_thresholds=sweep,
+            matcher=matcher, min_score=min_score, demographic_only=True, sweep_thresholds=sweep,
         ),
-        "febrl3_with_ssn": run_febrl3_benchmark(
+        "febrl3_full": run_febrl3_benchmark(
             seed=seed, febrl_dir=febrl_dir, download_febrl=download_febrl,
-            matcher=matcher, min_score=min_score, no_ssn=False, sweep_thresholds=sweep,
+            matcher=matcher, min_score=min_score, demographic_only=False, sweep_thresholds=sweep,
         ),
-        "febrl3_no_ssn": run_febrl3_benchmark(
+        "febrl3_demographic_only": run_febrl3_benchmark(
             seed=seed, febrl_dir=febrl_dir, download_febrl=download_febrl,
-            matcher=matcher, min_score=min_score, no_ssn=True,
+            matcher=matcher, min_score=min_score, demographic_only=True,
         ),
     }
 
@@ -740,9 +742,9 @@ def run_full_suite(
 def format_markdown_summary(report: Dict[str, Any]) -> str:
     """Render benchmark results as a concise Markdown table."""
     m = report["modes"]
-    ssn_label = "No-SSN (demographic-only)" if report.get("no_ssn") else "With SSN"
+    regime_label = "Demographic-only (ID excluded)" if report.get("demographic_only") else "Full IDs"
     lines = [
-        f"Dataset: `{report['dataset_source']}` ({report['total_records']:,} records, {ssn_label})",
+        f"Dataset: `{report['dataset_source']}` ({report['total_records']:,} records, {regime_label})",
         f"Matcher backend: `{report['matcher_backend']}` ({report['candidate_pairs_scored']:,} scored pairs >= 0.50 in {report['matcher_runtime_seconds']}s, `min_score={report['min_score']}`)",
         "",
         "| Mode | Precision | Recall | F1 | TP | FP | FN | Predicted Clusters | True Clusters | Engine Runtime | Total Runtime |",
@@ -780,7 +782,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--download-febrl", "--download-febrl4", dest="download_febrl", action="store_true", help="Download official FEBRL CSVs if not cached")
     parser.add_argument("--matcher", choices=["auto", "splink", "duckdb"], default="auto", help="Pair scoring backend")
     parser.add_argument("--min-score", type=float, default=0.85, help="Minimum external edge match_probability")
-    parser.add_argument("--no-ssn", action="store_true", help="Exclude soc_sec_id / R_SSN_EXACT (demographic-only CRM regime)")
+    parser.add_argument("--no-ssn", "--demographic-only", dest="demographic_only", action="store_true", help="Exclude soc_sec_id / R_SSN_EXACT (demographic-only CRM regime)")
     parser.add_argument("--sweep", action="store_true", help="Run min_score threshold sweep (0.70..0.95)")
     parser.add_argument("--db", default=":memory:", help="DuckDB path (default: :memory:)")
     parser.add_argument("--json", dest="json_output", action="store_true", help="Emit JSON report")
@@ -805,7 +807,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             download_febrl=args.download_febrl,
             matcher=args.matcher,
             min_score=args.min_score,
-            no_ssn=args.no_ssn,
+            demographic_only=args.demographic_only,
             sweep_thresholds=sweep,
             db_path=args.db,
         )
@@ -818,7 +820,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             download_febrl4=args.download_febrl,
             matcher=args.matcher,
             min_score=args.min_score,
-            no_ssn=args.no_ssn,
+            demographic_only=args.demographic_only,
             sweep_thresholds=sweep,
             db_path=args.db,
         )
