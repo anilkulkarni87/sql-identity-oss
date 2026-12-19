@@ -318,11 +318,8 @@ class KnowledgeStore:
         }
 
     def ensure_ingested(self) -> None:
-        """Ingest documents if the index currently contains zero documents."""
-        with self._connect() as conn:
-            count = int(conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0])
-        if count == 0:
-            self.ingest()
+        """Synchronize the KB index incrementally with on-disk additions, edits, and deletions."""
+        self.ingest()
 
     def search(
         self,

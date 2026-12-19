@@ -766,3 +766,30 @@ def test_policy_bootstrap_from_warehouse_and_cli(multi_domain_duckdb, tmp_path: 
         == 0
     )
     assert json.loads(capsys.readouterr().out)["status"] == "ok"
+
+
+@pytest.mark.unit
+def test_kb_ensure_ingested_syncs_additions_edits_and_deletions(tmp_path: Path):
+    kb_dir = tmp_path / "kb"
+    kb_dir.mkdir()
+    doc_a = kb_dir / "doc_a.md"
+    doc_b = kb_dir / "doc_b.md"
+    doc_a.write_text("# Alpha\nOriginal alphauniqterm guidance.\n", encoding="utf-8")
+
+    store = KnowledgeStore(kb_dir)
+    store.ensure_ingested()
+    assert [h["rel_path"] for h in store.search("alphauniqterm")] == ["doc_a.md"]
+
+    # Edit existing file and add a new file
+    doc_a.write_text("# Alpha\nUpdated revisedalphaterm guidance.\n", encoding="utf-8")
+    doc_b.write_text("# Beta\nBrand new betauniqterm policy.\n", encoding="utf-8")
+    store.ensure_ingested()
+    assert store.search("alphauniqterm") == []
+    assert [h["rel_path"] for h in store.search("revisedalphaterm")] == ["doc_a.md"]
+    assert [h["rel_path"] for h in store.search("betauniqterm")] == ["doc_b.md"]
+
+    # Delete existing file
+    doc_a.unlink()
+    store.ensure_ingested()
+    assert store.search("revisedalphaterm") == []
+    assert [d["rel_path"] for d in store.list_documents()] == ["doc_b.md"]
