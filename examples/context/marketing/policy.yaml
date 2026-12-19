@@ -1,0 +1,25 @@
+version: 1
+pack_id: marketing_growth
+name: Marketing & Lifecycle Context Policy
+description: Enforces email opt-in consent, quality floors, and k-anonymity for marketing analytics & segments.
+domain: marketing
+entity_kind: person
+default_lens_id: default
+allowed_lenses: [default]
+mandatory_filters:
+  - "marketing_opt_in = TRUE"
+denied_columns: []
+quality_floors:
+  min_completeness: 0.70
+  min_confidence: 0.80
+  exclude_conflicts: true
+privacy:
+  min_k_anonymity: 10
+governance:
+  require_materialize_confirmation: true
+  max_segment_entities: 500000
+term_aliases:
+  lapsed_vip: "loyalty_tier = 'PLATINUM' AND days_since_order >= 90"
+verified_questions:
+  - "Show eligible customers by loyalty_tier with average completeness and conflict rate."
+  - "Preview a win-back audience for lapsed VIPs excluding conflicted profiles."
