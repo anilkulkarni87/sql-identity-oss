@@ -95,6 +95,27 @@ def verify_pages_site(site_dir: Path) -> List[str]:
     for ds_store in sorted(site_dir.rglob(".DS_Store")):
         errors.append(f"Unexpected .DS_Store file in Pages site: {ds_store.relative_to(site_dir)}")
 
+    # 5. Auto-generated llms-full.txt must exist and match docPages Markdown sources.
+    import importlib.util
+
+    builder_path = Path(__file__).resolve().parent / "build_llms_full.py"
+    if builder_path.is_file():
+        spec = importlib.util.spec_from_file_location("build_llms_full", builder_path)
+        if spec is not None and spec.loader is not None:
+            builder = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(builder)
+            llms_full_path = site_dir / "llms-full.txt"
+            try:
+                expected_full = builder.generate_llms_full(site_dir)
+                if not llms_full_path.is_file():
+                    errors.append("Missing llms-full.txt; run `python3 tools/ci/build_llms_full.py`")
+                elif llms_full_path.read_text(encoding="utf-8") != expected_full:
+                    errors.append(
+                        "llms-full.txt is out of date; run `python3 tools/ci/build_llms_full.py`"
+                    )
+            except Exception as exc:
+                errors.append(f"llms-full.txt validation error: {exc}")
+
     return errors
 
 

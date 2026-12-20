@@ -6,6 +6,8 @@
 ## Docs Index
 - Home & Interactive Explorer: https://anilkulkarni87.github.io/sql-identity-oss/
 - Quickstart: https://anilkulkarni87.github.io/sql-identity-oss/#docs/getting-started.md
+- End-to-End Walkthrough: https://anilkulkarni87.github.io/sql-identity-oss/#docs/end-to-end-walkthrough.md
+- Full Documentation Bundle (`llms-full.txt`): https://anilkulkarni87.github.io/sql-identity-oss/llms-full.txt
 - Domain Context & Governed Agent MCP (`idr_context`): https://anilkulkarni87.github.io/sql-identity-oss/#docs/domain-context.md
 - Security Architecture & Deployment Checklist: https://anilkulkarni87.github.io/sql-identity-oss/#docs/security.md
 - Semantic Context & Governed Segments: https://anilkulkarni87.github.io/sql-identity-oss/#docs/semantic-and-segments.md
