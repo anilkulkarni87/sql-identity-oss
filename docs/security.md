@@ -6,7 +6,7 @@ title: Security Architecture & Deployment Checklist
 
 `sql-identity-oss` is hardened for local single-user workflows by default. Before exposing the FastAPI server, React UI, or remote `/mcp` endpoint on a shared or production network, configure the controls below.
 
-> **Release Note:** The security controls described on this page (`PyJWT[crypto]`, `IDR_ENFORCE_RBAC`, `IDR_TRUSTED_PROXIES`, opt-in authenticated `/mcp`, SSRF blocking, fail-closed RTBF, and loopback Compose defaults) are implemented on `main` and post-date the tagged `v0.8.0` wheel on GitHub Releases.
+> **Release Note:** All security controls described on this page (`PyJWT[crypto]`, `IDR_ENFORCE_RBAC`, `IDR_TRUSTED_PROXIES`, opt-in authenticated `/mcp`, SSRF blocking, fail-closed RTBF, and loopback Compose defaults) ship in **`v0.9.0`**.
 
 For private vulnerability reporting, supported versions, and acknowledgements, see [`SECURITY.md`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/SECURITY.md) on GitHub.
 

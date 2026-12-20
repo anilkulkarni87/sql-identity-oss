@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-19
+
+### Added
+- **Governed Domain Context Wrapper (`idr_context`, `idr-context` CLI)**:
+  - Isolated optional wrapper (`pip install "sql-identity-resolution[context]"`) with zero imports from `idr_core/`.
+  - Local SQLite FTS5 Knowledge Base (`idr_context/kb.py`) indexing Markdown, TXT, YAML, JSON, and optional PDF playbooks with live incremental SHA-256 sync on every `ensure_ingested()` call (handling additions, edits, and deletions automatically).
+  - Deterministic `PolicyEnforcer` (`idr_context/policy.py`, `idr-context policy init|bootstrap|verify`) enforcing mandatory filters, `denied_columns` auto-shielding, Golden Layer v2 quality floors, `k`-anonymity suppression, and 2-step confirmation tokens.
+  - 4-dialect `query_golden_metrics` (`idr_context/metrics.py`) and policy-enforcing MCP server (**9 tools, 3 resources, 3 prompts** — **48 MCP tools total** alongside the **39 base tools** in `idr_mcp`).
+  - Starter domain packs (`examples/context/marketing`, `examples/context/healthcare`) and BYO-model client recipes (`examples/context/client_recipes.md`).
+- **Reproducible Public Accuracy & Scale Benchmarks (`examples/benchmarks/`, `docs/benchmarks.md`)**:
+  - Official **FEBRL4** (10K, w/ & w/o SSN) and **FEBRL3** (5K dedup, w/ & w/o SSN) Hybrid Accuracy Suite using **Splink `5.0.0`**, threshold sweeps, exact 100% Splink native clustering parity, and zero-PII error anatomy.
+  - Official **Magellan `Abt-Buy`** non-person product catalog benchmark (`entity_kind: product`, `issuer: brand` SKU scoping, unsupervised `scikit-learn` TF-IDF via `external_edges`; Hybrid F1 `0.6724` vs SKU SQL `0.4990`).
+  - Official **1.33M North Carolina Voter Registration (NCVR)** real-world longitudinal linkage (`444.5B` candidate pairs, Splink `5.0.0` EM, Hybrid F1 `0.9126`, `max_degree=5` reducing FPs vs Splink native clustering).
+- **GitHub Pages Docs & Automated Hygiene**:
+  - Dedicated `docs/domain-context.md` and `docs/security.md` guides, updated `docs/index.html` landing highlights and reader navigation, `tools/ci/verify_pages_docs.py` staged artifact validator in `pages.yml`, and automated MCP tool-count & Pages link hygiene tests in `tests/test_repo_hygiene.py`.
+
+### Security
+- **Strict OIDC / PyJWT Verification**: Migrated from `python-jose` to `PyJWT[crypto]` (`RS256`/JWK) with strict `aud`, `iss`, `exp`, and `sub` validation; added `oidc-audience-mapper` (`idr-audience`) emitting `aud: "account"` in `deployment/keycloak/idr-realm.json`.
+- **RBAC & Trusted Proxies**: Added `IDR_ENFORCE_RBAC` enforcement on write routes, `IDR_TRUSTED_PROXIES` CIDR/IP allow-list for Databricks Apps `x-forwarded-*` headers, and startup fail-closed guard when binding non-loopback hosts with insecure dev auth.
+- **Remote `/mcp` Opt-In & Per-User Isolation**: Disabled Streamable HTTP `/mcp` by default (`IDR_ENABLE_REMOTE_MCP=false`); when enabled, protected by `MCPAuthMiddleware` and strict per-user adapter scoping (`CURRENT_MCP_USER_KEY`, no cross-user fallback).
+- **API Hardening & Credential Discovery Lockdown**: Added `InMemoryRateLimitMiddleware` (`IDR_RATE_LIMIT_PER_MINUTE`) and `SecurityHeadersMiddleware`; gated `GET /api/setup/discovered-connections` with `require_write_access`, allow-listed non-secret metadata only, and bound TTL `discovery_id` handles to the requesting user.
+- **Mandatory Remote PII Masking & SSRF Blocking**: Rejected `mask_pii=false` (HTTP 400) for remote LLM endpoints and enforced `validate_llm_base_url` (blocking link-local/cloud metadata IPs including DNS resolution) on both `/api/ai/config` and `/api/ai/ollama/models`.
+- **Fail-Closed GDPR/CCPA Erasure (RTBF)**: Cascaded `PrivacyManager.forget()` across lens membership/cluster/profile tables (`golden_profiles_<lens>`), provenance/quality tables, grouped outputs, materialized segments, `evaluation_sample`, and `skipped_identifier_groups`; failed closed (`status="FAILED"`, webhook suppressed, sanitized audit errors) on any delete failure.
+- **Safe Container Defaults & CI Security Gates**: Defaulted published ports in `docker-compose.yml`, `docker-compose.prod.yml`, and `docker-compose.enterprise.yml` to `127.0.0.1` (`IDR_BIND_HOST`) with parameterized Keycloak/Grafana passwords; added `SECURITY.md`, CodeQL workflow (0 alerts), and blocking `pip-audit` + `ruff` CI gates (0 CVEs in `requirements/ci.lock`).
+
+### Performance & Fixes
+- **Fixed Two $O(N^2)$ SQL Joins Discovered at 1.33M NCVR Scale**:
+  - `idr_core/external_edges.py`: replaced correlated `EXISTS (... OR ...)` hub-skipping with two equi-hash `LEFT JOIN`s (`>240s → 0.45s` on 451K external edges).
+  - `idr_core/stages/graph.py`: removed non-equi `w.winning_resolved_id IS NULL AND` from `LEFT JOIN reserved_ids` and replaced correlated collision checks with hash `GROUP BY` + `LEFT JOIN` in both `_stabilize_resolved_ids()` and `_stabilize_lens_resolved_ids()` (`103.1s → 0.26s`, cutting `label_propagation` from `162.8s → 4.7s`).
+
 ## [0.8.0] - 2026-12-08
 
 ### Added

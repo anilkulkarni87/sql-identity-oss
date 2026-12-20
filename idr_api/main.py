@@ -203,7 +203,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="IDR API",
     description="Identity Resolution Dashboard & Explorer API",
-    version="0.8.0",
+    version="0.9.0",
     lifespan=lifespan,
 )
 

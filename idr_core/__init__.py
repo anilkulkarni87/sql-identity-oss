@@ -13,7 +13,7 @@ Usage:
     result = runner.run()
 """
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 from .canonicalizers import list_canonicalizers, register_canonicalizer
 from .config import DEFAULT_EXCLUSIONS, load_config, validate_config

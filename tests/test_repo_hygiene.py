@@ -274,3 +274,57 @@ def test_github_pages_docs_integrity():
 
     errors = mod.verify_pages_site(REPO_ROOT / "docs")
     assert not errors, "GitHub Pages docs check failed:\n  - " + "\n  - ".join(errors)
+
+
+@pytest.mark.hygiene
+@pytest.mark.unit
+def test_mcp_tool_counts_synced_across_docs():
+    """Ensure documented MCP tool counts match live @mcp.tool() registrations."""
+    server_src = (REPO_ROOT / "idr_mcp/server.py").read_text(encoding="utf-8")
+    semantic_src = (REPO_ROOT / "idr_mcp/semantic_tools.py").read_text(encoding="utf-8")
+    context_src = (REPO_ROOT / "idr_context/mcp_server.py").read_text(encoding="utf-8")
+
+    server_count = len(re.findall(r"@mcp\.tool\(", server_src))
+    semantic_count = len(re.findall(r"@mcp\.tool\(", semantic_src))
+    context_count = len(re.findall(r"@mcp\.tool\(", context_src))
+    base_count = server_count + semantic_count
+    total_count = base_count + context_count
+
+    expected_by_file = {
+        "docs/index.html": [
+            f"{total_count} Tools",
+            f"{base_count} Base + {context_count} Context MCP",
+        ],
+        "docs/llms.txt": [
+            f"{total_count} tools total: {base_count} base + {context_count} `idr_context` tools",
+        ],
+        "docs/interfaces-and-dbt.md": [
+            f"{base_count} Base Tools + {context_count} Context Tools = {total_count} Total",
+        ],
+        "docs/domain-context.md": [
+            f"{context_count} Context Tools",
+            f"{total_count} MCP tools total",
+        ],
+        "idr_mcp/README.md": [
+            f"{base_count} Base Agentic Tools + {context_count} `idr_context` Tools = {total_count} Total",
+        ],
+        "skills/sql-identity-resolution/SKILL.md": [
+            f"{base_count} base tools + {context_count} `idr_context` tools = {total_count} total",
+        ],
+        "AGENTS.md": [
+            f"{base_count} base agentic tools",
+            f"{context_count} MCP tools",
+        ],
+    }
+
+    missing = []
+    for rel_path, needles in expected_by_file.items():
+        path = REPO_ROOT / rel_path
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for needle in needles:
+            if needle not in text:
+                missing.append(f"{rel_path}: missing {needle!r}")
+
+    assert not missing, "MCP tool counts drifted from live code:\n  - " + "\n  - ".join(missing)

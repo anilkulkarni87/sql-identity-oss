@@ -6,7 +6,7 @@ title: Domain Context & Governed Agent MCP (idr_context)
 
 `idr_context` is a standalone, opt-in governance and Knowledge Base wrapper that layers **team playbooks, glossaries, and SOPs** beside **deterministic SQL guardrails** (`policy.yaml`) on top of Golden Layer v2. It separates unconstrained domain knowledge from warehouse data access so any MCP-compatible client—Claude Desktop, Cursor, Open WebUI + local Ollama, or LangGraph—can build governed audiences and run k-anonymized analytics with **no custom chat harness required**.
 
-> **Release Note:** `idr_context` and the `idr-context` CLI are available on `main` and post-date the tagged `v0.8.0` wheel on GitHub Releases. Install from `main` or source to use it.
+> **Release Note:** `idr_context` and the `idr-context` CLI ship in **`v0.9.0`** (`context` extra).
 
 ---
 
@@ -34,10 +34,10 @@ flowchart LR
 
 ## 2. Installation
 
-Install from `main` (includes the `context` extra and `idr-context` entrypoint):
+Install the pre-built `v0.9.0` wheel (includes the `context` extra and `idr-context` entrypoint):
 
 ```bash
-pip install "sql-identity-resolution[context,duckdb] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
+pip install "sql-identity-resolution[context,duckdb] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
 ```
 
 Or from a local editable checkout:

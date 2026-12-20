@@ -1,6 +1,6 @@
 # Semantic Context Publishing & Governed Segments (Golden Layer v2)
 
-`sql-identity-resolution` (`v0.8.0+` / `main`) adds a strictly **domain-neutral, Zero-PII Semantic Layer** and **Governed Entity Segment** engine directly on top of Golden Layer v2. It works across any industry domain—healthcare (`patient` / `provider`), B2B & supply chain (`organization` / `supplier`), financial services (`counterparty` / `account`), and retail (`person`)—with identical SQL guarantees across **DuckDB, Snowflake, BigQuery, and Databricks**.
+`sql-identity-resolution` (`v0.9.0`) adds a strictly **domain-neutral, Zero-PII Semantic Layer** and **Governed Entity Segment** engine directly on top of Golden Layer v2. It works across any industry domain—healthcare (`patient` / `provider`), B2B & supply chain (`organization` / `supplier`), financial services (`counterparty` / `account`), and retail (`person`)—with identical SQL guarantees across **DuckDB, Snowflake, BigQuery, and Databricks**.
 
 ---
 

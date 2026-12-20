@@ -10,48 +10,42 @@ title: Getting Started & Installation
 
 ## 1. Installation
 
-> **Version note:** The latest pre-built wheel on GitHub Releases is **`v0.8.0`**, which **predates** `idr_context`, the P0 security hardening updates (PyJWT strict OIDC, `IDR_ENFORCE_RBAC`, `IDR_TRUSTED_PROXIES`, opt-in remote `/mcp`, fail-closed RTBF), and the `Abt-Buy` / 1.33M `NCVR` benchmarks. Install from `main` (or editable source) for the full feature set documented on this site.
+Install the pre-built **`v0.9.0` wheel** from GitHub Releases (includes the bundled Web UI, `idr_context`, P0 security hardening, and all 4 warehouse drivers) or install from source:
 
-=== "From `main` (Latest Features, Recommended)"
+=== "All Extras (Recommended)"
 
     ```bash
-    pip install "sql-identity-resolution[duckdb,api,mcp,context] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
+    pip install "sql-identity-resolution[all] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
     ```
 
-=== "Domain Context (`idr-context`, from `main`)"
+=== "DuckDB + Web UI + MCP + Context"
 
     ```bash
-    pip install "sql-identity-resolution[context,duckdb] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
+    pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
     ```
 
-=== "All Extras (Pre-built `v0.8.0` Wheel)"
+=== "Domain Context (`idr-context`)"
 
     ```bash
-    pip install "sql-identity-resolution[all] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
+    pip install "sql-identity-resolution[context,duckdb] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
     ```
 
-=== "DuckDB + Web UI + MCP (`v0.8.0` Wheel)"
+=== "Snowflake"
 
     ```bash
-    pip install "sql-identity-resolution[duckdb,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
+    pip install "sql-identity-resolution[snowflake] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
     ```
 
-=== "Snowflake (`v0.8.0` Wheel)"
+=== "BigQuery"
 
     ```bash
-    pip install "sql-identity-resolution[snowflake] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
+    pip install "sql-identity-resolution[bigquery] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
     ```
 
-=== "BigQuery (`v0.8.0` Wheel)"
+=== "Databricks"
 
     ```bash
-    pip install "sql-identity-resolution[bigquery] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
-    ```
-
-=== "Databricks (`v0.8.0` Wheel)"
-
-    ```bash
-    pip install "sql-identity-resolution[databricks] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
+    pip install "sql-identity-resolution[databricks] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
     ```
 
 === "From Source (Editable)"
@@ -320,7 +314,7 @@ IDR_PIP_EXTRAS=all docker compose -f docker-compose.enterprise.yml up --build
 
 - **Connect any team's playbooks & MCP client** (Claude, Cursor, Open WebUI + Ollama, LangGraph):
   ```bash
-  pip install "sql-identity-resolution[context,duckdb] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
+  pip install "sql-identity-resolution[context,duckdb] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
   idr-context kb ingest ./examples/context/marketing --json
   idr-context policy bootstrap ./my_policy.yaml --domain marketing -p duckdb --db demo.duckdb --json
   idr-context metrics query --policy ./my_policy.yaml --dims _entity_kind --metrics entity_count,avg_completeness -p duckdb --db demo.duckdb --json

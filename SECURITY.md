@@ -17,8 +17,8 @@ You can expect an initial acknowledgement within 72 hours.
 
 | Version | Supported |
 | --- | --- |
-| `0.8.x` / `main` | Yes |
-| `< 0.8.0` | No — please upgrade |
+| `0.9.x` / `main` | Yes |
+| `< 0.9.0` | No — please upgrade |
 
 ---
 

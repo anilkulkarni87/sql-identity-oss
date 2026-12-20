@@ -15,8 +15,8 @@
 ## ⚡ 60-Second Demo
 
 ```bash
-# Install pre-built wheel from GitHub Releases (includes bundled Web UI)
-pip install "sql-identity-resolution[duckdb,api,mcp] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.8.0/sql_identity_resolution-0.8.0-py3-none-any.whl"
+# Install pre-built v0.9.0 wheel from GitHub Releases (includes bundled Web UI & idr-context)
+pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
 # Or install headless CLI directly from GitHub source:
 # pip install "sql-identity-resolution[duckdb] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"
 idr quickstart
@@ -37,9 +37,9 @@ That's it! The engine will:
 | **Vendor lock-in** | Identical SQL semantics across DuckDB, Snowflake, BigQuery, Databricks |
 | **Cross-domain rigidity** | Domain-neutral `entity_kind` isolation for retail, health, B2B, finance |
 
-## ✨ Key Features (`v0.8.0`)
+## ✨ Key Features (`v0.9.0`)
 
-- **Unified Core Package (`v0.8.0`)** — Headless-first execution via `idr_core`, full-parity CLI (`--json`), Python SDK, `dbt_idr`, FastAPI (63 `/api/*` endpoints + `/metrics` + SPA), and opt-in authenticated Remote `/mcp`.
+- **Unified Core Package (`v0.9.0`)** — Headless-first execution via `idr_core`, full-parity CLI (`--json`), Python SDK, `dbt_idr`, FastAPI (63 `/api/*` endpoints + `/metrics` + SPA), and opt-in authenticated Remote `/mcp`.
 - **🛡️ Governed Domain Context Wrapper (`idr_context`)** — Isolated optional wrapper (`pip install -e '.[context]'`, `idr-context` CLI) pairing an unconstrained team Knowledge Base (SQLite FTS5) with an optional `policy.yaml` (`idr-context policy bootstrap|verify`), 4-dialect k-anonymized `query_golden_metrics`, and a policy-enforcing MCP server (**9 tools, 3 resources, 3 prompts**). See [Client Recipes](examples/context/client_recipes.md).
 - **🏆 Golden Layer v2** — Consolidated `idr_out.golden_profiles` with per-attribute lineage (`golden_profile_provenance`), completeness & conflict scoring (`golden_profile_quality`), cross-source type reconciliation (`UNION ALL` widening + native Snowflake scalar casting), and lens-scoped profiles (`golden_profiles_<lens>`).
 - **🧭 Domain-Generic Semantic Publishing & Governed Segments** — Zero-PII `SemanticCatalog` (`idr semantic inspect`) across dynamic `entity_kind`s (`patient`/`provider`, `organization`/`supplier`, `person`), inheriting source catalog `COMMENT` & governance tags (`policy_tags`, `TAG_REFERENCES`, UC `column_tags`); native exports (`idr semantic export`) to **Snowflake Semantic Views**, **Databricks Metric Views**, **dbt + MetricFlow**, and JSON manifests; warehouse `COMMENT` / `SET OPTIONS` publishing; read-only SQL validated segments (`idr segments create|preview|materialize`) with quality/confidence gates and Zero-PII AI discovery (`idr segments suggest`).

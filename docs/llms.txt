@@ -1,7 +1,7 @@
-# SQL Identity Resolution (`sql-identity-oss` v0.8.0 / main)
+# SQL Identity Resolution (`sql-identity-oss` v0.9.0)
 
 > Headless, warehouse-native deterministic & external-edge entity resolution, Golden Layer v2, Zero-PII Semantic Publishing, Governed Segments, and Domain Context (`idr_context`) for DuckDB, Snowflake, BigQuery, and Databricks. Zero data movement. 100% SQL-auditable.
-> Install note: the pre-built `v0.8.0` wheel on GitHub Releases predates `idr_context`, P0 security hardening, and the `Abt-Buy` / 1.33M `NCVR` benchmarks. Install via `pip install "sql-identity-resolution[duckdb,api,mcp,context] @ git+https://github.com/anilkulkarni87/sql-identity-oss.git@main"` for all features listed below.
+> Install: `pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"`
 
 ## Docs Index
 - Home & Interactive Explorer: https://anilkulkarni87.github.io/sql-identity-oss/
