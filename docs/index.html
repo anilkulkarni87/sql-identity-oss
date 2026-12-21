@@ -265,7 +265,7 @@
                 <button data-tab="bigquery" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">BigQuery POC</button>
                 <button data-tab="databricks" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">Databricks POC</button>
                 <button data-tab="demo" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">30s Demo</button>
-                <button data-tab="mcp" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">Semantic &amp; MCP</button>
+                <button data-tab="agent" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">AI Agent</button>
               </div>
               <button onclick="copyCode('hero-term-code', this)" class="copy-btn rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-mono text-slate-300 hover:text-white hover:border-slate-600">Copy</button>
             </div>
@@ -652,6 +652,7 @@
                 <button data-qs="snowflake" class="qs-tab px-2.5 py-1 rounded-md text-[#475569] hover:text-[#0F172A]">Snowflake</button>
                 <button data-qs="databricks" class="qs-tab px-2.5 py-1 rounded-md text-[#475569] hover:text-[#0F172A]">Databricks</button>
                 <button data-qs="bigquery" class="qs-tab px-2.5 py-1 rounded-md text-[#475569] hover:text-[#0F172A]">BigQuery</button>
+                <button data-qs="agent" class="qs-tab px-2.5 py-1 rounded-md text-[#475569] hover:text-[#0F172A]">AI Agent</button>
               </div>
               <button onclick="copyCode('qs-code', this)" class="copy-btn rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-mono text-[#475569] hover:text-[#0F172A]">Copy</button>
             </div>
@@ -776,22 +777,19 @@ ORDER BY group_size DESC LIMIT 10;</pre>
       csv: `# 1. Install v0.9.0 wheel (DuckDB, API/UI, MCP & Context)
 pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
 
-# 2. Load 2+ of your own CSV/Parquet files into DuckDB
-duckdb my_data.duckdb -c "
-  CREATE TABLE crm AS SELECT * FROM 'crm.csv';
-  CREATE TABLE orders AS SELECT * FROM 'orders.csv';
-"
+# 2. Load 2+ CSV/Parquet files into DuckDB (no extra CLI required)
+python -c "import duckdb; con = duckdb.connect('my_data.duckdb'); con.execute(\\"CREATE TABLE crm AS SELECT * FROM 'crm.csv'; CREATE TABLE orders AS SELECT * FROM 'orders.csv'\\")"
 
-# 3. Auto-profile, preview safely, resolve & inspect in the UI
+# 3. Auto-profile, resolve, and open the populated Explorer UI
 idr init --db my_data.duckdb
 idr bootstrap --db my_data.duckdb -o idr_config.yaml --apply
-idr run --db my_data.duckdb --mode FULL --dry-run
+idr run --db my_data.duckdb --mode FULL --emit-profile-provenance --emit-profile-quality
 idr ui --db my_data.duckdb`,
       snowflake: `# Isolated POC — uses ~/.snowflake/connections.toml, never touches prod
 export IDR_SCHEMA_PREFIX=idr_poc_
 
-idr doctor -p snowflake
 idr init -p snowflake
+idr doctor -p snowflake
 idr bootstrap -p snowflake --schema YOUR_RAW_SCHEMA -o idr_config.yaml
 idr run -p snowflake --config idr_config.yaml --mode FULL --dry-run
 # Inspect dry run, then apply & run inside idr_poc_* schemas`,
@@ -799,15 +797,15 @@ idr run -p snowflake --config idr_config.yaml --mode FULL --dry-run
 gcloud auth application-default login
 export IDR_SCHEMA_PREFIX=idr_poc_
 
-idr doctor -p bigquery --project my-gcp-project
 idr init -p bigquery --project my-gcp-project --location US
+idr doctor -p bigquery --project my-gcp-project
 idr bootstrap -p bigquery --project my-gcp-project --schema raw_crm -o idr_config.yaml
 idr run -p bigquery --project my-gcp-project --config idr_config.yaml --dry-run`,
       databricks: `# Isolated POC — uses ~/.databrickscfg, never touches prod schemas
 export IDR_SCHEMA_PREFIX=idr_poc_
 
-idr doctor -p databricks
 idr init -p databricks
+idr doctor -p databricks
 idr bootstrap -p databricks --schema raw_crm -o idr_config.yaml
 idr run -p databricks --config idr_config.yaml --mode FULL --dry-run`,
       demo: `# No data handy? Generate 10K synthetic records & launch Explorer UI
@@ -816,13 +814,15 @@ idr demo --rows 10000
 
 # Or headless CLI only:
 idr quickstart --rows 10000 --output demo.duckdb`,
-      mcp: `# Zero-PII Semantic Publishing & Governed Segments
-idr semantic export -p snowflake --format snowflake -o semantic_view.yaml --json
-idr segments suggest -p snowflake --goal "Complete, conflict-free cohort" --json
+      agent: `# Attach SKILL.md (or start MCP: idr mcp --db my_data.duckdb)
+# Works with Claude Code, Cursor, Codex & Antigravity
 
-# Local desktop stdio MCP (48 tools: 39 base + 9 idr_context)
-idr mcp --db my_data.duckdb
-idr-context mcp --context ./examples/context/marketing -p duckdb --db my_data.duckdb`,
+Prompt to paste:
+"Using the sql-identity-resolution skill (or idr CLI with --json),
+run an isolated POC on schema YOUR_RAW_SCHEMA with
+IDR_SCHEMA_PREFIX=idr_poc_. Discover tables & columns, generate and
+validate idr_config.yaml, run --dry-run first, and summarize cluster
+sizes, skipped groups, and over-merge risks before running live."`,
     };
 
     const termEl = document.getElementById('hero-term-code');
@@ -1063,25 +1063,36 @@ export IDR_WEBHOOK_SKIPPED_THRESHOLD="5"
     // Quickstart tabs (pre-built v0.9.0 wheel from GitHub Releases)
     const qsSnippets = {
       csv: `pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
-duckdb my_data.duckdb -c "CREATE TABLE crm AS SELECT * FROM 'crm.csv'; CREATE TABLE orders AS SELECT * FROM 'orders.csv';"
+python -c "import duckdb; con = duckdb.connect('my_data.duckdb'); con.execute(\\"CREATE TABLE crm AS SELECT * FROM 'crm.csv'; CREATE TABLE orders AS SELECT * FROM 'orders.csv'\\")"
 idr init --db my_data.duckdb && idr bootstrap --db my_data.duckdb -o idr_config.yaml --apply
-idr run --db my_data.duckdb --mode FULL --dry-run
+idr run --db my_data.duckdb --mode FULL --emit-profile-provenance --emit-profile-quality
 idr ui --db my_data.duckdb`,
       duckdb: `pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
 idr demo --rows 10000`,
       snowflake: `pip install "sql-identity-resolution[snowflake,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
 export IDR_SCHEMA_PREFIX=idr_poc_
-idr init -p snowflake && idr bootstrap -p snowflake --schema YOUR_RAW_SCHEMA -o idr_config.yaml
+idr init -p snowflake && idr doctor -p snowflake
+idr bootstrap -p snowflake --schema YOUR_RAW_SCHEMA -o idr_config.yaml
 idr run -p snowflake --config idr_config.yaml --mode FULL --dry-run`,
       databricks: `pip install "sql-identity-resolution[databricks,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
 export IDR_SCHEMA_PREFIX=idr_poc_
-idr init -p databricks && idr bootstrap -p databricks --schema YOUR_RAW_SCHEMA -o idr_config.yaml
+idr init -p databricks && idr doctor -p databricks
+idr bootstrap -p databricks --schema YOUR_RAW_SCHEMA -o idr_config.yaml
 idr run -p databricks --config idr_config.yaml --mode FULL --dry-run`,
       bigquery: `pip install "sql-identity-resolution[bigquery,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
 export IDR_SCHEMA_PREFIX=idr_poc_
-idr init -p bigquery --project my-gcp-project
+idr init -p bigquery --project my-gcp-project && idr doctor -p bigquery --project my-gcp-project
 idr bootstrap -p bigquery --project my-gcp-project --schema YOUR_RAW_SCHEMA -o idr_config.yaml
-idr run -p bigquery --project my-gcp-project --config idr_config.yaml --mode FULL --dry-run`
+idr run -p bigquery --project my-gcp-project --config idr_config.yaml --mode FULL --dry-run`,
+      agent: `# Option 1: Install wheel, then attach SKILL.md or start MCP:
+pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
+idr mcp --db my_data.duckdb
+
+# Option 2: Paste into Claude Code / Cursor / Codex / Antigravity:
+"Using the sql-identity-resolution skill (or idr CLI with --json),
+run an isolated POC on schema YOUR_RAW_SCHEMA with IDR_SCHEMA_PREFIX=idr_poc_.
+Discover tables & columns, generate and validate idr_config.yaml, run --dry-run
+first, and summarize cluster sizes, skipped groups, and over-merge risks."`
     };
     const qsActiveClass = {
       csv: 'qs-tab px-2.5 py-1 rounded-md bg-white text-[#2563EB] border border-[#2563EB] font-semibold shadow-sm',
@@ -1089,6 +1100,7 @@ idr run -p bigquery --project my-gcp-project --config idr_config.yaml --mode FUL
       snowflake: 'qs-tab px-2.5 py-1 rounded-md bg-white text-[#0284C7] border border-[#0284C7] font-semibold shadow-sm',
       databricks: 'qs-tab px-2.5 py-1 rounded-md bg-white text-[#EA580C] border border-[#EA580C] font-semibold shadow-sm',
       bigquery: 'qs-tab px-2.5 py-1 rounded-md bg-white text-[#2563EB] border border-[#2563EB] font-semibold shadow-sm',
+      agent: 'qs-tab px-2.5 py-1 rounded-md bg-white text-[#059669] border border-[#059669] font-semibold shadow-sm',
     };
     function setQsTab(key) {
       document.getElementById('qs-code').textContent = qsSnippets[key];
