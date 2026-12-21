@@ -675,7 +675,10 @@
           <h2 class="text-2xl sm:text-3xl font-bold text-[#0F172A]">Documentation</h2>
           <p class="text-sm text-[#475569] mt-1.5">Browse the full Markdown guides from <code class="rounded bg-[#F1F5F9] border border-[#E2E8F0] px-1.5 py-0.5 font-mono text-xs text-[#0F172A]">docs/</code> directly in-page.</p>
         </div>
-        <a id="docs-raw-link" href="getting-started.md" target="_blank" rel="noopener" class="text-xs font-mono font-medium text-[#2563EB] hover:text-blue-700 border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-[#F1F5F9] px-3 py-1.5 rounded-lg self-start transition">View Raw .md ↗</a>
+        <div class="flex flex-wrap items-center gap-2 self-start">
+          <a id="docs-edit-link" href="https://github.com/anilkulkarni87/sql-identity-oss/edit/main/docs/getting-started.md" target="_blank" rel="noopener" class="text-xs font-mono font-medium text-[#475569] hover:text-[#0F172A] border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-[#F1F5F9] px-3 py-1.5 rounded-lg transition">Edit on GitHub ↗</a>
+          <a id="docs-raw-link" href="getting-started.md" target="_blank" rel="noopener" class="text-xs font-mono font-medium text-[#2563EB] hover:text-blue-700 border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-[#F1F5F9] px-3 py-1.5 rounded-lg transition">View Raw .md ↗</a>
+        </div>
       </div>
 
       <div class="grid gap-6 lg:grid-cols-12 items-start">
@@ -691,6 +694,10 @@
           <div id="docs-content" class="docs-prose p-6 sm:p-8 max-h-[760px] overflow-y-auto">
             <p class="text-[#475569] font-mono text-xs">Loading documentation...</p>
           </div>
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3 text-xs font-mono">
+            <button id="docs-prev-btn" type="button" class="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[#475569] hover:text-[#0F172A] hover:border-slate-300 transition disabled:opacity-40 disabled:pointer-events-none">← Previous</button>
+            <button id="docs-next-btn" type="button" class="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[#2563EB] hover:text-blue-700 hover:border-blue-300 transition disabled:opacity-40 disabled:pointer-events-none">Next →</button>
+          </div>
         </div>
       </div>
     </section>
@@ -704,6 +711,7 @@
         <a href="#docs/security.md" class="hover:text-[#2563EB] transition">Security</a>
         <a href="https://github.com/anilkulkarni87/sql-identity-oss/blob/main/SECURITY.md" target="_blank" rel="noopener" class="hover:text-[#2563EB] transition">SECURITY.md</a>
         <a href="llms.txt" class="hover:text-[#2563EB] transition">llms.txt</a>
+        <a href="llms-full.txt" class="hover:text-[#2563EB] transition">llms-full.txt</a>
         <a href="https://github.com/anilkulkarni87/sql-identity-oss/blob/main/skills/sql-identity-resolution/SKILL.md" target="_blank" rel="noopener" class="hover:text-[#2563EB] transition">SKILL.md</a>
         <a href="https://github.com/anilkulkarni87/sql-identity-oss" target="_blank" rel="noopener" class="hover:text-[#2563EB] transition">GitHub</a>
       </div>
@@ -1039,6 +1047,7 @@ idr run --platform bigquery --project my-gcp-project --mode FULL`
     // In-page Docs Reader
     const docPages = [
       { file: 'getting-started.md', label: 'Getting Started' },
+      { file: 'end-to-end-walkthrough.md', label: 'End-to-End Walkthrough' },
       { file: 'domain-context.md', label: 'Domain Context (idr_context)' },
       { file: 'security.md', label: 'Security & Hardening' },
       { file: 'benchmarks.md', label: 'Benchmarks (Accuracy & Scale)' },
@@ -1201,11 +1210,43 @@ idr run --platform bigquery --project my-gcp-project --mode FULL`
       const rawLink = document.getElementById('docs-raw-link');
       rawLink.href = file;
       rawLink.textContent = file.endsWith('.txt') ? 'View Raw .txt ↗' : 'View Raw .md ↗';
+      const editLink = document.getElementById('docs-edit-link');
+      if (editLink) {
+        editLink.href = 'https://github.com/anilkulkarni87/sql-identity-oss/edit/main/docs/' + file;
+      }
+      const prevBtn = document.getElementById('docs-prev-btn');
+      const nextBtn = document.getElementById('docs-next-btn');
+      const pageIdx = docPages.findIndex(p => p.file === file);
+      if (prevBtn) {
+        if (pageIdx > 0) {
+          const prev = docPages[pageIdx - 1];
+          prevBtn.disabled = false;
+          prevBtn.textContent = '← ' + prev.label;
+          prevBtn.onclick = () => loadDoc(prev.file, true);
+        } else {
+          prevBtn.disabled = true;
+          prevBtn.textContent = '← Previous';
+          prevBtn.onclick = null;
+        }
+      }
+      if (nextBtn) {
+        if (pageIdx >= 0 && pageIdx < docPages.length - 1) {
+          const next = docPages[pageIdx + 1];
+          nextBtn.disabled = false;
+          nextBtn.textContent = next.label + ' →';
+          nextBtn.onclick = () => loadDoc(next.file, true);
+        } else {
+          nextBtn.disabled = true;
+          nextBtn.textContent = 'Next →';
+          nextBtn.onclick = null;
+        }
+      }
       if (updateHash) {
         history.replaceState(null, '', '#docs/' + file);
       }
 
       const contentEl = document.getElementById('docs-content');
+      contentEl.scrollTop = 0;
       contentEl.innerHTML = '<p class="text-[#475569] font-mono text-xs">Loading ' + file + '...</p>';
       try {
         const res = await fetch(file);
