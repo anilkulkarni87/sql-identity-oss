@@ -734,7 +734,7 @@ def run_full_suite(
         ),
         "febrl3_demographic_only": run_febrl3_benchmark(
             seed=seed, febrl_dir=febrl_dir, download_febrl=download_febrl,
-            matcher=matcher, min_score=min_score, demographic_only=True,
+            matcher=matcher, min_score=min_score, demographic_only=True, sweep_thresholds=sweep,
         ),
     }
 

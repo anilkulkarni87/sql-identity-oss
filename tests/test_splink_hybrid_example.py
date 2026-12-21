@@ -127,3 +127,29 @@ def test_febrl3_multi_duplicate_dedup_end_to_end():
     assert gl2["strict_lens_exists"] is True
     assert gl2["hybrid_lens_exists"] is True
     assert report["idr_context"]["policy_valid"] is True
+
+
+@pytest.mark.unit
+def test_run_full_suite_passes_sweep_thresholds_to_all_four_cases(monkeypatch):
+    mod = _load_benchmark_module()
+
+    def _stub(**kwargs):
+        return {
+            "received_sweep": kwargs.get("sweep_thresholds"),
+            "demographic_only": kwargs.get("demographic_only"),
+        }
+
+    monkeypatch.setattr(mod, "run_febrl4_benchmark", _stub)
+    monkeypatch.setattr(mod, "run_febrl3_benchmark", _stub)
+
+    res = mod.run_full_suite()
+    expected_keys = {
+        "febrl4_full",
+        "febrl4_demographic_only",
+        "febrl3_full",
+        "febrl3_demographic_only",
+    }
+    assert set(res.keys()) == expected_keys
+    expected_sweep = list(mod.DEFAULT_SWEEP_THRESHOLDS)
+    for case_name, payload in res.items():
+        assert payload["received_sweep"] == expected_sweep, f"{case_name} missing sweep_thresholds"
