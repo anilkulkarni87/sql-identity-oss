@@ -18,8 +18,7 @@ This document details the underlying graph theory, iterative pure SQL algorithms
 
 ## 1. Mathematical Graph Formulation
 
-!!! tip "In Plain English"
-    Think of every source record (a CRM row, an order, a web session) as a **dot**, and every shared identifier (email, phone, loyalty ID) as a **string** tying two dots together. Any group of dots reachable from one another by following those strings is resolved into **one customer**.
+> **In Plain English:** Think of every source record (a CRM row, an order, a web session) as a **dot**, and every shared identifier (email, phone, loyalty ID) as a **string** tying two dots together. Any group of dots reachable from one another by following those strings is resolved into **one entity**.
 
 Identity resolution partitions a set of heterogeneous source records $V = \{e_1, e_2, \dots, e_N\}$ into a set of mutually exclusive, collectively exhaustive equivalence classes (resolved identity clusters):
 
@@ -62,8 +61,7 @@ Any connected component in $G$ constitutes a single resolved identity.
 
 ## 2. Anchor-Based Star Graph Reduction ($\mathcal{O}(N)$ vs $\mathcal{O}(N^2)$)
 
-!!! tip "In Plain English"
-    If 10,000 rows share the same identifier, connecting every row to every other row creates **50 million** edges. Instead, we pick one row as a **hub (anchor)** and draw **9,999 spokes** to it. The group stays 100% connected with **99.98% fewer edges**.
+> **In Plain English:** If 10,000 rows share the same identifier, connecting every row to every other row creates **50 million** edges. Instead, we pick one row as a **hub (anchor)** and draw **9,999 spokes** to it. The group stays 100% connected with **99.98% fewer edges**.
 
 ### The Clique Edge Explosion Problem
 In a naive identity resolution implementation, if an identifier (e.g., a shared household phone or corporate domain) matches $N$ records, generating all pairwise edges creates a complete graph (clique) $K_N$:
@@ -122,12 +120,11 @@ If $u, v \in \text{group}(i)$, then in the star graph, $u$ is connected to $a(i)
 
 ## 3. The Anti-Megacluster Guardrail (`max_group_size`)
 
-!!! tip "In Plain English"
-    If 50,000 customer rows accidentally contain `test@example.com` or `000-000-0000`, linking them would collapse half your database into one giant false customer. This guardrail checks the group size first and **quarantines** any identifier shared by more than `max_group_size` rows.
+> **In Plain English:** If 50,000 customer rows accidentally contain `test@example.com` or `000-000-0000`, linking them would collapse half your database into one giant false customer. This guardrail checks the group size first and **quarantines** any identifier shared by more than `max_group_size` rows.
 
 Even with star graph reduction, a dirty placeholder identifier (e.g., `test@example.com`, `000-000-0000`, `N/A`) can link tens of thousands of unrelated entities together into a **poison-pill mega-cluster**.
 
-To guarantee graph integrity, the engine enforces a strict mathematical circuit breaker during `Stage 5: edge_building`, comparing each identifier's group size $S(i)$ against the effective threshold $M_{\text{allowed}}(i)$:
+To guarantee graph integrity, the engine enforces a strict mathematical circuit breaker during `Stage 4: edge_building`, comparing each identifier's group size $S(i)$ against the effective threshold $M_{\text{allowed}}(i)$:
 
 $$
 S(i) = \sum_{e \in E} \mathbb{I}[(e, i) \in E_B]
@@ -169,8 +166,7 @@ skipped_groups AS (
 
 ## 4. Pure SQL Connected Components via Iterative Label Propagation
 
-!!! tip "In Plain English"
-    Every record starts holding its own ID as its label. In each round, every record looks at its neighbors and adopts the **smallest ID** it sees. After just 3–7 rounds, everyone in the same connected group agrees on the exact same ID—using ordinary `JOIN` + `GROUP BY`, with zero recursive CTEs.
+> **In Plain English:** Every record starts holding its own ID as its label. In each round, every record looks at its neighbors and adopts the **smallest ID** it sees. After just 3–7 rounds, everyone in the same connected group agrees on the exact same ID—using ordinary `JOIN` + `GROUP BY`, with zero recursive CTEs.
 
 ### Why Recursive CTEs Fail in Enterprise Warehouses
 Most AI-generated SQL and textbook graph solutions rely on `WITH RECURSIVE`:
@@ -257,8 +253,7 @@ sequenceDiagram
 
 ## 5. Deterministic Cross-Run ID Stabilization
 
-!!! tip "In Plain English"
-    If Alice's cluster is `res_100` today and a new order arrives tomorrow with a smaller ID, her cluster ID shouldn't suddenly flip—otherwise every downstream CRM and BI dashboard breaks. When clusters merge, **the larger (or older) cluster's ID wins**, and every transition is logged to a crosswalk table.
+> **In Plain English:** If Alice's cluster is `res_100` today and a new order arrives tomorrow with a smaller ID, her cluster ID shouldn't suddenly flip—otherwise every downstream CRM and BI dashboard breaks. When clusters merge, **the larger (or older) cluster's ID wins**, and every transition is logged to a crosswalk table.
 
 ### The "Cluster Churn" Problem in Production
 In raw connected components, the canonical cluster ID is simply the minimum node key:
@@ -312,7 +307,7 @@ $$
 3. **Lexicographical Tie-Break (Tie-Break 2)**: Deterministic string comparison on $\text{id}_{\text{resolved}}(C_j)$ guarantees zero non-deterministic randomness.
 
 #### Invariant 3: Split Determinism & Collision-Checked Fallback
-When an override (`DO_NOT_LINK` or `ISOLATE`) or identifier update severs an existing cluster into multiple pieces, at most one sub-component (preferring the component preserving `raw_label = prev_resolved_id` or the historical anchor) retains the original `resolved_id`. Separated sub-components fall back to their `raw_label`, or—if `raw_label` collides with any claimed or untouched historical `resolved_id` in `idr_out.identity_resolved_membership_current`—receive a deterministic collision-checked `:split:<8-hex-md5>` suffix (retried up to 5 times; if a collision or SQL failure persists, Stage 6 aborts with `RuntimeError` before Stage 8 mutates production outputs or advances watermarks).
+When an override (`DO_NOT_LINK` or `ISOLATE`) or identifier update severs an existing cluster into multiple pieces, at most one sub-component (preferring the component preserving `raw_label = prev_resolved_id` or the historical anchor) retains the original `resolved_id`. Separated sub-components fall back to their `raw_label`, or—if `raw_label` collides with any claimed or untouched historical `resolved_id` in `idr_out.identity_resolved_membership_current`—receive a deterministic collision-checked `:split:<8-hex-md5>` suffix (retried up to 5 times; if a collision or SQL failure persists, Stage 5 aborts with `RuntimeError` before Stage 6 mutates production outputs or advances watermarks).
 
 #### Invariant 4: Crosswalk Audit Trail
 Every cluster ID transition (`m.resolved_id != l.label`) is upserted into `idr_out.resolved_id_crosswalk` keyed by `(previous_resolved_id, current_resolved_id)` with `change_type` classified as `'SPLIT'` (when a previous cluster maps to multiple destinations) or `'MERGED'` (when it maps to one), along with `entities_moved`, `run_id`, and `updated_at`. Downstream consumers can query this crosswalk to remap legacy foreign keys without data loss.
@@ -346,8 +341,8 @@ flowchart TD
 
 When invoked with `--dry-run` or via the **Dry Run Preview** checkbox in the Web UI:
 
-1. **Parallel Execution**: Stages 1 through 7 execute identically, running full canonicalization, star graph reduction, and label propagation in staging schema `idr_work`.
-2. **Impact Calculation**: Instead of executing `Stage 8: output_generation` to overwrite `idr_out`, the engine runs `OutputStage.generate_dry_run_output()`, computing an **Impact Delta**:
+1. **Parallel Execution**: Stages 1 through 5 execute identically, running full canonicalization, star graph reduction, and label propagation in staging schema `idr_work`.
+2. **Impact Calculation**: Instead of executing `Stage 6: output_generation` to overwrite `idr_out`, the engine runs `OutputStage.generate_dry_run_output()`, computing an **Impact Delta**:
 
     ```sql
     SELECT
@@ -379,8 +374,7 @@ For empirical execution times across 6.3M entities and 15 tables on DuckDB (94s)
 
 ## 9. Corroboration & Fan-Out Confidence Scoring
 
-!!! tip "In Plain English"
-    A cluster linked by **4 independent identifiers** (email + phone + loyalty ID + address) is far more trustworthy than a cluster linked by just 1. Conversely, if **296 people** all share the exact same value, that's likely a shared household or corporate hub—so we **penalize high fan-out** to surface risky over-merges at the bottom of the confidence ranking.
+> **In Plain English:** A cluster linked by **4 independent identifiers** (email + phone + loyalty ID + address) is far more trustworthy than a cluster linked by just 1. Conversely, if **296 people** all share the exact same value, that's likely a shared household or corporate hub—so we **penalize high fan-out** to surface risky over-merges at the bottom of the confidence ranking.
 
 For multi-entity clusters ($|C| > 1$), `sql-identity-resolution` computes a continuous confidence score in $(0, 1]$ by combining **Noisy-OR identifier corroboration** with **square-root fan-out damping**:
 

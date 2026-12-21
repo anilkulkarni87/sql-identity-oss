@@ -105,8 +105,8 @@ This contract is specific to configuration generation and review; other Copilot
 features (`idr explain`, `idr triage`) enforce recursive nested-JSON PII masking,
 normalize warehouse-specific mask sentinels to `<MASKED>`, and support `--inspect-prompt`
 to inspect exact assembled messages and `prompt_sha256` without calling an LLM (`idr ai eval`
-verifies 6 offline contracts including cross-warehouse prompt equivalence).
-features retain their existing privacy settings and permissions.
+verifies 6 offline contracts including cross-warehouse prompt equivalence), while retaining
+their existing privacy settings and permissions.
 
 ## Preview and review semantics
 

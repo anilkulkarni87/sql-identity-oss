@@ -6,55 +6,46 @@ title: Getting Started & Installation
 
 `sql-identity-resolution` runs entirely inside your existing SQL data warehouse. Python (`idr_core`) compiles your declarative rules into dialect-native SQL statements executed directly by **DuckDB**, **Snowflake**, **BigQuery**, or **Databricks**.
 
+> **Tip — Already have your own tables or CSVs?** Jump straight to [Try on Your Own Data](try-on-your-own-data.md) for the 2-minute local CSV/Parquet workflow and zero-risk `IDR_SCHEMA_PREFIX=idr_poc_` warehouse POC guide.
+
 ---
 
 ## 1. Installation
 
-Install the pre-built **`v0.9.0` wheel** from GitHub Releases (includes the bundled Web UI, `idr_context`, P0 security hardening, and all 4 warehouse drivers) or install from source:
+Install the pre-built **`v0.9.0` wheel** from GitHub Releases (includes the bundled Web UI, `idr_context`, security hardening, and all 4 warehouse drivers) or install from source:
 
-=== "All Extras (Recommended)"
+### All Extras (Recommended)
 
-    ```bash
-    pip install "sql-identity-resolution[all] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
-    ```
+```bash
+pip install "sql-identity-resolution[all] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
+```
 
-=== "DuckDB + Web UI + MCP + Context"
+### DuckDB + Web UI + MCP + Context
 
-    ```bash
-    pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
-    ```
+```bash
+pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
+```
 
-=== "Domain Context (`idr-context`)"
+### Domain Context (`idr-context`)
 
-    ```bash
-    pip install "sql-identity-resolution[context,duckdb] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
-    ```
+```bash
+pip install "sql-identity-resolution[context,duckdb] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
+```
 
-=== "Snowflake"
+### Cloud Warehouses (Snowflake / BigQuery / Databricks)
 
-    ```bash
-    pip install "sql-identity-resolution[snowflake] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
-    ```
+```bash
+# Replace `snowflake` with `bigquery` or `databricks`
+pip install "sql-identity-resolution[snowflake] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
+```
 
-=== "BigQuery"
+### From Source (Editable)
 
-    ```bash
-    pip install "sql-identity-resolution[bigquery] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
-    ```
-
-=== "Databricks"
-
-    ```bash
-    pip install "sql-identity-resolution[databricks] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
-    ```
-
-=== "From Source (Editable)"
-
-    ```bash
-    git clone https://github.com/anilkulkarni87/sql-identity-oss.git
-    cd sql-identity-oss
-    pip install -e ".[all,dev]"
-    ```
+```bash
+git clone https://github.com/anilkulkarni87/sql-identity-oss.git
+cd sql-identity-oss
+pip install -e ".[all,dev]"
+```
 
 ### Available Extras Summary
 
@@ -96,8 +87,6 @@ Create a `config.yaml` file (or use `examples/config_retail.yaml`) and load it i
 
 ```bash
 idr config apply --platform duckdb --db demo.duckdb --file examples/config_retail.yaml
-# Legacy alias also supported:
-# idr apply-config --platform duckdb --db demo.duckdb --config examples/config_retail.yaml
 ```
 
 ### Step 3: Execute the Resolution Pipeline (or Ephemeral Dry Run)
@@ -119,8 +108,7 @@ idr config history --platform duckdb --db demo.duckdb
 idr config rollback --platform duckdb --db demo.duckdb
 ```
 
-!!! tip "Dry Run Preview & Ephemeral Config Testing"
-    Add `--dry-run` to preview moved/new entities, `Edges Delta`, `Clusters Delta`, and largest cluster changes in `idr_out.dry_run_results` and `idr_out.dry_run_summary` without mutating production tables. Passing `--config candidate.yaml --dry-run` snapshots `idr_meta.*` and automatically restores your saved configuration after the dry run finishes.
+> **Tip — Dry Run Preview & Ephemeral Config Testing:** Add `--dry-run` to preview moved/new entities, `Edges Delta`, `Clusters Delta`, and largest cluster changes in `idr_out.dry_run_results` and `idr_out.dry_run_summary` without mutating production tables. Passing `--config candidate.yaml --dry-run` snapshots `idr_meta.*` and automatically restores your saved configuration after the dry run finishes.
 
 ### Step 4: Launch the Interactive Web UI
 
@@ -155,8 +143,7 @@ Both the CLI (`idr`) and the Web UI (`idr ui`) automatically discover local clou
 | **Snowflake** | `~/.snowflake/connections.toml` and `~/.snowflake/config` | `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_PASSWORD` (or RSA Key-Pair: `SNOWFLAKE_PRIVATE_KEY_PATH` / `SNOWFLAKE_PRIVATE_KEY`, `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`, `SNOWFLAKE_AUTHENTICATOR`), `SNOWFLAKE_WAREHOUSE`, `SNOWFLAKE_DATABASE`, `SNOWFLAKE_ROLE` |
 | **Databricks** | `~/.databrickscfg` profiles (`HOST`, `token`, `http_path`) | `DATABRICKS_HOST`, `DATABRICKS_TOKEN` (or OAuth M2M Service Principal: `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET`), `DATABRICKS_HTTP_PATH`, `DATABRICKS_CATALOG` |
 
-!!! note "Automatic `--platform` Detection"
-    If you pass `--db my_file.duckdb`, `--project my-gcp-project`, or set `IDR_PLATFORM`, the `idr` CLI automatically resolves `--platform` for you.
+> **Note — Automatic `--platform` Detection:** If you pass `--db my_file.duckdb`, `--project my-gcp-project`, or set `IDR_PLATFORM`, the `idr` CLI automatically resolves `--platform` for you.
 
 ---
 
@@ -257,11 +244,11 @@ GROUP BY 1, 2, 3, 4, 5, 6;
 For personal exploration without creating a virtualenv or writing YAML:
 
 ```bash
-# Run directly with uvx (zero install)
-uvx --from "sql-identity-resolution[duckdb,api]" idr demo
+# Run directly with uvx (zero install, using the v0.9.0 GitHub Releases wheel)
+uvx --from "sql-identity-resolution[duckdb,api] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl" idr demo
 
 # Or install globally with pipx
-pipx install "sql-identity-resolution[duckdb,api,mcp]"
+pipx install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
 idr demo --rows 10000 --port 8000
 ```
 

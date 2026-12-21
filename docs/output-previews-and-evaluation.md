@@ -1,5 +1,7 @@
 # Output previews and repeatable acceptance checks
 
+> **When to read this:** Deep-dive reference for production teams tuning scan-cost budgets on profile previews, modeling grouped current-state tables (e.g., consent preferences by channel), or wiring CI precision/recall gates (`idr evaluate`) against a reviewed label table. Start with [Try on Your Own Data](try-on-your-own-data.md) if you are evaluating for the first time.
+
 ## Cost-aware profile previews
 
 Dry Run builds graph diagnostics and validates profile definitions using metadata. It does **not** automatically build golden profiles or invoke AI review. In Run & Verify, expand **Golden profile validation and optional preview** for separate actions:

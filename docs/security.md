@@ -82,11 +82,28 @@ For private vulnerability reporting, supported versions, and acknowledgements, s
 
 ---
 
-## 8. Loopback Docker Compose Defaults
+## 8. Loopback Docker Compose Defaults & Enterprise Stack
 
 - `docker-compose.yml`, `docker-compose.prod.yml`, and `docker-compose.enterprise.yml` all bind published host ports to `${IDR_BIND_HOST:-127.0.0.1}` by default.
 - Default evaluation passwords in `docker-compose.enterprise.yml` are parameterized via `KEYCLOAK_ADMIN_PASSWORD` and `GF_SECURITY_ADMIN_PASSWORD`—override both before any shared or non-loopback deployment.
 - Terminate TLS at a reverse proxy (Caddy, Nginx, ALB/Ingress) if setting `IDR_BIND_HOST=0.0.0.0`.
+
+### Enterprise Local Stack (`docker-compose.enterprise.yml`)
+
+```bash
+KEYCLOAK_ADMIN_PASSWORD=change-me \
+GF_SECURITY_ADMIN_PASSWORD=change-me \
+docker compose -f docker-compose.enterprise.yml up -d --build
+```
+
+| Service | Default Local URL | Purpose |
+| :--- | :--- | :--- |
+| **IDR UI** | `http://127.0.0.1:3000` | React Workbench UI (Keycloak evaluation user `test` / `test`) |
+| **IDR API** | `http://127.0.0.1:8000/docs` | FastAPI OpenAPI / Swagger & Prometheus `/metrics` |
+| **Keycloak** | `http://127.0.0.1:8080` | OIDC Identity Provider (`deployment/keycloak/idr-realm.json`) |
+| **Grafana** | `http://127.0.0.1:3001` | Pre-provisioned IDR metrics dashboard |
+| **Prometheus** | `http://127.0.0.1:9090` | Metrics scraper targeting `http://api:8000/metrics` |
+| **Redis** | `redis://127.0.0.1:6379/0` | Distributed session lease backend (`IDR_SESSION_STORE_CLASS`) |
 
 ---
 
@@ -97,12 +114,18 @@ For private vulnerability reporting, supported versions, and acknowledgements, s
 | `IDR_AUTH_ISSUER` | `""` | Expected OIDC token `iss` claim; required for production auth. |
 | `IDR_AUTH_AUDIENCE` | `"account"` | Expected OIDC token `aud` claim (strictly verified by PyJWT). |
 | `IDR_AUTH_JWKS_URL` | `""` | Optional explicit JWKS URL (defaults to `<issuer>/protocol/openid-connect/certs`). |
+| `IDR_AUTH_JWKS_TTL_SECONDS` | `"300"` | JWKS public key cache TTL in seconds. |
+| `IDR_AUTH_JWKS_HTTP_TIMEOUT_SECONDS` | `"5"` | HTTP timeout when fetching JWKS keys. |
 | `IDR_ALLOW_INSECURE_DEV_AUTH` | `"false"` | Permit local unauthenticated dev user on loopback hosts only. |
 | `IDR_ENFORCE_RBAC` | `"false"` | Set `"true"` to reject users with missing or unknown role claims on write routes. |
 | `IDR_TRUSTED_PROXIES` | `""` | Comma-separated IPs/CIDRs trusted to supply `x-forwarded-*` headers in Databricks Apps mode. |
 | `IDR_ENABLE_REMOTE_MCP` | `"false"` | Set `"true"` to mount authenticated, per-user-scoped Streamable HTTP `/mcp`. |
 | `IDR_RATE_LIMIT_PER_MINUTE` | `"300"` | Per-IP HTTP rate limit (`0` disables; `/api/health` and `/metrics` exempt). |
 | `IDR_BIND_HOST` | `"127.0.0.1"` | Host interface binding for published Docker Compose ports. |
+| `IDR_CONNECTION_IDLE_TTL_SECONDS` | `"3600"` | Per-user idle connection timeout. |
 | `IDR_LLM_MASK_PII` | `"true"` (forced remote) | Defense-in-depth PII masking for LLM requests (cannot be disabled for remote endpoints). |
 | `IDR_PII_ACCESS` | `"masked"` | Controls masking in MCP tool outputs (`"masked"` default; `"full"` explicit opt-in). |
 | `IDR_SESSION_STORE_CLASS` | In-memory | Set to `idr_enterprise.session_store.RedisConnectionSessionStore` for multi-worker deployments. |
+| `IDR_REDIS_URL` | `""` | Redis connection URL for `RedisConnectionSessionStore`. |
+| `IDR_REDIS_NAMESPACE` | `""` | Redis key prefix for distributed session leases. |
+| `IDR_SESSION_SECRET_KEY` | `""` | Optional 32-byte URL-safe base64 key (or passphrase derived via SHA-256) enabling Fernet encryption for warehouse credentials in Redis; when omitted, secret fields are stripped before writing. |

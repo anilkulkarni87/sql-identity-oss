@@ -6,6 +6,8 @@ title: End-to-End Walkthrough
 
 This 5-minute walkthrough takes you from zero to resolved entities, quality-checked Golden Profiles, a materialized governed segment, and an MCP-connected team Knowledge Base—all locally inside DuckDB with **zero data movement**.
 
+> **Already have your own tables or CSVs?** Jump to [Try on Your Own Data](try-on-your-own-data.md) to load local CSV/Parquet files or run an isolated `IDR_SCHEMA_PREFIX=idr_poc_` dry run on Snowflake, BigQuery, or Databricks.
+
 ---
 
 ## Step 1: Install `v0.9.0`
@@ -20,7 +22,7 @@ pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.co
 
 ## Step 2: Generate & Resolve a Sample Dataset
 
-Create a 10,000-row synthetic multi-source retail dataset and run the full 8-stage SQL resolution pipeline:
+Create a 10,000-row synthetic multi-source retail dataset and run the full 6-stage SQL resolution pipeline:
 
 ```bash
 idr quickstart --rows 10000 --output demo.duckdb

@@ -1,0 +1,134 @@
+# =============================================================================
+# Retail Domain Blueprint (Customer, Loyalty & Orders)
+# =============================================================================
+# Replace `table`, `entity_key`, `watermark_column`, and column `expr` values
+# with your own tables (or run `idr bootstrap` first and merge the rules/lenses).
+
+use_default_exclusions: true
+
+sources:
+  - id: ecommerce
+    table: raw_retail.ecommerce_customers
+    entity_type: PRIMARY
+    entity_kind: person
+    entity_key: customer_id
+    watermark_column: updated_at
+    identifiers:
+      - type: EMAIL
+        expr: email
+      - type: PHONE
+        expr: phone
+      - type: LOYALTY_ID
+        expr: loyalty_number
+    attributes:
+      - name: first_name
+        expr: first_name
+      - name: last_name
+        expr: last_name
+      - name: email
+        expr: email
+      - name: phone
+        expr: phone
+      - name: loyalty_tier
+        expr: loyalty_tier
+      - name: updated_at
+        expr: updated_at
+
+  - id: loyalty
+    table: raw_retail.loyalty_members
+    entity_type: PRIMARY
+    entity_kind: person
+    entity_key: member_id
+    watermark_column: updated_at
+    identifiers:
+      - type: EMAIL
+        expr: email_address
+      - type: PHONE
+        expr: mobile_phone
+      - type: LOYALTY_ID
+        expr: member_id
+    attributes:
+      - name: first_name
+        expr: first_name
+      - name: last_name
+        expr: last_name
+      - name: email
+        expr: email_address
+      - name: phone
+        expr: mobile_phone
+      - name: loyalty_tier
+        expr: tier
+      - name: updated_at
+        expr: updated_at
+
+  - id: store_pos
+    table: raw_retail.store_transactions
+    entity_type: EVENT              # Links orders to customers without diluting primary profiles
+    entity_kind: person
+    entity_key: transaction_id
+    watermark_column: transaction_ts
+    identifiers:
+      - type: EMAIL
+        expr: receipt_email
+      - type: PHONE
+        expr: customer_phone
+      - type: LOYALTY_ID
+        expr: loyalty_scan
+    attributes: []
+
+rules:
+  - id: r_loyalty
+    type: EXACT
+    match_keys: [LOYALTY_ID]
+    canonicalize: ALPHANUMERIC_UPPER
+    priority: 1
+    max_group_size: 100
+
+  - id: r_email
+    type: EXACT
+    match_keys: [EMAIL]
+    canonicalize: EMAIL_STANDARD
+    priority: 2
+    max_group_size: 10000
+
+  - id: r_phone
+    type: EXACT
+    match_keys: [PHONE]
+    canonicalize: PHONE_US_10
+    priority: 3
+    max_group_size: 25
+
+exclusions:
+  - type: EMAIL
+    value: "%@mailinator.%"
+    match: LIKE
+    reason: Disposable email domain
+
+# Multi-Lens Views: separate individual auth/loyalty from household reach in one pass
+lenses:
+  - id: strict_person
+    include_types: [LOYALTY_ID, EMAIL]
+  - id: household
+    include_types: [LOYALTY_ID, EMAIL, PHONE]
+    max_group_size: 25
+
+survivorship:
+  - attribute: first_name
+    strategy: PRIORITY
+    source_priority: [ecommerce, loyalty]
+  - attribute: last_name
+    strategy: FREQUENCY
+  - attribute: email
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: phone
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: loyalty_tier
+    strategy: PRIORITY
+    source_priority: [loyalty, ecommerce]
+
+golden_profile_options:
+  emit_provenance: true
+  emit_quality: true
+  lenses: [strict_person, household]

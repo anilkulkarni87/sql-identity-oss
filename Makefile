@@ -48,13 +48,11 @@ test:
 
 # Serve documentation locally
 docs:
-	pip install mkdocs-material mkdocs-mermaid2-plugin pymdown-extensions
-	mkdocs serve
+	python3 -m http.server 8080 -d docs
 
-# Build documentation
+# Build and verify documentation bundle
 docs-build:
-	pip install mkdocs-material mkdocs-mermaid2-plugin pymdown-extensions
-	mkdocs build
+	python3 tools/ci/build_llms_full.py && python3 tools/ci/verify_pages_docs.py --site-dir docs
 
 # Generate scale test data
 generate:

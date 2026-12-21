@@ -1,13 +1,12 @@
 ---
-title: Concepts & 8-Stage Pipeline Architecture
+title: Concepts & Pipeline Architecture
 ---
 
-# Core Concepts & 8-Stage Pipeline Architecture
+# Core Concepts & Pipeline Architecture
 
-This guide explains the foundational data model and the 8-stage execution engine that powers `sql-identity-resolution`.
+This guide explains the foundational data model and the 6 core execution stages (plus optional Multi-Lens and Activation Delta sub-stages) that power `sql-identity-resolution`.
 
-!!! tip "Mathematical Proofs & Graph Theory"
-    For a rigorous mathematical breakdown of the bipartite projection, $\mathcal{O}(N)$ star graph reduction theorem, pure SQL connected components convergence proofs, and `max_group_size` anti-megacluster guardrails, see the dedicated [Underlying Identity Resolution Algorithm](algorithm-and-graph-engine.md) guide.
+> **Tip — Mathematical Proofs & Graph Theory:** For a rigorous mathematical breakdown of the bipartite projection, $\mathcal{O}(N)$ star graph reduction theorem, pure SQL connected components convergence proofs, and `max_group_size` anti-megacluster guardrails, see the dedicated [Underlying Identity Resolution Algorithm](algorithm-and-graph-engine.md) guide.
 
 ---
 
@@ -22,15 +21,15 @@ Every source table registered in `idr_meta.source_table` defines four distinct c
 | **Identifiers** (`idr_meta.identifier_mapping`) | Match keys extracted, canonicalized, and filtered against exclusions to build **deterministic graph edges** between entities. | `EMAIL`, `PHONE`, `MRN`, `EIN` |
 | **Attributes** (`idr_meta.entity_attribute_mapping`) | Descriptive profile columns used after graph resolution to build the **Golden Profile** (`idr_out.golden_profiles`) via survivorship rules. | `first_name`, `last_name`, `lifetime_value`, `country_code` |
 
-!!! important "Identifiers vs. Attributes"
-    - **Identifiers** decide *which records belong to the same person* (Graph Connectivity).
-    - **Attributes** decide *which profile values win for that person* (Golden Record Survivorship).
+> **Important — Identifiers vs. Attributes:**
+> - **Identifiers** decide *which records belong to the same entity* (Graph Connectivity).
+> - **Attributes** decide *which profile values win for that entity* (Golden Record Survivorship).
 
 ---
 
-## 2. The 8-Stage Execution Pipeline
+## 2. The Execution Pipeline (6 Core Stages + Post-Graph Sub-Stages)
 
-Whether triggered via `idr run`, the Web UI (`POST /api/setup/run`), MCP (`run_pipeline`), or `IDRRunner.run()`, the engine executes deterministic stages in sequence and emits real-time telemetry via `progress_callback`:
+Whether triggered via `idr run`, the Web UI (`POST /api/setup/run`), MCP (`run_pipeline`), or `IDRRunner.run()`, the engine executes 6 deterministic core stages in sequence—with optional **Multi-Lens Views** and **Activation Delta** running inside/after Stage 6—and emits real-time telemetry via `progress_callback`:
 
 ```mermaid
 flowchart TD
@@ -69,7 +68,7 @@ flowchart TD
 - **Candidate Expansion (`INCR` mode)**:
   - Pulls in historical entities from `idr_out.identity_identifiers_current` and `idr_out.identity_resolved_membership_current` that share an identifier or cluster with the newly changed delta entities (`watermark_value = NULL`), ensuring entire impacted connected components are re-evaluated accurately.
 - **Zero-Delta Short-Circuit**:
-  - If `0` newly changed entities remain after watermark filtering and state-diffing, `IDRRunner` short-circuits Stages 4–8 and completes in seconds.
+  - If `0` newly changed entities remain after watermark filtering and state-diffing, `IDRRunner` short-circuits Stages 4–6 and completes in seconds.
 
 #### Stage 4: `edge_building` (`GraphStage.build_edges`)
 1. **Pre-Edge Overrides (`ISOLATE`)**: Removes any entity listed as `ISOLATE` in `idr_meta.identity_override` from `idr_work.identifiers_all` so it never forms edges.
@@ -89,7 +88,7 @@ flowchart TD
 - Executes **Persistent `resolved_id` Stabilization** (`_stabilize_resolved_ids`) so existing cluster IDs are preserved across runs.
 
 #### Stage 6: `output_generation` (`OutputStage.generate_output`)
-- **Pre-Write Atomic Snapshot & Automatic Rollback**: Before mutating `idr_out` in live mode, snapshots the 4 core state tables (`identity_resolved_membership_current`, `identity_edges_current`, `identity_identifiers_current`, `identity_clusters_current`) into `idr_work._backup_*`. If Stage 8 fails mid-flight (e.g., transient warehouse error), `OutputStage` automatically restores those 4 tables from `idr_work._backup_*` while keeping `idr_meta.run_state` watermarks un-advanced (Stages 1–7 only write to `idr_work.*`).
+- **Pre-Write Atomic Snapshot & Automatic Rollback**: Before mutating `idr_out` in live mode, snapshots the 4 core state tables (`identity_resolved_membership_current`, `identity_edges_current`, `identity_identifiers_current`, `identity_clusters_current`) into `idr_work._backup_*`. If Stage 6 fails mid-flight (e.g., transient warehouse error), `OutputStage` automatically restores those 4 tables from `idr_work._backup_*` while keeping `idr_meta.run_state` watermarks un-advanced (Stages 1–5 only write to `idr_work.*`).
 - Updates `idr_out.identity_resolved_membership_current`, `idr_out.identity_edges_current`, and `idr_out.identity_identifiers_current`.
 - Records any `previous_resolved_id -> current_resolved_id` transitions into `idr_out.resolved_id_crosswalk`.
 - Computes cluster-level confidence scores (`confidence_score`, `edge_diversity`, `match_density`, `primary_reason`) in `idr_out.identity_clusters_current`.
@@ -111,5 +110,5 @@ In naive graph pipelines, `resolved_id` is simply `MIN(entity_key)` of each conn
 3. **Cluster Splits**:
    - If an override (`DO_NOT_LINK` or `ISOLATE`) splits an existing cluster into two components, only one component may claim the historical `resolved_id` (preferring the component containing the anchor entity key), while the split-off component receives a fresh canonical ID.
 4. **Audit Crosswalk (`idr_out.resolved_id_crosswalk`)**:
-   - Every time an entity's `previous_resolved_id` transitions to a `current_resolved_id` (e.g., the smaller cluster in a merge adopting the larger cluster's `resolved_id`), Stage 8 writes an immutable mapping row to `idr_out.resolved_id_crosswalk(previous_resolved_id, current_resolved_id, change_type, entities_moved, run_id, updated_at)`.
+   - Every time an entity's `previous_resolved_id` transitions to a `current_resolved_id` (e.g., the smaller cluster in a merge adopting the larger cluster's `resolved_id`), Stage 6 writes an immutable mapping row to `idr_out.resolved_id_crosswalk(previous_resolved_id, current_resolved_id, change_type, entities_moved, run_id, updated_at)`.
 
