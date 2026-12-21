@@ -1,0 +1,168 @@
+# =============================================================================
+# B2B SaaS Domain Blueprint (Leads, Contacts & Organizations)
+# =============================================================================
+# Excludes personal/free email domains when grouping by `DOMAIN`, and keeps
+# individual contacts isolated from organization entities via `entity_kind`.
+
+use_default_exclusions: true
+
+sources:
+  - id: crm_contacts
+    table: raw_b2b.crm_contacts
+    entity_type: PRIMARY
+    entity_kind: person
+    entity_key: contact_id
+    watermark_column: updated_at
+    identifiers:
+      - type: EMAIL
+        expr: work_email
+      - type: PHONE
+        expr: direct_phone
+    attributes:
+      - name: full_name
+        expr: full_name
+      - name: work_email
+        expr: work_email
+      - name: title
+        expr: job_title
+      - name: updated_at
+        expr: updated_at
+
+  - id: crm_leads
+    table: raw_b2b.crm_leads
+    entity_type: PRIMARY
+    entity_kind: person
+    entity_key: lead_id
+    watermark_column: created_at
+    identifiers:
+      - type: EMAIL
+        expr: email
+      - type: PHONE
+        expr: phone
+    attributes:
+      - name: full_name
+        expr: full_name
+      - name: work_email
+        expr: email
+      - name: title
+        expr: title
+      - name: updated_at
+        expr: created_at
+
+  - id: accounts
+    table: raw_b2b.crm_accounts
+    entity_type: PRIMARY
+    entity_kind: organization        # Isolated from `person` — prevents contact/company cross-merges
+    entity_key: account_id
+    watermark_column: updated_at
+    identifiers:
+      - type: DOMAIN
+        expr: company_domain
+      - type: EIN
+        expr: tax_ein
+    attributes:
+      - name: company_name
+        expr: account_name
+      - name: segment
+        expr: segment
+      - name: updated_at
+        expr: updated_at
+
+  - id: enrichment
+    table: raw_b2b.enriched_accounts
+    entity_type: PRIMARY
+    entity_kind: organization
+    entity_key: record_id
+    watermark_column: enriched_at
+    identifiers:
+      - type: DOMAIN
+        expr: domain
+      - type: EIN
+        expr: ein
+    attributes:
+      - name: company_name
+        expr: legal_name
+      - name: segment
+        expr: employee_band
+      - name: updated_at
+        expr: enriched_at
+
+rules:
+  - id: r_work_email
+    type: EXACT
+    match_keys: [EMAIL]
+    canonicalize: EMAIL_STANDARD
+    priority: 1
+    max_group_size: 5000
+
+  - id: r_ein
+    type: EXACT
+    match_keys: [EIN]
+    canonicalize: ALPHANUMERIC_UPPER
+    priority: 1
+    max_group_size: 100
+
+  - id: r_domain
+    type: EXACT
+    match_keys: [DOMAIN]
+    canonicalize: LOWERCASE
+    priority: 2
+    max_group_size: 500
+
+  - id: r_phone
+    type: EXACT
+    match_keys: [PHONE]
+    canonicalize: PHONE_DIGITS
+    priority: 3
+    max_group_size: 50
+
+exclusions:
+  # Prevent personal email domains from ever linking unrelated organizations
+  - type: DOMAIN
+    value: "gmail.com"
+    match: EXACT
+    reason: Personal email provider
+  - type: DOMAIN
+    value: "yahoo.com"
+    match: EXACT
+    reason: Personal email provider
+  - type: DOMAIN
+    value: "outlook.com"
+    match: EXACT
+    reason: Personal email provider
+  - type: DOMAIN
+    value: "hotmail.com"
+    match: EXACT
+    reason: Personal email provider
+  - type: DOMAIN
+    value: "icloud.com"
+    match: EXACT
+    reason: Personal email provider
+
+lenses:
+  - id: strict_contact
+    include_types: [EMAIL]
+  - id: org_verified
+    include_types: [EIN, DOMAIN]
+
+survivorship:
+  - attribute: full_name
+    strategy: PRIORITY
+    source_priority: [crm_contacts, crm_leads]
+  - attribute: work_email
+    strategy: PRIORITY
+    source_priority: [crm_contacts, crm_leads]
+  - attribute: title
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: company_name
+    strategy: PRIORITY
+    source_priority: [accounts, enrichment]
+  - attribute: segment
+    strategy: PRIORITY
+    source_priority: [enrichment, accounts]
+
+golden_profile_options:
+  emit_provenance: true
+  emit_quality: true
+  lenses: [strict_contact, org_verified]

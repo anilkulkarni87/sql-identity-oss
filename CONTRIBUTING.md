@@ -7,15 +7,15 @@ Thank you for considering contributing to SQL Identity Resolution! This guide wi
 ### 1. Fork and Clone
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/sql-identity-resolution.git
-cd sql-identity-resolution
+git clone https://github.com/YOUR_USERNAME/sql-identity-oss.git
+cd sql-identity-oss
 ```
 
 ### 2. Set Up Development Environment
 
 ```bash
 # Install as editable with dev dependencies
-pip install -e ".[dev,duckdb,mcp,api]"
+pip install -e ".[all,dev]"
 
 # Install pre-commit hooks
 pre-commit install
@@ -59,11 +59,15 @@ pre-commit run --all-files
 
 - Update docs if you change behavior
 - Add docstrings to new functions
-- Update README if adding features
+- Update `README.md` if adding features
+- After editing `docs/*.md` or `docs/index.html`, regenerate `docs/llms-full.txt` and validate links:
 
 ```bash
-# Preview docs locally
+# Preview GitHub Pages site locally (http://localhost:8080)
 make docs
+
+# Regenerate llms-full.txt & run Pages integrity checks
+make docs-build
 ```
 
 ## Types of Contributions
@@ -106,18 +110,21 @@ make docs
 ## Code Structure
 
 ```
-sql-identity-resolution/
-├── idr_core/         # Core Python package (Resolution Engine)
+sql-identity-oss/
+├── idr_core/         # Core Python package (Resolution Engine & CLI)
 │   ├── adapters/     # Database adapters (DuckDB, Snowflake, BigQuery, Databricks)
+│   ├── config/       # Config parsing, validation & warehouse sync
 │   ├── stages/       # Pipeline stage classes
 │   └── runner.py     # IDRRunner orchestrator
-├── idr_api/          # FastAPI backend & Dashboard API
-├── idr_ui/           # React Frontend (Dashboard & Wizard)
-├── idr_mcp/          # Model Context Protocol (AI Agent Server)
-├── tests/            # pytest test suite
-├── tools/            # Utilities (benchmarks, deployment)
-├── docs/             # MkDocs documentation
-└── examples/         # Example templates and data
+├── idr_api/          # FastAPI backend, REST API & bundled SPA
+├── idr_ui/           # React Frontend (Identity Studio, Explorer, Semantic & Segments)
+├── idr_mcp/          # FastMCP Server (39 base agent tools)
+├── idr_context/      # Optional governed domain-context wrapper (KB + policy + 9 MCP tools)
+├── dbt_idr/          # Pure-Jinja dbt package
+├── tests/            # Domain-organized pytest test suite
+├── tools/            # CI validators, benchmarks & utilities
+├── docs/             # GitHub Pages site (index.html + Markdown guides)
+└── examples/         # Industry YAML blueprints, benchmarks & sample contexts
 ```
 
 ## Platform-Specific Guidelines
@@ -139,8 +146,8 @@ When changing the matching/clustering algorithm:
 
 ## Questions?
 
-- Open a [GitHub Issue](https://github.com/anilkulkarni87/sql-identity-resolution/issues)
-- Check existing [documentation](https://anilkulkarni87.github.io/sql-identity-resolution/)
+- Open a [GitHub Issue](https://github.com/anilkulkarni87/sql-identity-oss/issues)
+- Check existing [documentation](https://anilkulkarni87.github.io/sql-identity-oss/)
 
 ## License
 

@@ -4,18 +4,17 @@ title: Configuration, Canonicalizers & Governance
 
 # Configuration, Canonicalizers & Enterprise Governance
 
-`sql-identity-resolution` is configured declaratively via YAML (`idr config apply` / `idr apply-config`) or interactively through the Web UI **Identity Studio**. All active configuration state lives in `idr_meta.*` tables inside your warehouse, with versioned snapshots archived in `idr_out.config_snapshot`.
+`sql-identity-resolution` is configured declaratively via YAML (`idr config apply`) or interactively through the Web UI **Identity Studio**. All active configuration state lives in `idr_meta.*` tables inside your warehouse, with versioned snapshots archived in `idr_out.config_snapshot`.
 
 ---
 
 ## 1. Complete YAML Manifest Reference
 
-!!! warning "Prerequisite: Unique, Non-Null `entity_key` per Row"
-    Every registered source table **must** expose a unique, non-null `entity_key` expression per row. Graph node identity (`<table_id>:<entity_key>`), incremental watermarks (`INCR`), persistent `resolved_id` tracking, and warehouse `MERGE` operations (`identity_identifiers_current`, `identity_edges_current`) all assume one unique key per source row.
-
-    - **No single primary key column?** Pass a deterministic SQL expression, e.g. `entity_key: "CONCAT(tenant_id, '_', row_id)"` or `SHA2(CONCAT_WS('|', col_a, col_b), 256)`.
-    - **Event / transaction logs** (e.g. `orders`, `web_events` where `customer_id` repeats): Use the row's own unique key (`order_id`, `event_id`) as `entity_key` and map `customer_id` under `identifiers:`.
-    - **Tables with duplicate keys** (e.g. raw CDC staging tables): Enable `deduplicate: true` with optional `dedup_order_by` on the source entry, or point `table:` at a deduplicated view (`QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at DESC) = 1`).
+> **Warning — Prerequisite: Unique, Non-Null `entity_key` per Row:** Every registered source table **must** expose a unique, non-null `entity_key` expression per row. Graph node identity (`<table_id>:<entity_key>`), incremental watermarks (`INCR`), persistent `resolved_id` tracking, and warehouse `MERGE` operations (`identity_identifiers_current`, `identity_edges_current`) all assume one unique key per source row.
+>
+> - **No single primary key column?** Pass a deterministic SQL expression, e.g. `entity_key: "CONCAT(tenant_id, '_', row_id)"` or `SHA2(CONCAT_WS('|', col_a, col_b), 256)`.
+> - **Event / transaction logs** (e.g. `orders`, `web_events` where `customer_id` repeats): Use the row's own unique key (`order_id`, `event_id`) as `entity_key` and map `customer_id` under `identifiers:`.
+> - **Tables with duplicate keys** (e.g. raw CDC staging tables): Enable `deduplicate: true` with optional `dedup_order_by` on the source entry, or point `table:` at a deduplicated view (`QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at DESC) = 1`).
 
 ```yaml
 # Enable built-in poison-pill identifier exclusions (noreply@, test@, 0000000000, etc.)
@@ -179,7 +178,7 @@ Bad placeholder identifiers (`null`, `unknown`, `redacted`, `0000000000`, `norep
        ('PHONE', '8005551212', 'EXACT', 'Corporate call center main line'),
        ('ANY', 'POS_GUEST_%', 'LIKE', 'Anonymous store register tokens');
      ```
-   - `idr config apply` / `idr apply-config` preserves manually inserted warehouse rows unless `--reset` is explicitly passed.
+   - `idr config apply` preserves manually inserted warehouse rows unless `--reset` is explicitly passed.
 
 ### Configuration Version History, Ephemeral Dry Run & Rollback
 
@@ -262,7 +261,7 @@ Most identity engines force an entire organization into a single definition of i
 
 Historically, teams worked around this by duplicating ETL pipelines across multiple projects—multiplying warehouse compute costs $N\times$ and causing cluster IDs to drift out of sync.
 
-**Multi-Lens Identity Views** solve this in a **single warehouse pass**: Stages 1–5 (extraction, canonicalization, exclusions, and superset edge building into `idr_work.edges_new`) execute **once**, and **Stage 8** projects each lens's policy independently over that superset edge graph—giving every team its own isolated membership, stabilized `resolved_id`s, lens-scoped Golden Profiles (`idr_out.golden_profiles_<lens>`), Semantic Views, and Governed Segments.
+**Multi-Lens Identity Views** solve this in a **single warehouse pass**: Stages 1–4 (extraction, canonicalization, exclusions, and superset edge building into `idr_work.edges_new`) execute **once**, and the post-graph **Multi-Lens** sub-stage projects each lens's policy independently over that superset edge graph—giving every team its own isolated membership, stabilized `resolved_id`s, lens-scoped Golden Profiles (`idr_out.golden_profiles_<lens>`), Semantic Views, and Governed Segments.
 
 | Domain | High-Precision Lens | Broader Grouping Lens |
 | :--- | :--- | :--- |
@@ -332,7 +331,7 @@ idr segments create strict_high_tier -p duckdb --db warehouse.duckdb --lens stri
 
 In the Web UI:
 - **Identity Studio → 2. Matching Rules**: Configure lenses using the **Include types**, **Exclude types**, and **Source filter** dropdowns.
-- **Identity Studio → 4. Run & Verify**: Optionally select a single **Target Lens**, and monitor Stage 8 (**Multi-Lens Views**) runtime and row counts.
+- **Identity Studio → 4. Run & Verify**: Optionally select a single **Target Lens**, and monitor **Multi-Lens Views** runtime and row counts.
 - **Explorer (`/explorer`)**: Switch between **Primary Graph** and any lens using the **Lens** dropdown, or click **Compare Lenses** (`diff_lenses_summary` in MCP) to audit cross-lens merge differences.
 - **Semantic & Segments (`/semantic`)**: Switch the top-right **Lens selector** to inspect catalog stats, export semantic YAML, or materialize governed segments per lens.
 

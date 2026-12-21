@@ -260,7 +260,7 @@ class IDRDoctor:
                         name="Registered Source Tables",
                         status=CheckStatus.WARN,
                         message="0 active source tables registered in idr_meta.source_table",
-                        remediation="Run 'idr bootstrap --auto' or 'idr apply-config' to configure data sources.",
+                        remediation="Run 'idr bootstrap --auto' or 'idr config apply' to configure data sources.",
                     )
                 )
             else:

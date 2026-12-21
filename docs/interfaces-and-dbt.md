@@ -17,10 +17,10 @@ title: Interfaces, Web UI, MCP & dbt
 | `idr doctor` | Run production readiness diagnostics (connectivity, permissions, schemas, watermarks, guardrails). | `idr doctor --platform bigquery --project my-project` |
 | `idr evaluate` | Compute Pairwise Precision/Recall/F1 against ground truth or build stratified audit samples (`idr_out.evaluation_sample`). | `idr evaluate --platform bigquery --project my-project` |
 | `idr init` | Initialize `idr_meta`, `idr_work`, and `idr_out` schemas and tables (`--reset` recreates them). | `idr init --platform duckdb --db demo.duckdb` |
-| `idr config apply` (alias `idr apply-config`) | Compile and load a declarative YAML manifest into `idr_meta.*` and archive a snapshot in `idr_out.config_snapshot`. | `idr config apply --db demo.duckdb --file config.yaml` |
+| `idr config apply` | Compile and load a declarative YAML manifest into `idr_meta.*` and archive a snapshot in `idr_out.config_snapshot`. | `idr config apply --db demo.duckdb --file config.yaml` |
 | `idr config history` | List saved configuration snapshots (`config_hash`, timestamp, source/rule/survivorship counts). | `idr config history --db demo.duckdb` |
 | `idr config rollback` | Restore `idr_meta.*` to the previous saved snapshot (or a specific `--hash` prefix). | `idr config rollback --db demo.duckdb [--hash a1b2c3d4]` |
-| `idr run` | Execute the 8-stage resolution pipeline (`--mode FULL\|INCR`, `--dry-run`, `--critique`, `--config <yaml>`, `--emit-profile-provenance`, `--emit-profile-quality`, `--activation-delta`, `--strict`). | `idr run --db demo.duckdb --mode FULL --emit-profile-provenance --emit-profile-quality --json` |
+| `idr run` | Execute the 6-stage resolution pipeline (+ multi-lens & activation delta) (`--mode FULL\|INCR`, `--dry-run`, `--critique`, `--config <yaml>`, `--emit-profile-provenance`, `--emit-profile-quality`, `--activation-delta`, `--strict`). | `idr run --db demo.duckdb --mode FULL --emit-profile-provenance --emit-profile-quality --json` |
 | `idr discover` / `clusters` / `profiles` | Autonomous `--json` warehouse discovery, cluster inspection, and Golden Layer v2 provenance/quality queries. | `idr profiles quality --db demo.duckdb --conflicts-only --json` |
 | `idr semantic inspect\|export\|publish` | Build Zero-PII `SemanticCatalog`, export Snowflake/Databricks/dbt specs, and push warehouse `COMMENT`/`SET OPTIONS` DDL. | `idr semantic export --db demo.duckdb --format snowflake -o view.yaml --json` |
 | `idr segments suggest\|create\|preview\|materialize` | Propose domain segments via Zero-PII AI, validate read-only predicates, preview quality-gate counts, and materialize `idr_out.segment_<id>`. | `idr segments materialize high_value_clean --db demo.duckdb --json` |
@@ -32,8 +32,8 @@ title: Interfaces, Web UI, MCP & dbt
 | `idr ui` / `idr serve` | Launch the FastAPI backend and bundled React Web UI (`http://127.0.0.1:8000`). | `idr ui --db demo.duckdb --port 8000` |
 | `idr mcp` | Launch the FastMCP server for Claude Desktop, Cursor, and AI coding agents. | `idr mcp --db demo.duckdb` |
 | `idr dbt export` | Export YAML config or live warehouse `idr_meta.*` tables into the 7 `dbt_idr` seed CSVs. | `idr dbt export --file config.yaml --output-dir dbt_idr/seeds` |
-| `idr status` | Print recent pipeline runs and summary statistics from `idr_out.run_history`. | `idr status --db demo.duckdb` |
-| `idr inspect` | Inspect an entity key or cluster (`resolved_id`), its members, edges, and golden profile. | `idr inspect --db demo.duckdb --cluster crm:1` |
+| `idr runs list` / `idr runs get <run_id>` | Print recent pipeline runs, stage metrics, and activation delta from `idr_out.run_history`. | `idr runs list --db demo.duckdb --json` |
+| `idr clusters get <resolved_id>` | Inspect a resolved cluster (`resolved_id`), its members, edges, and confidence metrics. | `idr clusters get crm:1 --db demo.duckdb --json` |
 
 ---
 
@@ -107,15 +107,16 @@ For the complete proposal, privacy, policy, preview and comparison workflow, see
 | `GET /api/setup/config` | Reconstruct the active declarative configuration from `idr_meta.*` (`sql_to_config`) or latest snapshot. |
 | `GET /api/setup/config/history` | List versioned configuration snapshots from `idr_out.config_snapshot` for draft loading or rollback. |
 | `POST /api/setup/config/save` | Validate and apply configuration (`config_to_sql`) to `idr_meta.*` and archive a snapshot. |
-| `POST /api/setup/run` | Execute the 8-stage `IDRRunner` in a background worker thread and return `RunSummary` (accepts optional `config` payload with `dry_run: true` for ephemeral non-saving evaluation). |
+| `POST /api/setup/run` | Execute the resolution pipeline (`IDRRunner`) in a background worker thread and return `RunSummary` (accepts optional `config` payload with `dry_run: true` for ephemeral non-saving evaluation). |
 | `GET /api/setup/run/progress` | Poll non-blocking in-memory stage progress (`stage_index`, `stage`, `iteration`, `changes`, `elapsed_seconds`). |
 | `POST /api/ai/suggest-config/stream` | Stream live 5-step SSE progress events (`profiling`, `discovery`, `pass_a`, `pass_b`, `validation`) followed by the validated zero-PII AI configuration plan. |
 | `POST /api/ai/critique-dry-run` | Analyze zero-PII Dry Run graph telemetry (`lp_labels`, `edges_new`, `skipped_identifier_groups`) and return a Graph Health Scorecard with one-click draft refinement patches. |
-| `GET /api/clusters/{id}` | Retrieve cluster members, connecting edges, confidence breakdown, and Golden Profile. |
-| `GET /api/explorer/overrides` | List active manual stewardship overrides from `idr_meta.identity_override`. |
-| `POST /api/explorer/overrides` | Create a `FORCE_LINK`, `DO_NOT_LINK`, or `ISOLATE` override. |
-| `DELETE /api/explorer/overrides/{id}` | Deactivate a manual stewardship override. |
-| `POST /api/explorer/forget` | Execute GDPR/CCPA erasure via `PrivacyManager` and return the audit receipt. |
+| `GET /api/clusters` | List resolved clusters with pagination, minimum size, and confidence filters. |
+| `GET /api/entities/search` | Search entities by identifier value or entity key across resolved clusters. |
+| `GET /api/clusters/{resolved_id}` | Retrieve cluster members, connecting edges, confidence breakdown, and Golden Profile. |
+| `POST /api/overrides` | Create a `FORCE_LINK`, `DO_NOT_LINK`, or `ISOLATE` manual stewardship override. |
+| `POST /api/exclusions` | Add a poison-pill identifier exclusion pattern to `idr_meta.identifier_exclusion`. |
+| `POST /api/privacy/forget` | Execute GDPR/CCPA erasure via `PrivacyManager` and return the audit receipt. |
 | `GET /api/semantic/catalog` | Return domain-neutral, Zero-PII `SemanticCatalog` over Golden Layer v2. |
 | `GET /api/semantic/export` | Export Snowflake Semantic View YAML, Databricks Metric View YAML, dbt YAML, or JSON manifest. |
 | `POST /api/semantic/publish` | Dry-run or apply warehouse `COMMENT` / `SET OPTIONS` DDL (`require_write_access`). |
@@ -130,106 +131,105 @@ Expose your identity graph and configuration tools to **Antigravity**, **Codex**
 
 ### Client Configuration Guides
 
-=== "Antigravity"
+#### Antigravity
 
-    Configure stdio transport in `.agents/mcp_config.json` (workspace) or `~/.gemini/config/mcp_config.json` (global):
+Configure stdio transport in `.agents/mcp_config.json` (workspace) or `~/.gemini/config/mcp_config.json` (global):
 
-    ```json
-    {
-      "mcpServers": {
-        "idr-graph": {
-          "command": "idr",
-          "args": ["mcp"],
-          "env": {
-            "IDR_PLATFORM": "bigquery",
-            "IDR_PROJECT": "your-gcp-project",
-            "IDR_PII_ACCESS": "masked"
-          }
+```json
+{
+  "mcpServers": {
+    "idr-graph": {
+      "command": "idr",
+      "args": ["mcp"],
+      "env": {
+        "IDR_PLATFORM": "bigquery",
+        "IDR_PROJECT": "your-gcp-project",
+        "IDR_PII_ACCESS": "masked"
+      }
+    }
+  }
+}
+```
+
+#### OpenAI Codex
+
+Add to `~/.codex/config.json` or `~/.codex/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "idr-graph": {
+      "command": "idr",
+      "args": ["mcp"],
+      "env": {
+        "IDR_PLATFORM": "duckdb",
+        "IDR_DATABASE": "/absolute/path/to/demo.duckdb"
+      }
+    }
+  }
+}
+```
+
+#### Cursor
+
+Add to `.cursor/mcp.json` in your project root:
+
+```json
+{
+  "mcpServers": {
+    "idr-graph": {
+      "command": "idr",
+      "args": ["mcp"],
+      "env": {
+        "IDR_PLATFORM": "duckdb",
+        "IDR_DATABASE": "/absolute/path/to/demo.duckdb"
+      }
+    }
+  }
+}
+```
+
+#### Claude Desktop
+
+Add to `~/.config/claude/claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "idr-graph": {
+      "command": "idr",
+      "args": ["mcp"],
+      "env": {
+        "IDR_PLATFORM": "duckdb",
+        "IDR_DATABASE": "/absolute/path/to/demo.duckdb"
+      }
+    }
+  }
+}
+```
+
+#### VS Code (Copilot)
+
+Add to `.vscode/settings.json`:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "idr-graph": {
+        "command": "idr",
+        "args": ["mcp"],
+        "env": {
+          "IDR_PLATFORM": "duckdb",
+          "IDR_DATABASE": "/absolute/path/to/demo.duckdb"
         }
       }
     }
-    ```
+  }
+}
+```
 
-=== "OpenAI Codex"
-
-    Add to `~/.codex/config.json` or `~/.codex/mcp.json`:
-
-    ```json
-    {
-      "mcpServers": {
-        "idr-graph": {
-          "command": "idr",
-          "args": ["mcp"],
-          "env": {
-            "IDR_PLATFORM": "duckdb",
-            "IDR_DATABASE": "/absolute/path/to/demo.duckdb"
-          }
-        }
-      }
-    }
-    ```
-
-=== "Cursor"
-
-    Add to `.cursor/mcp.json` in your project root:
-
-    ```json
-    {
-      "mcpServers": {
-        "idr-graph": {
-          "command": "idr",
-          "args": ["mcp"],
-          "env": {
-            "IDR_PLATFORM": "duckdb",
-            "IDR_DATABASE": "/absolute/path/to/demo.duckdb"
-          }
-        }
-      }
-    }
-    ```
-
-=== "Claude Desktop"
-
-    Add to `~/.config/claude/claude_desktop_config.json`:
-
-    ```json
-    {
-      "mcpServers": {
-        "idr-graph": {
-          "command": "idr",
-          "args": ["mcp"],
-          "env": {
-            "IDR_PLATFORM": "duckdb",
-            "IDR_DATABASE": "/absolute/path/to/demo.duckdb"
-          }
-        }
-      }
-    }
-    ```
-
-=== "VS Code (Copilot)"
-
-    Add to `.vscode/settings.json`:
-
-    ```json
-    {
-      "mcp": {
-        "servers": {
-          "idr-graph": {
-            "command": "idr",
-            "args": ["mcp"],
-            "env": {
-              "IDR_PLATFORM": "duckdb",
-              "IDR_DATABASE": "/absolute/path/to/demo.duckdb"
-            }
-          }
-        }
-      }
-    }
-    ```
-
-!!! tip "Virtual Environments"
-    If `idr` is installed inside a virtual environment (e.g. `.venv`), set `"command"` to `/path/to/venv/bin/python` and `"args"` to `["-m", "idr_mcp.server"]`.
+> **Tip — Virtual Environments:** If `idr` is installed inside a virtual environment (e.g. `.venv`), set `"command"` to `/path/to/venv/bin/python` and `"args"` to `["-m", "idr_mcp.server"]`.
 
 ### Remote MCP Transport (`streamable-http`) & Agent Self-Discovery
 - **Remote HTTP Endpoint (Disabled by Default)**: FastAPI mounts FastMCP at `POST /mcp` (`streamable-http`) **only** when you explicitly set `IDR_ENABLE_REMOTE_MCP=true`. When enabled, `/mcp` runs behind `MCPAuthMiddleware` (requiring OIDC Bearer authentication) and enforces **strict per-user adapter scoping**—there is no shared global adapter fallback across users.

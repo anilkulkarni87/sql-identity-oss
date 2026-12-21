@@ -1,5 +1,7 @@
 # Engine safeguards
 
+> **When to read this:** You don't need this page to run your first POC ([Try on Your Own Data](try-on-your-own-data.md)). Read it when promoting pipelines to scheduled production runs or debugging `GRAPH_NOT_CONVERGED`, `FULL_REBUILD_REQUIRED`, or multi-column `row_group` survivorship behavior.
+
 These checks apply to engine runs, including runs initiated through the UI, CLI,
 and isolated AI previews. They do not enable identifiers or change matching rules.
 

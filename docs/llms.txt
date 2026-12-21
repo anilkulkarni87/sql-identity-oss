@@ -5,6 +5,7 @@
 
 ## Docs Index
 - Home & Interactive Explorer: https://anilkulkarni87.github.io/sql-identity-oss/
+- Try on Your Own Data (Local CSV/Parquet & Isolated Warehouse POC): https://anilkulkarni87.github.io/sql-identity-oss/#docs/try-on-your-own-data.md
 - Quickstart: https://anilkulkarni87.github.io/sql-identity-oss/#docs/getting-started.md
 - End-to-End Walkthrough: https://anilkulkarni87.github.io/sql-identity-oss/#docs/end-to-end-walkthrough.md
 - Full Documentation Bundle (`llms-full.txt`): https://anilkulkarni87.github.io/sql-identity-oss/llms-full.txt

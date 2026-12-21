@@ -1,0 +1,145 @@
+# =============================================================================
+# Healthcare Domain Blueprint (Patient & Provider Matching)
+# =============================================================================
+# Demonstrates facility-scoped MRNs (`issuer`) and strict `entity_kind`
+# isolation so patient records never cross-merge with provider records.
+
+use_default_exclusions: true
+
+sources:
+  - id: ehr_facility_a
+    table: raw_health.patients_facility_a
+    entity_type: PRIMARY
+    entity_kind: patient
+    entity_key: patient_id
+    watermark_column: updated_at
+    identifiers:
+      - type: MRN
+        expr: mrn
+        issuer: facility_id          # Scopes MRN so Facility A #1042 != Facility B #1042
+      - type: EMAIL
+        expr: email
+      - type: PHONE
+        expr: phone
+    attributes:
+      - name: first_name
+        expr: first_name
+      - name: last_name
+        expr: last_name
+      - name: dob
+        expr: birth_date
+      - name: risk_tier
+        expr: risk_tier
+      - name: updated_at
+        expr: updated_at
+
+  - id: ehr_facility_b
+    table: raw_health.patients_facility_b
+    entity_type: PRIMARY
+    entity_kind: patient
+    entity_key: patient_id
+    watermark_column: updated_at
+    identifiers:
+      - type: MRN
+        expr: medical_record_number
+        issuer: facility_id
+      - type: EMAIL
+        expr: contact_email
+      - type: PHONE
+        expr: contact_phone
+    attributes:
+      - name: first_name
+        expr: given_name
+      - name: last_name
+        expr: family_name
+      - name: dob
+        expr: birth_date
+      - name: risk_tier
+        expr: risk_tier
+      - name: updated_at
+        expr: updated_at
+
+  - id: providers
+    table: raw_health.providers
+    entity_type: PRIMARY
+    entity_kind: provider            # Isolated from `patient` — never cross-merges
+    entity_key: provider_id
+    watermark_column: updated_at
+    identifiers:
+      - type: NPI
+        expr: npi
+      - type: EMAIL
+        expr: work_email
+    attributes:
+      - name: specialty
+        expr: specialty
+      - name: updated_at
+        expr: updated_at
+
+rules:
+  - id: r_mrn
+    type: EXACT
+    match_keys: [MRN]
+    canonicalize: ALPHANUMERIC_UPPER
+    priority: 1
+    max_group_size: 20
+
+  - id: r_npi
+    type: EXACT
+    match_keys: [NPI]
+    canonicalize: ALPHANUMERIC_UPPER
+    priority: 1
+    max_group_size: 10
+
+  - id: r_email
+    type: EXACT
+    match_keys: [EMAIL]
+    canonicalize: EMAIL_STANDARD
+    priority: 2
+    max_group_size: 500
+
+  - id: r_phone
+    type: EXACT
+    match_keys: [PHONE]
+    canonicalize: PHONE_US_10
+    priority: 3
+    max_group_size: 15
+
+exclusions:
+  - type: EMAIL
+    value: "%@hospital.internal"
+    match: LIKE
+    reason: Internal staff/shared inbox
+  - type: MRN
+    value: "UNKNOWN%"
+    match: LIKE
+    reason: Unidentified trauma/temp MRN
+
+lenses:
+  - id: clinical_strict
+    include_types: [MRN, NPI]
+  - id: care_outreach
+    include_types: [MRN, EMAIL, PHONE]
+    max_group_size: 15
+
+survivorship:
+  - attribute: first_name
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: last_name
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: dob
+    strategy: PRIORITY
+    source_priority: [ehr_facility_a, ehr_facility_b]
+  - attribute: risk_tier
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: specialty
+    strategy: RECENCY
+    recency_field: updated_at
+
+golden_profile_options:
+  emit_provenance: true
+  emit_quality: true
+  lenses: [clinical_strict, care_outreach]

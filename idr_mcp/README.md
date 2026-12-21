@@ -1,6 +1,6 @@
 # IDR MCP Server
 
-An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that provides read-only access to the IDR identity graph. This allows AI agents (like Claude or Cursor) to search for identities, retrieve clusters, and query golden profiles directly from your SQL warehouse.
+An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that gives AI agents (Claude Desktop, Cursor, Antigravity, Codex, VS Code Copilot) governed access to the IDR identity graph—read-only graph/semantic queries plus two-step guarded stewardship, segment materialization, and GDPR/CCPA erasure tools (`dry_run=True` + confirmation tokens).
 
 ## Features
 
@@ -20,8 +20,8 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that p
 ## Quick Start
 
 ```bash
-# Install with MCP support
-pip install 'sql-identity-resolution[mcp,duckdb]'
+# Install v0.9.0 wheel from GitHub Releases with MCP + DuckDB support
+pip install "sql-identity-resolution[mcp,duckdb] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
 
 # Set environment variables
 export IDR_PLATFORM=duckdb

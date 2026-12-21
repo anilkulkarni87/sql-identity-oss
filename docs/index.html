@@ -15,7 +15,7 @@
   <meta name="twitter:description" content="Deterministic + external-edge entity resolution, Golden Layer v2, idr_context KB/policy wrapper, and 48 MCP agent tools across 4 SQL engines." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
@@ -27,7 +27,7 @@
       theme: {
         extend: {
           fontFamily: {
-            sans: ['Inter', 'system-ui', 'sans-serif'],
+            sans: ['IBM Plex Sans', 'system-ui', 'sans-serif'],
             mono: ['JetBrains Mono', 'monospace'],
           },
           colors: {
@@ -65,13 +65,18 @@
     body {
       background-color: var(--bg-primary);
       color: var(--text-primary);
-      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+      font-size: 16px;
     }
 
     h1, h2, h3, h4 {
       letter-spacing: -0.02em;
       color: var(--text-primary);
     }
+
+    h1 { font-size: 2.5rem; font-weight: 700; line-height: 1.08; }
+    h2 { font-size: 1.75rem; font-weight: 700; line-height: 1.2; }
+    h3 { font-size: 1.125rem; font-weight: 600; line-height: 1.35; }
 
     .nav-glass {
       background: rgba(255, 255, 255, 0.85);
@@ -145,7 +150,7 @@
     }
 
     /* Light-mode Schema Type Pills */
-    .pill-string { background: #F3E8FF; color: #7E22CE; border: 1px solid #E9D5FF; }
+    .pill-string { background: #F1F5F9; color: #334155; border: 1px solid #CBD5E1; }
     .pill-ts     { background: #E0F2FE; color: #0369A1; border: 1px solid #BAE6FD; }
     .pill-int    { background: #DBEAFE; color: #1D4ED8; border: 1px solid #BFDBFE; }
     .pill-float  { background: #FEF3C7; color: #B45309; border: 1px solid #FDE68A; }
@@ -239,10 +244,10 @@
 
           <div class="flex flex-wrap gap-3">
             <a href="#quickstart" class="rounded-lg bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 transition">
-              Get Started in 60s →
+              Try on Your Own Data →
             </a>
-            <a href="#schema" class="rounded-lg border border-[#E2E8F0] bg-white px-5 py-2.5 text-sm font-semibold text-[#0F172A] shadow-sm hover:bg-[#F8FAFC] transition">
-              Explore System Schema
+            <a href="#docs/try-on-your-own-data.md" class="rounded-lg border border-[#E2E8F0] bg-white px-5 py-2.5 text-sm font-semibold text-[#0F172A] shadow-sm hover:bg-[#F8FAFC] transition">
+              Browse Guides
             </a>
           </div>
 
@@ -255,12 +260,12 @@
                 <span class="h-2.5 w-2.5 rounded-full bg-emerald-400/80"></span>
               </div>
               <div id="hero-term-tabs" class="flex flex-wrap gap-1 text-[11px] font-mono">
-                <button data-tab="quickstart" class="term-tab px-2.5 py-1 rounded-md bg-[#2563EB] text-white font-medium">Quickstart</button>
-                <button data-tab="snowflake" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">Snowflake</button>
-                <button data-tab="databricks" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">Databricks</button>
-                <button data-tab="bigquery" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">BigQuery</button>
-                <button data-tab="semantic" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">Semantic</button>
-                <button data-tab="mcp" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">/mcp</button>
+                <button data-tab="csv" class="term-tab px-2.5 py-1 rounded-md bg-[#2563EB] text-white font-medium">Your CSVs (Local)</button>
+                <button data-tab="snowflake" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">Snowflake POC</button>
+                <button data-tab="bigquery" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">BigQuery POC</button>
+                <button data-tab="databricks" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">Databricks POC</button>
+                <button data-tab="demo" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">30s Demo</button>
+                <button data-tab="mcp" class="term-tab px-2.5 py-1 rounded-md text-slate-400 hover:text-white">Semantic &amp; MCP</button>
               </div>
               <button onclick="copyCode('hero-term-code', this)" class="copy-btn rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-mono text-slate-300 hover:text-white hover:border-slate-600">Copy</button>
             </div>
@@ -279,22 +284,22 @@
               <span class="rounded-full bg-[#F1F5F9] border border-[#E2E8F0] px-2.5 py-1 text-[11px] font-mono text-[#475569]">100% SQL</span>
             </div>
 
-            <!-- Before Block -->
-            <div class="surface-card rounded-xl p-4">
-              <div class="flex items-center justify-between mb-2.5">
+            <!-- Before Block (flat tonal surface + dividers, zero nested cards) -->
+            <div class="rounded-xl bg-[#F8FAFC] p-4 space-y-2.5">
+              <div class="flex items-center justify-between">
                 <span class="text-[11px] font-mono font-semibold uppercase tracking-wider text-rose-600">Before · Fragmented Warehouse Tables</span>
                 <span class="text-[11px] font-mono text-[#475569]">3 source rows</span>
               </div>
-              <div class="space-y-2 font-mono text-xs text-[#0F172A]">
-                <div class="rounded-lg bg-white p-2.5 border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
+              <div class="divide-y divide-[#E2E8F0] font-mono text-xs text-[#0F172A]">
+                <div class="py-2 flex flex-wrap items-center justify-between gap-2">
                   <span><span class="text-[#2563EB] font-semibold">CUSTOMERS</span> · cust_101</span>
                   <span class="text-[#475569]">alice+vip@gmail.com</span>
                 </div>
-                <div class="rounded-lg bg-white p-2.5 border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
+                <div class="py-2 flex flex-wrap items-center justify-between gap-2">
                   <span><span class="text-[#2563EB] font-semibold">ORDERS_ONLINE</span> · ord_502</span>
                   <span class="text-[#475569]">alice@gmail.com · +1-415-555-0199</span>
                 </div>
-                <div class="rounded-lg bg-white p-2.5 border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
+                <div class="py-2 flex flex-wrap items-center justify-between gap-2">
                   <span><span class="text-[#2563EB] font-semibold">INSTORE_ACCOUNTS</span> · pos_980</span>
                   <span class="text-[#475569]">(415) 555-0199</span>
                 </div>
@@ -304,27 +309,27 @@
             <!-- Directional Connector -->
             <div class="flex items-center justify-center gap-3 py-0.5">
               <div class="h-px flex-1 bg-[#E2E8F0]"></div>
-              <div class="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1 text-[11px] font-mono text-[#475569]">
+              <div class="inline-flex items-center gap-1.5 px-2 text-[11px] font-mono text-[#475569]">
                 <span class="text-[#2563EB] font-bold">↓</span> EMAIL_STANDARD + PHONE_US_10 + LP
               </div>
               <div class="h-px flex-1 bg-[#E2E8F0]"></div>
             </div>
 
-            <!-- After Block -->
-            <div class="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+            <!-- After Block (flat tonal surface, single dark code block) -->
+            <div class="rounded-xl bg-emerald-50/50 p-4 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-[11px] font-mono font-semibold uppercase tracking-wider text-[#059669]">After · Unified Golden Profile + Persistent ID</span>
-                <span class="rounded-full bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-mono font-semibold text-[#059669]">confidence: 0.97</span>
+                <span class="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-mono font-semibold text-[#059669]">confidence: 0.97</span>
               </div>
               <div class="rounded-lg bg-[#0F172A] p-4 font-mono text-xs text-slate-200 space-y-1.5">
                 <div><span class="text-slate-400">resolved_id:</span> <span class="text-[#34D399] font-bold">"res_8f3a1c"</span> <span class="text-slate-400">(stabilized across runs)</span></div>
                 <div><span class="text-slate-400">linked_keys:</span> <span class="text-sky-300">["cust_101", "ord_502", "pos_980"]</span></div>
                 <div><span class="text-slate-400">crosswalk:</span>   <span class="text-blue-300">"audited"</span> · <span class="text-slate-400">rtbf:</span> <span class="text-amber-300">"sha256-suppressed"</span></div>
               </div>
-              <div class="flex flex-wrap gap-2 pt-0.5 text-[11px] font-mono">
-                <span class="rounded-md bg-white border border-[#E2E8F0] px-2 py-0.5 text-[#059669] font-semibold">resolved_id: res_8f3a1c</span>
-                <span class="rounded-md bg-white border border-[#E2E8F0] px-2 py-0.5 text-[#475569]">crosswalk: audited</span>
-                <span class="rounded-md bg-white border border-[#E2E8F0] px-2 py-0.5 text-[#475569]">rtbf: sha256-suppressed</span>
+              <div class="flex flex-wrap gap-x-4 gap-y-1 pt-0.5 text-[11px] font-mono text-[#475569]">
+                <span class="text-[#059669] font-semibold">resolved_id: res_8f3a1c</span>
+                <span>crosswalk: audited</span>
+                <span>rtbf: sha256-suppressed</span>
               </div>
             </div>
           </div>
@@ -498,7 +503,7 @@
       <div class="mt-8 grid gap-4 md:grid-cols-2">
         <div class="surface-card rounded-2xl p-6 flex flex-col justify-between gap-4">
           <div class="space-y-2">
-            <div class="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-mono font-semibold text-[#2563EB]">New on main · idr_context</div>
+            <div class="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-mono font-semibold text-[#2563EB]">v0.9.0 · idr_context</div>
             <h3 class="text-lg font-bold text-[#0F172A]">Governed Domain Context (9 MCP Tools)</h3>
             <p class="text-xs text-[#475569] leading-relaxed">
               Attach team playbooks, glossaries, and SOPs (SQLite FTS5 with live incremental SHA-256 sync) alongside deterministic <code class="font-mono text-[11px] text-[#0F172A]">policy.yaml</code> guardrails—PII auto-shielding, <code class="font-mono text-[11px] text-[#0F172A]">k</code>-anonymity suppression, and 2-step confirmation tokens. Works with Claude Desktop, Cursor, Open WebUI + Ollama, and LangGraph.
@@ -522,8 +527,8 @@
     <!-- 4. Interactive Scale & Warehouse Estimator -->
     <section id="estimator" class="py-14 border-t border-[#E2E8F0]">
       <div class="mb-6">
-        <h2 class="text-2xl sm:text-3xl font-bold text-[#0F172A]">Interactive Scale & CLI Estimator</h2>
-        <p class="text-sm text-[#475569] mt-1.5">Slide entity volume and pick your target warehouse to estimate runtime, graph scale, and generate a ready-to-run command.</p>
+        <h2 class="text-2xl sm:text-3xl font-bold text-[#0F172A]">Interactive POC Command Generator &amp; Scale Estimator</h2>
+        <p class="text-sm text-[#475569] mt-1.5">Pick your warehouse, enter your schema name, and generate a safe, isolated dry-run command targeting your own tables.</p>
       </div>
       <div class="surface-card rounded-2xl p-6 grid gap-8 lg:grid-cols-12">
         <div class="lg:col-span-6 space-y-5">
@@ -549,16 +554,28 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-3 gap-3 pt-1">
-            <div class="white-card rounded-xl p-3.5">
+          <div class="grid sm:grid-cols-2 gap-3 items-center">
+            <div>
+              <label for="est-schema" class="block text-[11px] font-mono font-medium text-[#475569] mb-1">Your Schema / Dataset (optional)</label>
+              <input id="est-schema" type="text" placeholder="e.g. raw_crm"
+                     class="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-mono text-[#0F172A] placeholder-slate-400 shadow-sm focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/20" />
+            </div>
+            <label class="inline-flex items-center gap-2 pt-4 text-xs text-[#0F172A] cursor-pointer select-none">
+              <input id="est-poc" type="checkbox" checked class="h-4 w-4 rounded border-[#CBD5E1] text-[#2563EB] focus:ring-[#2563EB]" />
+              <span class="font-medium">Safe POC Mode <span class="font-mono text-[11px] text-[#475569]">(idr_poc_ + --dry-run)</span></span>
+            </label>
+          </div>
+
+          <div class="grid grid-cols-3 divide-x divide-[#E2E8F0] border-t border-[#E2E8F0] pt-4">
+            <div class="pr-3">
               <div id="est-time" class="font-mono text-lg font-bold text-[#2563EB]">~170s</div>
               <div class="text-[11px] font-medium text-[#475569] mt-0.5">Est. Runtime</div>
             </div>
-            <div class="white-card rounded-xl p-3.5">
+            <div class="px-3">
               <div id="est-edges" class="font-mono text-lg font-bold text-[#0F172A]">~5.38M</div>
               <div class="text-[11px] font-medium text-[#475569] mt-0.5">Star Edges</div>
             </div>
-            <div class="white-card rounded-xl p-3.5">
+            <div class="pl-3">
               <div id="est-clusters" class="font-mono text-lg font-bold text-[#059669]">~1.54M</div>
               <div class="text-[11px] font-medium text-[#475569] mt-0.5">Clusters</div>
             </div>
@@ -622,21 +639,44 @@
     <!-- 7. Developer Quickstart & CLI Cheat Sheet -->
     <section id="quickstart" class="py-14 border-t border-[#E2E8F0]">
       <div class="mb-6">
-        <h2 class="text-2xl sm:text-3xl font-bold text-[#0F172A]">Developer Quickstart</h2>
-        <p class="text-sm text-[#475569] mt-1.5">Install extras for your warehouse and run your first headless pipeline in under a minute.</p>
+        <h2 class="text-2xl sm:text-3xl font-bold text-[#0F172A]">Test on Your Own Data in 3 Minutes</h2>
+        <p class="text-sm text-[#475569] mt-1.5">Start locally with two CSV/Parquet files, or run an isolated <code class="rounded bg-[#F1F5F9] border border-[#E2E8F0] px-1.5 py-0.5 font-mono text-xs text-[#0F172A]">IDR_SCHEMA_PREFIX=idr_poc_</code> dry run against your warehouse without touching production.</p>
       </div>
       <div class="grid gap-6 lg:grid-cols-12 items-start">
-        <div class="lg:col-span-7 white-card rounded-2xl overflow-hidden">
-          <div class="flex flex-wrap items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5">
-            <div id="qs-tabs" class="flex flex-wrap gap-1.5 text-xs font-mono">
-              <button data-qs="duckdb" class="qs-tab px-2.5 py-1 rounded-md bg-white text-[#0F172A] border border-[#EAB308] font-semibold shadow-sm">DuckDB</button>
-              <button data-qs="snowflake" class="qs-tab px-2.5 py-1 rounded-md text-[#475569] hover:text-[#0F172A]">Snowflake</button>
-              <button data-qs="databricks" class="qs-tab px-2.5 py-1 rounded-md text-[#475569] hover:text-[#0F172A]">Databricks</button>
-              <button data-qs="bigquery" class="qs-tab px-2.5 py-1 rounded-md text-[#475569] hover:text-[#0F172A]">BigQuery</button>
+        <div class="lg:col-span-7 space-y-4">
+          <div class="white-card rounded-2xl overflow-hidden">
+            <div class="flex flex-wrap items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5">
+              <div id="qs-tabs" class="flex flex-wrap gap-1.5 text-xs font-mono">
+                <button data-qs="csv" class="qs-tab px-2.5 py-1 rounded-md bg-white text-[#0F172A] border border-[#2563EB] font-semibold shadow-sm">Local CSVs</button>
+                <button data-qs="duckdb" class="qs-tab px-2.5 py-1 rounded-md text-[#475569] hover:text-[#0F172A]">DuckDB</button>
+                <button data-qs="snowflake" class="qs-tab px-2.5 py-1 rounded-md text-[#475569] hover:text-[#0F172A]">Snowflake</button>
+                <button data-qs="databricks" class="qs-tab px-2.5 py-1 rounded-md text-[#475569] hover:text-[#0F172A]">Databricks</button>
+                <button data-qs="bigquery" class="qs-tab px-2.5 py-1 rounded-md text-[#475569] hover:text-[#0F172A]">BigQuery</button>
+              </div>
+              <button onclick="copyCode('qs-code', this)" class="copy-btn rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-mono text-[#475569] hover:text-[#0F172A]">Copy</button>
             </div>
-            <button onclick="copyCode('qs-code', this)" class="copy-btn rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-mono text-[#475569] hover:text-[#0F172A]">Copy</button>
+            <pre id="qs-code" class="bg-[#0F172A] p-5 font-mono text-xs sm:text-[13px] leading-relaxed text-slate-100 overflow-x-auto min-h-[160px]"></pre>
           </div>
-          <pre id="qs-code" class="bg-[#0F172A] p-5 font-mono text-xs sm:text-[13px] leading-relaxed text-slate-100 overflow-x-auto min-h-[150px]"></pre>
+
+          <div class="surface-card rounded-2xl p-5 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-xs font-mono font-semibold uppercase tracking-wider text-[#0F172A]">Verify Your First Run (SQL)</div>
+              <button onclick="copyCode('qs-verify-sql', this)" class="copy-btn rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-mono text-[#475569] hover:text-[#0F172A]">Copy</button>
+            </div>
+            <pre id="qs-verify-sql" class="rounded-xl bg-[#0F172A] p-4 font-mono text-[11px] sm:text-xs leading-relaxed text-slate-100 overflow-x-auto">-- 1. Cluster size distribution (spot over-merges immediately)
+SELECT cluster_size, COUNT(*) AS clusters
+FROM idr_out.identity_clusters_current
+GROUP BY 1 ORDER BY 1 LIMIT 15;
+
+-- 2. Quarantined poison-pill identifiers (exceeded max_group_size)
+SELECT identifier_type, identifier_value_norm, group_size, max_allowed
+FROM idr_out.skipped_identifier_groups
+ORDER BY group_size DESC LIMIT 10;</pre>
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[#475569]">
+              <span>Need sample merge pairs &amp; completeness checks?</span>
+              <a href="#docs/try-on-your-own-data.md" class="font-mono font-semibold text-[#2563EB] hover:text-blue-700">Full Own-Data Playbook →</a>
+            </div>
+          </div>
         </div>
 
         <!-- Clean Two-Column Command Reference Table -->
@@ -683,15 +723,14 @@
 
       <div class="grid gap-6 lg:grid-cols-12 items-start">
         <aside class="lg:col-span-3 lg:sticky lg:top-20 surface-card rounded-2xl p-3 space-y-1">
-          <div class="px-3 py-1.5 text-[11px] font-mono font-semibold uppercase tracking-wider text-[#475569]">Guides</div>
-          <div id="docs-nav" class="space-y-1 text-xs"></div>
+          <div id="docs-nav" class="space-y-2 text-xs"></div>
         </aside>
         <div class="lg:col-span-9 white-card rounded-2xl overflow-hidden">
           <div class="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3">
             <span id="docs-active-file" class="font-mono text-xs font-semibold text-[#2563EB]">getting-started.md</span>
             <span class="text-[11px] font-mono text-[#475569]">Rendered from repository Markdown</span>
           </div>
-          <div id="docs-content" class="docs-prose p-6 sm:p-8 max-h-[760px] overflow-y-auto">
+          <div id="docs-content" class="docs-prose p-6 sm:p-8">
             <p class="text-[#475569] font-mono text-xs">Loading documentation...</p>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3 text-xs font-mono">
@@ -732,58 +771,58 @@
       });
     }
 
-    // Hero terminal tabs
+    // Hero terminal tabs (own-data workflows first)
     const termSnippets = {
-      quickstart: `# 1. Install pre-built v0.9.0 wheel from GitHub Releases (DuckDB, API, MCP & Context)
+      csv: `# 1. Install v0.9.0 wheel (DuckDB, API/UI, MCP & Context)
 pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
 
-# 2. Run 10,000-row synthetic quickstart
-idr quickstart --rows 10000 --output demo.duckdb
+# 2. Load 2+ of your own CSV/Parquet files into DuckDB
+duckdb my_data.duckdb -c "
+  CREATE TABLE crm AS SELECT * FROM 'crm.csv';
+  CREATE TABLE orders AS SELECT * FROM 'orders.csv';
+"
 
-# 3. Inspect or launch optional Explorer + Semantic UI (127.0.0.1)
-idr profiles quality -p duckdb --db demo.duckdb --json
-idr ui -p duckdb --db demo.duckdb`,
-      snowflake: `export IDR_PLATFORM=snowflake
-export SNOWFLAKE_ACCOUNT="xy12345.us-east-1"
-export SNOWFLAKE_USER="IDR_SERVICE_USER"
-export SNOWFLAKE_WAREHOUSE="COMPUTE_WH"
-export SNOWFLAKE_DATABASE="IDR_TEST"
+# 3. Auto-profile, preview safely, resolve & inspect in the UI
+idr init --db my_data.duckdb
+idr bootstrap --db my_data.duckdb -o idr_config.yaml --apply
+idr run --db my_data.duckdb --mode FULL --dry-run
+idr ui --db my_data.duckdb`,
+      snowflake: `# Isolated POC — uses ~/.snowflake/connections.toml, never touches prod
+export IDR_SCHEMA_PREFIX=idr_poc_
 
+idr doctor -p snowflake
 idr init -p snowflake
-idr bootstrap -p snowflake --schema ECOMMERCE_SYNTH -o idr.yaml --apply
-idr run -p snowflake --mode FULL --emit-profile-provenance --emit-profile-quality
-# ✓ 6,297,049 entities -> 1,544,042 clusters in 170s`,
-      databricks: `export DATABRICKS_HOST="adb-123456.azuredatabricks.net"
-export DATABRICKS_TOKEN="dapi..."
-export DATABRICKS_HTTP_PATH="/sql/1.0/warehouses/abc123"
-export DATABRICKS_CATALOG="main"
+idr bootstrap -p snowflake --schema YOUR_RAW_SCHEMA -o idr_config.yaml
+idr run -p snowflake --config idr_config.yaml --mode FULL --dry-run
+# Inspect dry run, then apply & run inside idr_poc_* schemas`,
+      bigquery: `# Isolated POC — uses gcloud ADC, never touches prod datasets
+gcloud auth application-default login
+export IDR_SCHEMA_PREFIX=idr_poc_
 
-idr init -p databricks
-idr config apply -p databricks --file idr.yaml
-idr run -p databricks --mode FULL --emit-profile-provenance --emit-profile-quality
-# ✓ 6,297,049 entities -> 1,544,042 clusters in 296s`,
-      bigquery: `gcloud auth application-default login
-
+idr doctor -p bigquery --project my-gcp-project
 idr init -p bigquery --project my-gcp-project --location US
-idr config apply -p bigquery --project my-gcp-project --file idr.yaml
-idr run -p bigquery --project my-gcp-project --mode FULL --emit-profile-quality
-# ✓ 6,297,049 entities -> 1,544,042 clusters in 306s`,
-      semantic: `# Zero-PII Semantic Publishing & Governed Segments (any industry domain)
-idr semantic inspect -p snowflake --json
-idr semantic export -p snowflake --format snowflake -o semantic_view.yaml --json
-idr semantic publish -p snowflake --apply-comments --json
+idr bootstrap -p bigquery --project my-gcp-project --schema raw_crm -o idr_config.yaml
+idr run -p bigquery --project my-gcp-project --config idr_config.yaml --dry-run`,
+      databricks: `# Isolated POC — uses ~/.databrickscfg, never touches prod schemas
+export IDR_SCHEMA_PREFIX=idr_poc_
 
-# Zero-PII AI discovery + quality-gated materialization
-idr segments suggest -p snowflake --goal "High-completeness conflict-free cohort" --json
-idr segments materialize high_value_clean -p snowflake --json`,
-      mcp: `# Remote /mcp is disabled by default — opt in with OIDC auth & per-user scoping
-IDR_ENABLE_REMOTE_MCP=true \
-IDR_AUTH_ISSUER=https://your-idp/realms/idr \
-uvicorn idr_api.main:app --host 127.0.0.1 --port 8000
+idr doctor -p databricks
+idr init -p databricks
+idr bootstrap -p databricks --schema raw_crm -o idr_config.yaml
+idr run -p databricks --config idr_config.yaml --mode FULL --dry-run`,
+      demo: `# No data handy? Generate 10K synthetic records & launch Explorer UI
+pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
+idr demo --rows 10000
+
+# Or headless CLI only:
+idr quickstart --rows 10000 --output demo.duckdb`,
+      mcp: `# Zero-PII Semantic Publishing & Governed Segments
+idr semantic export -p snowflake --format snowflake -o semantic_view.yaml --json
+idr segments suggest -p snowflake --goal "Complete, conflict-free cohort" --json
 
 # Local desktop stdio MCP (48 tools: 39 base + 9 idr_context)
-idr mcp --db demo.duckdb
-idr-context mcp --context ./examples/context/marketing -p duckdb --db demo.duckdb`,
+idr mcp --db my_data.duckdb
+idr-context mcp --context ./examples/context/marketing -p duckdb --db my_data.duckdb`,
     };
 
     const termEl = document.getElementById('hero-term-code');
@@ -797,7 +836,7 @@ idr-context mcp --context ./examples/context/marketing -p duckdb --db demo.duckd
       });
     }
     document.querySelectorAll('.term-tab').forEach(b => b.addEventListener('click', () => setTermTab(b.dataset.tab)));
-    setTermTab('quickstart');
+    setTermTab('csv');
 
     // Stage comparison bars (Daylight Engineering semantic engine colors + #E2E8F0 tracks + #475569 labels)
     const stages = [
@@ -844,15 +883,23 @@ idr-context mcp --context ./examples/context/marketing -p duckdb --db demo.duckd
       document.getElementById('est-time').textContent = secs >= 60 ? `~${secs}s (${(secs/60).toFixed(1)}m)` : `~${secs}s`;
       document.getElementById('est-edges').textContent = `~${edges}M`;
       document.getElementById('est-clusters').textContent = `~${clusters}M`;
-      const extra = estPlat === 'bigquery' ? ' --project my-gcp-project' : (estPlat === 'duckdb' ? ' --db warehouse.duckdb' : '');
+      const extra = estPlat === 'bigquery' ? ' --project my-gcp-project' : (estPlat === 'duckdb' ? ' --db my_data.duckdb' : '');
+      const schemaVal = (document.getElementById('est-schema')?.value || '').trim();
+      const pocMode = document.getElementById('est-poc')?.checked ?? true;
+      const schemaFlag = schemaVal ? ` --schema ${schemaVal}` : (estPlat !== 'duckdb' ? ' --schema YOUR_RAW_SCHEMA' : '');
+      const prefixLine = pocMode && estPlat !== 'duckdb' ? 'export IDR_SCHEMA_PREFIX=idr_poc_\n' : '';
+      const runLine = pocMode
+        ? `idr run -p ${estPlat}${extra} --config idr_config.yaml --mode FULL --dry-run`
+        : `idr config apply -p ${estPlat}${extra} --file idr_config.yaml\nidr run -p ${estPlat}${extra} --mode FULL --emit-profile-provenance --emit-profile-quality`;
       document.getElementById('est-cmd').textContent =
-`# Headless run for ${rows.toLocaleString()} entities on ${estPlat}
-idr init -p ${estPlat}${extra}
-idr config apply -p ${estPlat}${extra} --file idr_config.yaml
-idr run -p ${estPlat}${extra} --mode FULL --emit-profile-provenance --emit-profile-quality --strict
-idr semantic inspect -p ${estPlat}${extra} --json`;
+`# ${pocMode ? 'Safe POC dry-run' : 'Live run'} for ${rows.toLocaleString()} entities on ${estPlat}
+${prefixLine}idr init -p ${estPlat}${extra}
+idr bootstrap -p ${estPlat}${extra}${schemaFlag} -o idr_config.yaml
+${runLine}`;
     }
     document.getElementById('est-slider').addEventListener('input', updateEstimator);
+    document.getElementById('est-schema')?.addEventListener('input', updateEstimator);
+    document.getElementById('est-poc')?.addEventListener('change', updateEstimator);
     document.querySelectorAll('.est-plat').forEach(b => b.addEventListener('click', () => {
       estPlat = b.dataset.plat;
       document.querySelectorAll('.est-plat').forEach(btn => {
@@ -1015,19 +1062,29 @@ export IDR_WEBHOOK_SKIPPED_THRESHOLD="5"
 
     // Quickstart tabs (pre-built v0.9.0 wheel from GitHub Releases)
     const qsSnippets = {
+      csv: `pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
+duckdb my_data.duckdb -c "CREATE TABLE crm AS SELECT * FROM 'crm.csv'; CREATE TABLE orders AS SELECT * FROM 'orders.csv';"
+idr init --db my_data.duckdb && idr bootstrap --db my_data.duckdb -o idr_config.yaml --apply
+idr run --db my_data.duckdb --mode FULL --dry-run
+idr ui --db my_data.duckdb`,
       duckdb: `pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
-idr quickstart --rows 10000 --output demo.duckdb`,
+idr demo --rows 10000`,
       snowflake: `pip install "sql-identity-resolution[snowflake,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
-idr init --platform snowflake
-idr run --platform snowflake --mode FULL`,
+export IDR_SCHEMA_PREFIX=idr_poc_
+idr init -p snowflake && idr bootstrap -p snowflake --schema YOUR_RAW_SCHEMA -o idr_config.yaml
+idr run -p snowflake --config idr_config.yaml --mode FULL --dry-run`,
       databricks: `pip install "sql-identity-resolution[databricks,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
-idr init --platform databricks
-idr run --platform databricks --mode FULL`,
+export IDR_SCHEMA_PREFIX=idr_poc_
+idr init -p databricks && idr bootstrap -p databricks --schema YOUR_RAW_SCHEMA -o idr_config.yaml
+idr run -p databricks --config idr_config.yaml --mode FULL --dry-run`,
       bigquery: `pip install "sql-identity-resolution[bigquery,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
-idr init --platform bigquery --project my-gcp-project
-idr run --platform bigquery --project my-gcp-project --mode FULL`
+export IDR_SCHEMA_PREFIX=idr_poc_
+idr init -p bigquery --project my-gcp-project
+idr bootstrap -p bigquery --project my-gcp-project --schema YOUR_RAW_SCHEMA -o idr_config.yaml
+idr run -p bigquery --project my-gcp-project --config idr_config.yaml --mode FULL --dry-run`
     };
     const qsActiveClass = {
+      csv: 'qs-tab px-2.5 py-1 rounded-md bg-white text-[#2563EB] border border-[#2563EB] font-semibold shadow-sm',
       duckdb: 'qs-tab px-2.5 py-1 rounded-md bg-white text-[#0F172A] border border-[#EAB308] font-semibold shadow-sm',
       snowflake: 'qs-tab px-2.5 py-1 rounded-md bg-white text-[#0284C7] border border-[#0284C7] font-semibold shadow-sm',
       databricks: 'qs-tab px-2.5 py-1 rounded-md bg-white text-[#EA580C] border border-[#EA580C] font-semibold shadow-sm',
@@ -1042,37 +1099,52 @@ idr run --platform bigquery --project my-gcp-project --mode FULL`
       });
     }
     document.querySelectorAll('.qs-tab').forEach(b => b.addEventListener('click', () => setQsTab(b.dataset.qs)));
-    setQsTab('duckdb');
+    setQsTab('csv');
 
-    // In-page Docs Reader
+    // In-page Docs Reader (keep docPages strictly { file: '...', label: '...' } for build_llms_full.py)
     const docPages = [
+      { file: 'try-on-your-own-data.md', label: 'Try on Your Own Data' },
       { file: 'getting-started.md', label: 'Getting Started' },
       { file: 'end-to-end-walkthrough.md', label: 'End-to-End Walkthrough' },
-      { file: 'domain-context.md', label: 'Domain Context (idr_context)' },
-      { file: 'security.md', label: 'Security & Hardening' },
-      { file: 'benchmarks.md', label: 'Benchmarks (Accuracy & Scale)' },
-      { file: 'semantic-and-segments.md', label: 'Semantic & Segments' },
       { file: 'concepts-and-architecture.md', label: 'Concepts & Architecture' },
-      { file: 'algorithm-and-graph-engine.md', label: 'Algorithm & Graph Engine' },
       { file: 'configuration-and-governance.md', label: 'Config & Governance' },
       { file: 'warehouses-and-schema.md', label: 'Warehouses & Schema' },
-      { file: 'interfaces-and-dbt.md', label: 'Interfaces, MCP & dbt' },
+      { file: 'algorithm-and-graph-engine.md', label: 'Algorithm & Graph Engine' },
+      { file: 'domain-context.md', label: 'Domain Context (idr_context)' },
+      { file: 'semantic-and-segments.md', label: 'Semantic & Segments' },
       { file: 'ai-configuration-and-review.md', label: 'Zero-PII AI & Review' },
-      { file: 'output-previews-and-evaluation.md', label: 'Output Previews & Eval' },
-      { file: 'engine-safeguards.md', label: 'Engine Safeguards' },
+      { file: 'interfaces-and-dbt.md', label: 'Interfaces, MCP & dbt' },
+      { file: 'benchmarks.md', label: 'Benchmarks (Accuracy & Scale)' },
+      { file: 'security.md', label: 'Security & Hardening' },
       { file: 'databricks-app.md', label: 'Databricks App' },
+      { file: 'engine-safeguards.md', label: 'Engine Safeguards' },
+      { file: 'output-previews-and-evaluation.md', label: 'Output Previews & Eval' },
       { file: 'llms.txt', label: 'Agent Spec (llms.txt)' }
+    ];
+
+    const docGroups = [
+      { title: 'Start Here', files: ['try-on-your-own-data.md', 'getting-started.md', 'end-to-end-walkthrough.md'] },
+      { title: 'Core Engine', files: ['concepts-and-architecture.md', 'configuration-and-governance.md', 'warehouses-and-schema.md', 'algorithm-and-graph-engine.md'] },
+      { title: 'AI, Semantic & Agents', files: ['domain-context.md', 'semantic-and-segments.md', 'ai-configuration-and-review.md', 'interfaces-and-dbt.md'] },
+      { title: 'Production & Proof', files: ['benchmarks.md', 'security.md', 'databricks-app.md', 'engine-safeguards.md', 'output-previews-and-evaluation.md', 'llms.txt'] }
     ];
 
     let activeDocFile = docPages[0].file;
 
     function renderDocsNav() {
       const nav = document.getElementById('docs-nav');
-      nav.innerHTML = docPages.map(p => {
-        const active = p.file === activeDocFile;
-        return '<button data-doc="' + p.file + '" class="doc-nav-btn w-full text-left px-3 py-2 rounded-lg transition flex items-center justify-between ' +
-          (active ? 'bg-white text-[#2563EB] border border-[#E2E8F0] shadow-sm font-semibold' : 'text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A] border border-transparent') +
-          '"><span>' + p.label + '</span></button>';
+      const byFile = Object.fromEntries(docPages.map(p => [p.file, p]));
+      nav.innerHTML = docGroups.map((g, gi) => {
+        const headerCls = gi === 0
+          ? 'px-3 pt-1 pb-1 text-[10px] font-mono font-semibold uppercase tracking-wider text-[#64748B]'
+          : 'px-3 pt-3 pb-1 text-[10px] font-mono font-semibold uppercase tracking-wider text-[#64748B]';
+        const items = g.files.map(f => byFile[f]).filter(Boolean).map(p => {
+          const active = p.file === activeDocFile;
+          return '<button data-doc="' + p.file + '" class="doc-nav-btn w-full text-left px-3 py-2 rounded-lg transition flex items-center justify-between ' +
+            (active ? 'bg-white text-[#2563EB] border border-[#E2E8F0] shadow-sm font-semibold' : 'text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A] border border-transparent') +
+            '"><span>' + p.label + '</span></button>';
+        }).join('');
+        return '<div><div class="' + headerCls + '">' + g.title + '</div><div class="space-y-0.5">' + items + '</div></div>';
       }).join('');
       nav.querySelectorAll('.doc-nav-btn').forEach(btn => {
         btn.addEventListener('click', () => loadDoc(btn.dataset.doc, true));
