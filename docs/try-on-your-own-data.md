@@ -23,37 +23,26 @@ pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.co
 Ideal if you want to evaluate on two exported extracts (e.g., `crm.csv` + `orders.csv`, or `patients_a.parquet` + `patients_b.parquet`) completely locally on your laptop.
 
 ```bash
-# 1. Load 2+ CSV or Parquet files into a local DuckDB database (requires DuckDB CLI or Python)
-duckdb my_data.duckdb -c "
-  CREATE TABLE crm AS SELECT * FROM 'crm.csv';
-  CREATE TABLE orders AS SELECT * FROM 'orders.csv';
-"
+# 1. Load 2+ CSV or Parquet files into a local DuckDB database (works immediately after pip install)
+python -c "import duckdb; con = duckdb.connect('my_data.duckdb'); con.execute(\"CREATE TABLE crm AS SELECT * FROM 'crm.csv'; CREATE TABLE orders AS SELECT * FROM 'orders.csv'\")"
 
 # 2. Initialize IDR schemas and auto-generate a starting YAML config from your columns
 idr init --db my_data.duckdb
 idr bootstrap --db my_data.duckdb -o idr_config.yaml --apply
 
-# 3. Preview matches safely before writing output tables
-idr run --db my_data.duckdb --mode FULL --config idr_config.yaml --dry-run
-
-# 4. Run full resolution with Golden Layer v2 provenance & quality scoring
+# 3. Run full resolution with Golden Layer v2 provenance & quality scoring
 idr run --db my_data.duckdb --mode FULL \
   --emit-profile-provenance \
   --emit-profile-quality
 
-# 5. Open the visual Graph Explorer & Identity Studio (http://127.0.0.1:8000)
+# 4. Open the populated visual Graph Explorer & Identity Studio (http://127.0.0.1:8000)
 idr ui --db my_data.duckdb
 ```
 
-No `duckdb` CLI installed? Load the files with Python instead:
+Prefer the standalone `duckdb` CLI (if installed)? Use:
 
-```python
-import duckdb
-
-con = duckdb.connect("my_data.duckdb")
-con.execute("CREATE TABLE crm AS SELECT * FROM read_csv_auto('crm.csv')")
-con.execute("CREATE TABLE orders AS SELECT * FROM read_csv_auto('orders.csv')")
-con.close()
+```bash
+duckdb my_data.duckdb -c "CREATE TABLE crm AS SELECT * FROM 'crm.csv'; CREATE TABLE orders AS SELECT * FROM 'orders.csv';"
 ```
 
 ---
@@ -66,11 +55,11 @@ con.close()
 # 1. Isolate all IDR metadata, staging, and output schemas
 export IDR_SCHEMA_PREFIX=idr_poc_
 
-# 2. Verify connectivity & permissions (swap `snowflake` for `bigquery --project <proj>` or `databricks`)
-idr doctor -p snowflake
-
-# 3. Initialize isolated POC schemas and inspect your raw tables
+# 2. Initialize isolated POC schemas (swap `snowflake` for `bigquery --project <proj>` or `databricks`)
 idr init -p snowflake
+
+# 3. Verify connectivity, system tables, & write permissions, then inspect raw tables
+idr doctor -p snowflake
 idr discover tables -p snowflake --schema YOUR_RAW_SCHEMA --json
 
 # 4. Auto-profile your tables into a reviewable YAML config (does NOT run against prod)

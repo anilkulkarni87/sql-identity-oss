@@ -27,16 +27,12 @@ pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.co
 ### Track A — Local CSV / Parquet Files (Zero Cloud Access Needed)
 
 ```bash
-# 1. Load 2+ of your own extracts into a local DuckDB database
-duckdb my_data.duckdb -c "
-  CREATE TABLE crm AS SELECT * FROM 'crm.csv';
-  CREATE TABLE orders AS SELECT * FROM 'orders.csv';
-"
+# 1. Load 2+ of your own extracts into a local DuckDB database (no extra CLI required)
+python -c "import duckdb; con = duckdb.connect('my_data.duckdb'); con.execute(\"CREATE TABLE crm AS SELECT * FROM 'crm.csv'; CREATE TABLE orders AS SELECT * FROM 'orders.csv'\")"
 
-# 2. Auto-profile your schema, preview safely, resolve, and inspect in the UI
+# 2. Auto-profile your schema, resolve, and open the populated Explorer UI
 idr init --db my_data.duckdb
 idr bootstrap --db my_data.duckdb -o idr_config.yaml --apply
-idr run --db my_data.duckdb --mode FULL --dry-run
 idr run --db my_data.duckdb --mode FULL --emit-profile-provenance --emit-profile-quality
 idr ui --db my_data.duckdb
 ```
@@ -47,15 +43,21 @@ Uses your existing local credentials (`~/.snowflake/connections.toml`, `gcloud` 
 
 ```bash
 export IDR_SCHEMA_PREFIX=idr_poc_
-idr doctor -p snowflake
 idr init -p snowflake
+idr doctor -p snowflake
 idr bootstrap -p snowflake --schema YOUR_RAW_SCHEMA -o idr_config.yaml
 idr run -p snowflake --config idr_config.yaml --mode FULL --dry-run
 ```
 
 *(Replace `snowflake` with `bigquery --project <your-project>` or `databricks`. Full guide + 60-second sanity-check SQL: [Try on Your Own Data](docs/try-on-your-own-data.md).)*
 
-### Track C — No Data Handy? 30-Second Synthetic Demo
+### Track C — Let Your AI Coding Agent Run It (Claude Code · Cursor · Codex · Antigravity)
+
+Attach [`SKILL.md`](skills/sql-identity-resolution/SKILL.md) (or start the MCP server with `idr mcp`), then paste this prompt:
+
+> *"Using the `sql-identity-resolution` skill (or `idr` CLI with `--json`), run an isolated POC on schema `YOUR_RAW_SCHEMA` with `IDR_SCHEMA_PREFIX=idr_poc_`. Discover tables & columns, generate and validate `idr_config.yaml`, run `--dry-run` first, and summarize cluster sizes, skipped groups, and over-merge risks before running live."*
+
+### Track D — No Data Handy? 30-Second Synthetic Demo
 
 ```bash
 idr demo --rows 10000   # Generates 10K synthetic records, resolves, and opens Explorer UI
