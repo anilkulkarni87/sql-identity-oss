@@ -108,7 +108,10 @@ class DuckDBAdapter(IDRAdapter):
 
     def get_table_columns(self, table_fqn: str) -> List[Dict[str, Any]]:
         """Get column names, types, PK metadata, and catalog comments for a table (lowercase)."""
+        from ..config import validate_fqn
+
         # DESCRIBE returns: column_name (0), column_type (1), null (2), key (3), default (4), extra (5)
+        validate_fqn(table_fqn, "table_fqn")
         table_fqn = self._rewrite_table_fqn(table_fqn)
         schema_name, table_name = self._split_fqn(table_fqn)
         with self._lock:
@@ -145,6 +148,9 @@ class DuckDBAdapter(IDRAdapter):
 
     def get_table_description(self, table_fqn: str) -> Optional[str]:
         """Return optional COMMENT ON TABLE description from DuckDB catalog."""
+        from ..config import validate_fqn
+
+        validate_fqn(table_fqn, "table_fqn")
         table_fqn = self._rewrite_table_fqn(table_fqn)
         schema_name, table_name = self._split_fqn(table_fqn)
         with self._lock:

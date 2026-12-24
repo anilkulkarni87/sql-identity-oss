@@ -253,7 +253,13 @@ class IDRRunner:
         try:
             # 1. Preflight validation (before recording run or locking)
             self._start_stage("preflight")
-            sources_verified = preflight.run() or 0
+            sources_verified = (
+                preflight.run(
+                    lock_ttl_seconds=config.lock_ttl_seconds,
+                    force_unlock=config.force_unlock,
+                )
+                or 0
+            )
             self._sources_verified = sources_verified
             self._end_stage("preflight", sources_verified)
 
@@ -539,6 +545,13 @@ class IDRRunner:
         verify = self.adapter.query(
             f"SELECT last_run_id, updated_at FROM idr_meta.run_state WHERE table_id = '{lock_key}'"
         )
+        if len(verify) > 1:
+            self.adapter.execute(
+                f"DELETE FROM idr_meta.run_state WHERE table_id = '{lock_key}' AND last_run_id = '{self.run_id}'"
+            )
+            raise RuntimeError(
+                f"Concurrent IDR run lock collision detected ({len(verify)} rows for {lock_key}). Retry."
+            )
         if not verify or str(verify[0].get("last_run_id") or "") != self.run_id:
             holder_id = verify[0].get("last_run_id") if verify else "unknown"
             holder_at = verify[0].get("updated_at") if verify else None
@@ -797,31 +810,36 @@ class IDRRunner:
                     )
                     if not exists:
                         from .config import sql_to_config
+                        from .config.sql_helpers import escape_sql_string
 
                         full_cfg = sql_to_config(self.adapter)
-                        sources_json = json.dumps(full_cfg.get("sources", []), default=str).replace(
-                            "'", "''"
+                        d = self.adapter.dialect
+                        sources_json = escape_sql_string(
+                            json.dumps(full_cfg.get("sources", []), default=str), d
                         )
-                        rules_json = json.dumps(
-                            {
-                                "rules": full_cfg.get("rules", []),
-                                "external_edges": full_cfg.get("external_edges", []),
-                                "exclusions": full_cfg.get("exclusions", []),
-                                "overrides": full_cfg.get("overrides", []),
-                                "lenses": full_cfg.get("lenses", []),
-                                "ai_assistance": full_cfg.get("ai_assistance"),
-                                "evaluation": full_cfg.get("evaluation"),
-                                "grouped_outputs": full_cfg.get("grouped_outputs", []),
-                                "activation_delta": full_cfg.get("activation_delta"),
-                                "use_default_exclusions": bool(
-                                    full_cfg.get("use_default_exclusions", False)
-                                ),
-                            },
-                            default=str,
-                        ).replace("'", "''")
-                        mappings_json = json.dumps(
-                            full_cfg.get("survivorship", []), default=str
-                        ).replace("'", "''")
+                        rules_json = escape_sql_string(
+                            json.dumps(
+                                {
+                                    "rules": full_cfg.get("rules", []),
+                                    "external_edges": full_cfg.get("external_edges", []),
+                                    "exclusions": full_cfg.get("exclusions", []),
+                                    "overrides": full_cfg.get("overrides", []),
+                                    "lenses": full_cfg.get("lenses", []),
+                                    "ai_assistance": full_cfg.get("ai_assistance"),
+                                    "evaluation": full_cfg.get("evaluation"),
+                                    "grouped_outputs": full_cfg.get("grouped_outputs", []),
+                                    "activation_delta": full_cfg.get("activation_delta"),
+                                    "use_default_exclusions": bool(
+                                        full_cfg.get("use_default_exclusions", False)
+                                    ),
+                                },
+                                default=str,
+                            ),
+                            d,
+                        )
+                        mappings_json = escape_sql_string(
+                            json.dumps(full_cfg.get("survivorship", []), default=str), d
+                        )
                         self.adapter.execute(f"""
                             INSERT INTO idr_out.config_snapshot
                             (config_hash, sources_json, rules_json, mappings_json, created_at)

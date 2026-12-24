@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
@@ -68,6 +69,8 @@ def emit_webhook_event(
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return 200 <= getattr(resp, "status", 200) < 300
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        logger.warning("Failed to deliver IDR webhook '%s' to %s: %s", event_type, url, exc)
+        parts = urllib.parse.urlsplit(url)
+        safe_target = f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else "<invalid-url>"
+        logger.warning("Failed to deliver IDR webhook '%s' to %s: %s", event_type, safe_target, exc)
         return False
 

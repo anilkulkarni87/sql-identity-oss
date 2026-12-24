@@ -377,6 +377,12 @@ def list_tables(
 @router.get("/discover/columns")
 def list_columns(table: str, current_user: Dict[str, Any] = Depends(get_current_user)):
     """List columns for a specific table."""
+    from idr_core.config import validate_fqn
+
+    try:
+        validate_fqn(table, "table_fqn")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     adapter, _ = _require_user_adapter(current_user)
 
     try:

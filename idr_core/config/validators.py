@@ -12,7 +12,10 @@ from typing import Any, Dict, List, Optional
 
 # Safe identifier pattern for SQL injection prevention
 _SAFE_IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
-_SAFE_FQN_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*){0,2}$")
+_SAFE_FQN_RE = re.compile(
+    r"^(?:[a-zA-Z_][a-zA-Z0-9_]*(?:-[a-zA-Z0-9_]+)*\.[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*"
+    r"|[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)?)$"
+)
 
 # Curated Default Toxic PII Exclusion Pack (prevents Day-1 supernode explosions)
 DEFAULT_EXCLUSIONS: List[Dict[str, str]] = [
@@ -77,7 +80,7 @@ def validate_fqn(value: str, name: str = "table") -> str:
 # Pattern for detecting SQL injection in metadata expressions
 # Blocks: statement terminators, comments, and DDL/DML keywords
 _DANGEROUS_SQL_RE = re.compile(
-    r"(;\s*$|;\s*\w|--\s|/\*|\*/"
+    r"(;\s*$|;\s*\w|--|/\*|\*/"
     r"|\b(INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|GRANT|REVOKE|TRUNCATE"
     r"|EXEC|EXECUTE|UNION\s+ALL|UNION\s+SELECT)\b)",
     re.IGNORECASE,

@@ -29,7 +29,7 @@ Every source table registered in `idr_meta.source_table` defines four distinct c
 
 ## 2. The Execution Pipeline (6 Core Stages + Post-Graph Sub-Stages)
 
-Whether triggered via `idr run`, the Web UI (`POST /api/setup/run`), MCP (`run_pipeline`), or `IDRRunner.run()`, the engine executes 6 deterministic core stages in sequence—with optional **Multi-Lens Views** and **Activation Delta** running inside/after Stage 6—and emits real-time telemetry via `progress_callback`:
+Whether triggered via `idr run`, the Web UI (`POST /api/setup/run`), or `IDRRunner.run()`, the engine executes 6 deterministic core stages in sequence—with optional **Multi-Lens Views** and **Activation Delta** running inside/after Stage 6—and emits real-time telemetry via `progress_callback`:
 
 ```mermaid
 flowchart TD
@@ -88,7 +88,7 @@ flowchart TD
 - Executes **Persistent `resolved_id` Stabilization** (`_stabilize_resolved_ids`) so existing cluster IDs are preserved across runs.
 
 #### Stage 6: `output_generation` (`OutputStage.generate_output`)
-- **Pre-Write Atomic Snapshot & Automatic Rollback**: Before mutating `idr_out` in live mode, snapshots the 4 core state tables (`identity_resolved_membership_current`, `identity_edges_current`, `identity_identifiers_current`, `identity_clusters_current`) into `idr_work._backup_*`. If Stage 6 fails mid-flight (e.g., transient warehouse error), `OutputStage` automatically restores those 4 tables from `idr_work._backup_*` while keeping `idr_meta.run_state` watermarks un-advanced (Stages 1–5 only write to `idr_work.*`).
+- **Pre-Write Atomic Snapshot & Automatic Rollback**: Before mutating `idr_out` in live mode, snapshots the current state tables (`identity_resolved_membership_current`, `identity_edges_current`, `identity_identifiers_current`, `identity_clusters_current`, `golden_profiles`, plus derived lens/provenance/quality/crosswalk/activation tables when present) into `idr_work._backup_*`. If Stage 6 fails mid-flight (e.g., transient warehouse error), `OutputStage` automatically restores those tables from `idr_work._backup_*` while keeping `idr_meta.run_state` watermarks un-advanced (Stages 1–5 only write to `idr_work.*`).
 - Updates `idr_out.identity_resolved_membership_current`, `idr_out.identity_edges_current`, and `idr_out.identity_identifiers_current`.
 - Records any `previous_resolved_id -> current_resolved_id` transitions into `idr_out.resolved_id_crosswalk`.
 - Computes cluster-level confidence scores (`confidence_score`, `edge_diversity`, `match_density`, `primary_reason`) in `idr_out.identity_clusters_current`.

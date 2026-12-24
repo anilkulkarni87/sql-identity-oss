@@ -3,6 +3,7 @@ Explorer router — entity search and cluster detail.
 """
 
 import hashlib
+import os
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -214,13 +215,20 @@ def get_cluster(
     """,
         params=[resolved_id],
     )
+    from idr_core.llm import mask_pii_payload, mask_pii_text
+
+    mask_pii = os.getenv("IDR_PII_ACCESS", "").strip().lower() == "masked"
     truncated = len(entities) >= safe_max_entities or len(edges_raw) >= safe_max_edges
     edges = [
         EdgeInfo(
             left_entity_key=e["left_entity_key"],
             right_entity_key=e["right_entity_key"],
             identifier_type=e["identifier_type"],
-            identifier_value=e.get("identifier_value") or "",
+            identifier_value=(
+                mask_pii_text(str(e.get("identifier_value") or ""))
+                if mask_pii and e.get("identifier_value")
+                else (e.get("identifier_value") or "")
+            ),
             rule_id=e.get("rule_id") or f"exact_{e.get('identifier_type', 'unknown')}",
             score=float(e.get("edge_score")) if e.get("edge_score") is not None else 1.0,
         )
@@ -251,6 +259,18 @@ def get_cluster(
     golden_profile_provenance, golden_profile_quality = fetch_profile_provenance_and_quality(
         adapter, resolved_id
     )
+    if mask_pii:
+        if golden_profile:
+            golden_profile = mask_pii_payload(golden_profile)
+        if golden_profile_provenance:
+            golden_profile_provenance = {
+                attr: (
+                    {**meta, "winning_record_key": mask_pii_text(str(meta["winning_record_key"]))}
+                    if isinstance(meta, dict) and meta.get("winning_record_key")
+                    else meta
+                )
+                for attr, meta in golden_profile_provenance.items()
+            }
 
     # Crosswalk history (retired or split resolved_ids involving this cluster)
     crosswalk_history = []

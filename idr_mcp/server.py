@@ -49,6 +49,8 @@ _CONFIRMATION_TTL_SECONDS = 300
 def get_mcp_http_app():
     """Return FastMCP's Streamable HTTP ASGI app when ``mcp`` is installed, else None."""
     if hasattr(mcp, "streamable_http_app"):
+        if hasattr(mcp, "settings") and hasattr(mcp.settings, "streamable_http_path"):
+            mcp.settings.streamable_http_path = "/"
         return mcp.streamable_http_app()
     return None
 
@@ -139,18 +141,18 @@ def get_system_status() -> Dict[str, Any]:
     Lifecycle states: DISCONNECTED, CONNECTED_UNINITIALIZED, CONNECTED_UNCONFIGURED, CONFIGURED_READY, RESOLVED.
     """
     manager = ConnectionManager.instance()
-    adapter = manager.get_adapter()
-    if adapter is None:
-        try:
-            adapter = get_adapter()
-        except Exception:
-            adapter = None
-    state = manager.get_state() if manager.is_connected() else (
-        ConnectionState.CONNECTED_READY if adapter is not None else ConnectionState.DISCONNECTED
-    )
-    platform = manager._connection_params.get("platform") or (
-        getattr(adapter, "dialect", None) if adapter is not None else None
-    )
+    try:
+        from idr_api.mcp_auth import CURRENT_MCP_USER_KEY
+        remote_user = CURRENT_MCP_USER_KEY.get()
+    except ImportError:
+        remote_user = None
+    try:
+        adapter = get_adapter()
+    except Exception:
+        adapter = manager.get_adapter() if remote_user is None else None
+    is_local_conn = remote_user is None and manager.is_connected()
+    state = ConnectionState.CONNECTED_READY if adapter else (manager.get_state() if is_local_conn else ConnectionState.DISCONNECTED)
+    platform = getattr(adapter, "dialect", None) if adapter else (manager._connection_params.get("platform") if remote_user is None else None)
 
     is_configured = False
     has_runs = False
@@ -707,12 +709,24 @@ def discover_and_suggest_rules(
     sample_size = min(max(sample_size, 50), 5000)
 
     try:
+        from idr_core.config import validate_fqn, validate_identifier
         from idr_core.profiler import IDRDataProfiler, is_system_table
+
+        if output_file:
+            try:
+                from idr_api.mcp_auth import CURRENT_MCP_USER_KEY
+                if CURRENT_MCP_USER_KEY.get() is not None:
+                    return {"status": "FORBIDDEN", "error": "Writing output_file to server disk is disabled over remote /mcp."}
+            except ImportError:
+                pass
 
         candidate_tables = []
         if table_fqn:
+            validate_fqn(table_fqn, "table_fqn")
             candidate_tables = [table_fqn]
         else:
+            if schema:
+                validate_identifier(schema, "schema")
             all_tables = adapter.list_tables(schema=schema)
             # Filter out system and framework schemas dynamically across all catalogs
             candidate_tables = [
@@ -973,47 +987,6 @@ def resolve_customer_360(identifier_value: str, identifier_type: str = None) -> 
 
 
 @mcp.tool()
-def export_dbt_seeds(
-    output_dir: str = "dbt_idr/seeds",
-    config_yaml: str = None,
-) -> Dict[str, Any]:
-    """
-    Export IDR configuration (either from a provided YAML string or from the active
-    warehouse's idr_meta tables) into the 6 standard `dbt_idr` seed CSV files.
-    Bridges interactive agent rule discovery & simulation with governed dbt production runs.
-    """
-    try:
-        from idr_core.config import config_to_dbt_seeds, sql_to_config, validate_config
-
-        if config_yaml:
-            import yaml
-
-            cfg = yaml.safe_load(config_yaml)
-            validate_config(cfg)
-        else:
-            adapter = get_adapter()
-            cfg = sql_to_config(adapter)
-            if not cfg.get("sources"):
-                return {
-                    "status": "ERROR",
-                    "error": "No active sources found in idr_meta tables and no config_yaml provided.",
-                    "hint": "Call apply_config(config_yaml=...) first or pass config_yaml directly to export_dbt_seeds.",
-                }
-
-        written = config_to_dbt_seeds(cfg, output_dir=output_dir)
-        return {
-            "status": "SUCCESS",
-            "output_dir": os.path.abspath(output_dir),
-            "files_written": written,
-            "sources_count": len(cfg.get("sources", [])),
-            "rules_count": len(cfg.get("rules", [])),
-            "next_step": f"Run `dbt seed && dbt run && dbt test` inside your dbt project using seeds from {os.path.abspath(output_dir)}.",
-        }
-    except Exception as e:
-        return {"status": "ERROR", "error": f"Failed to export dbt seeds: {str(e)}"}
-
-
-@mcp.tool()
 def forget_entity_identity(
     identifier_value: str = None,
     entity_key: str = None,
@@ -1030,6 +1003,15 @@ def forget_entity_identity(
     ``confirmation_token`` to execute the purge.
     """
     try:
+        try:
+            from idr_api.mcp_auth import require_mcp_write_access
+
+            require_mcp_write_access()
+        except ImportError:
+            pass
+        except PermissionError as exc:
+            return {"status": "FORBIDDEN", "error": str(exc)}
+
         adapter = get_adapter()
         from idr_core.privacy import PrivacyManager
 
@@ -1112,6 +1094,15 @@ def manage_identity_override(
                 "SELECT * FROM idr_meta.identity_override WHERE is_active = TRUE ORDER BY created_at DESC"
             )
             return {"status": "SUCCESS", "overrides": rows}
+
+        try:
+            from idr_api.mcp_auth import require_mcp_write_access
+
+            require_mcp_write_access()
+        except ImportError:
+            pass
+        except PermissionError as exc:
+            return {"status": "FORBIDDEN", "error": str(exc)}
 
         if not override_type or not entity_key_a:
             return {"status": "ERROR", "error": "override_type and entity_key_a are required"}
@@ -1296,6 +1287,7 @@ def run_tiered_triage(
     """
     from idr_core.ai_assistant import triage_with_ai
     from idr_core.llm import LLMClient, LLMConfig
+    from idr_core.warehouse_ai import validate_provider_for_dialect
 
     adapter = get_adapter()
     cfg = LLMConfig.from_env()
@@ -1303,6 +1295,10 @@ def run_tiered_triage(
         cfg.provider = provider
     if model:
         cfg.model = model
+    if err := validate_provider_for_dialect(cfg.provider, getattr(adapter, "dialect", None)):
+        return {"status": "FORBIDDEN", "error": err}
+    if escalate_provider and (esc_err := validate_provider_for_dialect(escalate_provider, getattr(adapter, "dialect", None))):
+        return {"status": "FORBIDDEN", "error": esc_err}
     try:
         return triage_with_ai(
             adapter,
@@ -1338,6 +1334,15 @@ def submit_evaluation_label(
             "error": "idr_out.evaluation_sample does not exist. Run 'idr evaluate' first.",
         }
     try:
+        try:
+            from idr_api.mcp_auth import require_mcp_write_access
+
+            require_mcp_write_access()
+        except ImportError:
+            pass
+        except PermissionError as exc:
+            return {"status": "FORBIDDEN", "error": str(exc)}
+
         sid = sample_id.strip().replace("'", "''")
         adapter.execute(
             f"UPDATE idr_out.evaluation_sample SET human_label = '{norm_label}' WHERE sample_id = '{sid}'"

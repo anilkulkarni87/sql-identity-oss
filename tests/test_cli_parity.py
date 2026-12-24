@@ -739,5 +739,18 @@ token = tok-dummy
     assert all_dbx[1]["params"]["http_path"] == "/sql/1.0/warehouses/wh123"
 
 
+def test_resolve_platform_autodetect(monkeypatch):
+    """Verify automatic `--platform` resolution from flags and IDR_PLATFORM env var."""
+    from argparse import Namespace
+
+    from idr_core.cli import _resolve_platform
+
+    assert _resolve_platform(Namespace(platform=None, db="my.duckdb", project=None)) == "duckdb"
+    assert _resolve_platform(Namespace(platform=None, db=None, project="my-gcp-proj")) == "bigquery"
+
+    monkeypatch.setenv("IDR_PLATFORM", "snowflake")
+    assert _resolve_platform(Namespace(platform=None, db=None, project=None)) == "snowflake"
+
+
 
 

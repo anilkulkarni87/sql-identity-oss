@@ -71,7 +71,7 @@ All commands support `--json` for agent and script consumption and auto-detect `
 
 ## 4. Exposed MCP Surface (9 Context Tools · 3 Resources · 3 Prompts)
 
-Together with the **39 base MCP tools** in `idr_mcp` (documented in [Interfaces, MCP & dbt](interfaces-and-dbt.md)), the project ships **48 MCP tools total**.
+Together with the **38 base MCP tools** in `idr_mcp` (documented in [Interfaces, API & MCP](interfaces-and-dbt.md)), the project ships **47 MCP tools total**.
 
 ### 9 `idr_context` Tools
 

@@ -365,6 +365,9 @@ class BigQueryAdapter(IDRAdapter):
 
     def get_table_columns(self, table_fqn: str) -> List[Dict[str, str]]:
         """Get column names, types, and optional catalog descriptions for a table (lowercase)."""
+        from ..config import validate_fqn
+
+        validate_fqn(table_fqn, "table_fqn")
         parts = table_fqn.replace("`", "").split(".")
         if len(parts) == 2:
             # Handle schema alias if present
@@ -414,6 +417,9 @@ class BigQueryAdapter(IDRAdapter):
 
     def get_table_description(self, table_fqn: str) -> Optional[str]:
         """Return cached table-level description when present in BigQuery metadata."""
+        from ..config import validate_fqn
+
+        validate_fqn(table_fqn, "table_fqn")
         return getattr(self, "_table_descriptions", {}).get(table_fqn)
 
     def get_table_tags(self, table_fqn: str) -> List[str]:

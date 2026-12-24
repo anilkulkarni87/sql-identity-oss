@@ -6,16 +6,16 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that g
 
 - **Cross-Platform**: Supports DuckDB, Snowflake, BigQuery, and Databricks.
 - **PII-Safe**: All PII is masked by default — explicit opt-in for full access.
-- **Tools Included (39 Base Agentic Tools + 9 `idr_context` Tools = 48 Total; Semantic Resource `idr://semantic/golden-catalog`)**:
+- **Tools Included (38 Base Agentic Tools + 9 `idr_context` Tools = 47 Total; Semantic Resource `idr://semantic/golden-catalog`)**:
   - `resolve_entity_360` (alias `resolve_customer_360`) — **(Agentic)** Single-call Entity 360 context grounding across any domain (`person`, `patient`, `organization`, `supplier`).
-  - `get_semantic_catalog` / `export_semantic_spec` — **(Semantic Layer)** Inspect Zero-PII Golden Layer v2 metadata and export Snowflake Semantic View YAML, Databricks Metric View YAML, dbt + MetricFlow YAML, or JSON manifest.
+  - `get_semantic_catalog` / `export_semantic_spec` — **(Semantic Layer)** Inspect Zero-PII Golden Layer v2 metadata and export Snowflake Semantic View YAML, Databricks Metric View YAML, or JSON manifest.
   - `suggest_segments` / `preview_segment` / `materialize_segment` — **(Governed Segments)** Zero-PII AI segment discovery with live dry-run quality-gate counts and materialization to `idr_out.segment_<segment_id>`.
   - `discover_and_suggest_rules` / `generate_idr_rules` — **(Agentic)** Autonomous table profiling, PII detection, and validated IDR YAML synthesis.
   - `simulate_rule_impact` — **(Agentic)** Safe dry-run simulation of candidate matching rules with supernode risk alerting.
   - `get_triage_queue` / `run_tiered_triage` / `submit_evaluation_label` — **(Quality Triage)** 3-tier over-merge triage cascade (`Tier 0 SQL` → `Tier 1 LLM` → `Tier 2 Escalation`) and labeling.
   - `explain_cluster` / `explain_cluster_bridge` / `explain_edge` / `diagnose_run_anomalies` — Cluster/bridge forensics and anomaly diagnosis.
   - `forget_entity_identity` (alias `forget_customer_identity`) / `manage_identity_override` — Two-step **preview-then-confirm** destructive guardrails (`confirmation_token`).
-  - `search_identifier`, `get_cluster`, `get_golden_profile`, `validate_unified_profile`, `generate_profile_verification_sql`, `diff_lenses_summary`, `get_activation_delta`, `list_external_edges`, `list_skipped_groups`, `get_metrics_summary`, `dry_run_pipeline`, `config_snapshot`, `run_history`, `latest_run`, `list_rules`, `list_sources`, `get_system_status`, `export_dbt_seeds`.
+  - `search_identifier`, `get_cluster`, `get_golden_profile`, `validate_unified_profile`, `generate_profile_verification_sql`, `diff_lenses_summary`, `get_activation_delta`, `list_external_edges`, `list_skipped_groups`, `get_metrics_summary`, `dry_run_pipeline`, `config_snapshot`, `run_history`, `latest_run`, `list_rules`, `list_sources`, `get_system_status`.
 
 ## Quick Start
 

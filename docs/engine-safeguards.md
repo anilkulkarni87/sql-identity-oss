@@ -83,3 +83,14 @@ New columns are added during schema initialization/preflight. Historical timesta
 source counts, precise durations and changed-cluster counts are not reconstructed.
 
 See [output previews and repeatable acceptance checks](output-previews-and-evaluation.md) for source deduplication in profile aggregation, explicit data-preview budgets, grouped state output semantics and configurable label acceptance.
+
+---
+
+## Operational Caveats & Recovery
+
+1. **Stuck Advisory Run Lock**: If a pipeline process terminates abruptly before releasing `__idr_run_lock__`, subsequent runs wait until `lock_ttl_seconds` expires (default `3600`s). To recover immediately once you have confirmed no run is active, pass `force_unlock=True` (`RunConfig(force_unlock=True)`) or run:
+   ```sql
+   DELETE FROM idr_meta.run_state WHERE table_id = '__idr_run_lock__';
+   ```
+2. **When to Run `FULL` Mode**: After schema migrations, changing matching rules/canonicalizers, removing a source table, or hard-deleting rows from watermarked sources, run `--mode FULL` so `identity_resolved_membership_current`, `identity_edges_current`, and `identity_clusters_current` match source state exactly.
+3. **RTBF Cluster Blast Radius**: `PrivacyManager.forget` purges the entire connected cluster containing the requested subject. Always preview with `dry_run=True` first so you can catch and split any over-merged hub cluster before executing a live deletion.

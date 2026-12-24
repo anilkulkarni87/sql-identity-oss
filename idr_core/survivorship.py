@@ -188,9 +188,10 @@ def _surv_frequency(
 def _surv_any_true(
     attr: str, rule: Dict[str, Any], dialect: str, source_id_lookup: Dict[str, str]
 ) -> str:
+    bool_type = "BOOL" if dialect == "bigquery" else "BOOLEAN"
     return (
         f"CASE WHEN COUNT({attr}) = 0 THEN NULL "
-        f"WHEN MAX(CASE WHEN CAST({attr} AS BOOLEAN) THEN 1 ELSE 0 END) = 1 "
+        f"WHEN MAX(CASE WHEN CAST({attr} AS {bool_type}) THEN 1 ELSE 0 END) = 1 "
         f"THEN TRUE ELSE FALSE END AS {attr}"
     )
 
@@ -198,9 +199,10 @@ def _surv_any_true(
 def _surv_all_true(
     attr: str, rule: Dict[str, Any], dialect: str, source_id_lookup: Dict[str, str]
 ) -> str:
+    bool_type = "BOOL" if dialect == "bigquery" else "BOOLEAN"
     return (
         f"CASE WHEN COUNT({attr}) = 0 THEN NULL "
-        f"WHEN MIN(CASE WHEN CAST({attr} AS BOOLEAN) THEN 1 ELSE 0 END) = 1 "
+        f"WHEN MIN(CASE WHEN CAST({attr} AS {bool_type}) THEN 1 ELSE 0 END) = 1 "
         f"THEN TRUE ELSE FALSE END AS {attr}"
     )
 
@@ -231,12 +233,12 @@ def _surv_collect_distinct(
     attr: str, rule: Dict[str, Any], dialect: str, source_id_lookup: Dict[str, str]
 ) -> str:
     if dialect == "duckdb":
-        return f"LIST(DISTINCT {attr}) FILTER (WHERE {attr} IS NOT NULL) AS {attr}"
+        return f"LIST(DISTINCT {attr} ORDER BY {attr}) FILTER (WHERE {attr} IS NOT NULL) AS {attr}"
     if dialect == "bigquery":
-        return f"ARRAY_AGG(DISTINCT {attr} IGNORE NULLS) AS {attr}"
+        return f"ARRAY_AGG(DISTINCT {attr} IGNORE NULLS ORDER BY {attr}) AS {attr}"
     if dialect == "databricks":
-        return f"COLLECT_SET({attr}) AS {attr}"
-    return f"ARRAY_AGG(DISTINCT {attr}) AS {attr}"
+        return f"ARRAY_SORT(COLLECT_SET({attr})) AS {attr}"
+    return f"ARRAY_SORT(ARRAY_AGG(DISTINCT {attr})) AS {attr}"
 
 
 _SURVIVORSHIP_REGISTRY: Dict[str, SurvivorshipFn] = {

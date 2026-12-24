@@ -118,9 +118,8 @@ sql-identity-oss/
 │   └── runner.py     # IDRRunner orchestrator
 ├── idr_api/          # FastAPI backend, REST API & bundled SPA
 ├── idr_ui/           # React Frontend (Identity Studio, Explorer, Semantic & Segments)
-├── idr_mcp/          # FastMCP Server (39 base agent tools)
+├── idr_mcp/          # FastMCP Server (38 base agent tools)
 ├── idr_context/      # Optional governed domain-context wrapper (KB + policy + 9 MCP tools)
-├── dbt_idr/          # Pure-Jinja dbt package
 ├── tests/            # Domain-organized pytest test suite
 ├── tools/            # CI validators, benchmarks & utilities
 ├── docs/             # GitHub Pages site (index.html + Markdown guides)

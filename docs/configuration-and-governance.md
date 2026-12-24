@@ -142,7 +142,7 @@ overrides:
 
 ## 2. Built-In Domain Canonicalizers & Custom SQL
 
-Each deterministic rule in `rules` specifies a `canonicalize` strategy (`idr_core/canonicalizers.py` and `dbt_idr/models/staging/stg_identifiers.sql`). You can choose from **9 built-in cross-warehouse canonicalizers** or write **custom inline warehouse SQL**:
+Each deterministic rule in `rules` specifies a `canonicalize` strategy (`idr_core/canonicalizers.py`). You can choose from **9 built-in cross-warehouse canonicalizers** or write **custom inline warehouse SQL**:
 
 | Canonicalizer Name | Behavior | Example Input → Normalized Output |
 | :--- | :--- | :--- |
@@ -178,7 +178,7 @@ Bad placeholder identifiers (`null`, `unknown`, `redacted`, `0000000000`, `norep
        ('PHONE', '8005551212', 'EXACT', 'Corporate call center main line'),
        ('ANY', 'POS_GUEST_%', 'LIKE', 'Anonymous store register tokens');
      ```
-   - `idr config apply` preserves manually inserted warehouse rows unless `--reset` is explicitly passed.
+   - `idr config apply` preserves manually inserted warehouse rows (use `idr init --reset` to wipe and recreate schemas from scratch).
 
 ### Configuration Version History, Ephemeral Dry Run & Rollback
 
@@ -202,7 +202,7 @@ During an ephemeral `--config <yaml> --dry-run`, the runner snapshots existing `
 
 ## 4. Manual Identity Stewardship Overrides (`idr_meta.identity_override`)
 
-When automated rules need human-in-the-loop correction, stewards can define overrides via **YAML (`overrides:`)**, the **Web UI Cluster Explorer**, **dbt seeds (`idr_overrides.csv`)**, or **direct SQL**:
+When automated rules need human-in-the-loop correction, stewards can define overrides via **YAML (`overrides:`)**, the **Web UI Cluster Explorer**, or **direct SQL**:
 
 | Override Type | Effect on Graph Resolution |
 | :--- | :--- |
@@ -229,13 +229,11 @@ To comply with data deletion requests (GDPR Article 17 / CCPA), `PrivacyManager`
 # Forget a specific entity key across all IDR output & work tables
 idr privacy forget --platform duckdb --db demo.duckdb \
   --entity-key "crm:10042" \
-  --reason "GDPR erasure request #REQ-2026-881" \
-  --requested-by "privacy-team@company.com"
+  --reason "GDPR erasure request #REQ-2026-881"
 
 # Or forget all entities associated with an email/phone identifier value
 idr privacy forget --platform duckdb --db demo.duckdb \
-  --identifier-value "alice@example.com" \
-  --identifier-type EMAIL \
+  --identifier "alice@example.com" \
   --reason "CCPA consumer deletion request"
 ```
 
@@ -347,8 +345,9 @@ For the full deployment checklist, OIDC/PyJWT architecture, SSRF protection, and
 | `IDR_AUTH_AUDIENCE` | `"account"` | Expected OIDC audience (`aud` claim, strictly enforced). |
 | `IDR_AUTH_JWKS_URL` | `""` | Explicit JWKS endpoint URL. |
 | `IDR_ALLOW_INSECURE_DEV_AUTH` | `"false"` | Loopback-only local dev auth override. |
-| `IDR_ENFORCE_RBAC` | `"false"` | Require explicit write roles (`admin`/`operator`/`write`) on mutating routes. |
-| `IDR_TRUSTED_PROXIES` | `""` | Comma-separated CIDR/IP allow-list for Databricks Apps `x-forwarded-*` headers. |
+| `IDR_ENFORCE_RBAC` | `"false"` | Require explicit write roles (`admin`/`operator`/`write`) on mutating routes (and enforce `IDR_ADMIN_USERS` in managed apps). |
+| `IDR_ADMIN_USERS` | `""` | Comma-separated admin emails/usernames for Databricks Apps & Snowflake SPCS when `IDR_ENFORCE_RBAC=true` (others default to `viewer`). |
+| `IDR_TRUSTED_PROXIES` | `""` | Comma-separated CIDR/IP allow-list for forwarded identity headers in Databricks Apps & Snowflake SPCS mode. |
 | `IDR_ENABLE_REMOTE_MCP` | `"false"` | Opt-in mount for authenticated, per-user-scoped `/mcp`. |
 | `IDR_RATE_LIMIT_PER_MINUTE` | `"300"` | Per-IP sliding-window API rate limit (`/api/health` and `/metrics` exempt). |
 | `IDR_BIND_HOST` | `"127.0.0.1"` | Host interface binding for Docker Compose ports. |

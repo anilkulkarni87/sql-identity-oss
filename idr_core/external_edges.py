@@ -68,6 +68,7 @@ def build_external_edge_sql(
     has_multiple_entity_kinds: bool = False,
     pair_table_cols: Optional[Set[str]] = None,
     active_source_ids: Optional[Set[str]] = None,
+    has_existing_edges: bool = False,
 ) -> Tuple[str, str, str]:
     """
     Build single-statement 4-dialect SQL statements for external scored edge ingestion.
@@ -219,17 +220,37 @@ def build_external_edge_sql(
         LEFT JOIN exceeded_entities eer ON eer.entity_key = sp.right_entity_key
     """.strip()
 
-    insert_edges_sql = """
+    incr_edge_filter = ""
+    if str(run_mode).upper() == "INCR" and has_existing_edges:
+        incr_edge_filter = f"""
+          AND (
+              EXISTS (
+                  SELECT 1 FROM idr_work.entities_delta ed
+                  WHERE ed.run_id = '{run_id}'
+                    AND (ed.entity_key = s.left_entity_key OR ed.entity_key = s.right_entity_key)
+              )
+              OR NOT EXISTS (
+                  SELECT 1 FROM idr_out.identity_edges_current cur
+                  WHERE cur.left_entity_key = s.left_entity_key
+                    AND cur.right_entity_key = s.right_entity_key
+                    AND cur.identifier_type = s.identifier_type
+                    AND COALESCE(cur.edge_score, 1.0) = COALESCE(s.edge_score, 1.0)
+              )
+          )
+        """.strip()
+
+    insert_edges_sql = f"""
         INSERT INTO idr_work.edges_new
             (left_entity_key, right_entity_key, identifier_type, identifier_value_norm, edge_score)
         SELECT
-            left_entity_key,
-            right_entity_key,
-            identifier_type,
-            identifier_value_norm,
-            edge_score
-        FROM idr_work.external_edges_staged
-        WHERE is_hub_skipped = 0
+            s.left_entity_key,
+            s.right_entity_key,
+            s.identifier_type,
+            s.identifier_value_norm,
+            s.edge_score
+        FROM idr_work.external_edges_staged s
+        WHERE s.is_hub_skipped = 0
+        {incr_edge_filter}
     """.strip()
 
     skipped_hubs_sql = f"""
@@ -346,6 +367,7 @@ def ingest_external_edges(stage: Any, run_mode: str) -> int:
             has_multiple_entity_kinds=multi_kind,
             pair_table_cols=pair_cols,
             active_source_ids=active_source_ids,
+            has_existing_edges=adapter.table_exists("idr_out.identity_edges_current"),
         )
 
         adapter.execute(stage_sql)
@@ -363,7 +385,11 @@ def ingest_external_edges(stage: Any, run_mode: str) -> int:
             )
             or 0
         )
-        if skipped_cnt > 0:
+        is_dry_run = bool(
+            getattr(stage.ctx, "dry_run", False)
+            or getattr(getattr(stage, "config", None), "dry_run", False)
+        )
+        if skipped_cnt > 0 and not is_dry_run:
             try:
                 adapter.execute(skipped_sql)
             except Exception:

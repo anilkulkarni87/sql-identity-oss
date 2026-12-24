@@ -696,3 +696,49 @@ def test_preflight_blocks_concurrent_run_and_recovers_stale_run(duck_env):
         "SELECT status FROM idr_out.run_history WHERE run_id = 'run_active_lock'"
     )
     assert old_status == "INTERRUPTED"
+
+
+def test_multivalued_identifier_full_incr_parity(duck_env):
+    adapter = duck_env
+    adapter.execute("""
+        CREATE TABLE raw_events (id INT, email VARCHAR, ts TIMESTAMP);
+        INSERT INTO raw_events VALUES
+            (1, 'aaa@x.com', TIMESTAMP '2026-01-01 00:00:00'),
+            (1, 'zzz@x.com', TIMESTAMP '2026-01-01 00:00:00');
+        INSERT INTO idr_meta.source_table (table_id, table_fqn, entity_type, entity_key_expr, watermark_column, watermark_lookback_minutes, is_active) VALUES
+            ('t', 'raw_events', 'PERSON', 'id', 'ts', 0, TRUE);
+        INSERT INTO idr_meta.rule (rule_id, identifier_type, canonicalize, max_group_size, priority, is_active) VALUES
+            ('r_email', 'EMAIL', 'LOWERCASE', 100, 1, TRUE);
+        INSERT INTO idr_meta.identifier_mapping (table_id, identifier_type, identifier_value_expr, is_hashed) VALUES
+            ('t', 'EMAIL', 'email', FALSE);
+    """)
+
+    runner = IDRRunner(adapter)
+    full_1 = runner.run(RunConfig(run_mode="FULL"))
+    assert full_1.status == "SUCCESS"
+
+    stored = {
+        r["identifier_value_norm"]
+        for r in adapter.query(
+            "SELECT identifier_value_norm FROM idr_out.identity_identifiers_current WHERE entity_key = 't:1'"
+        )
+    }
+    assert stored == {"aaa@x.com", "zzz@x.com"}
+
+    adapter.execute(
+        "INSERT INTO raw_events VALUES (2, 'aaa@x.com', TIMESTAMP '2026-01-02 00:00:00')"
+    )
+    incr_res = runner.run(RunConfig(run_mode="INCR"))
+    assert incr_res.status == "SUCCESS"
+    incr_clusters = adapter.query(
+        "SELECT resolved_id, cluster_size FROM idr_out.identity_clusters_current ORDER BY resolved_id"
+    )
+    assert len(incr_clusters) == 1
+    assert incr_clusters[0]["cluster_size"] == 2
+
+    full_2 = runner.run(RunConfig(run_mode="FULL"))
+    assert full_2.status == "SUCCESS"
+    full_clusters = adapter.query(
+        "SELECT resolved_id, cluster_size FROM idr_out.identity_clusters_current ORDER BY resolved_id"
+    )
+    assert incr_clusters == full_clusters

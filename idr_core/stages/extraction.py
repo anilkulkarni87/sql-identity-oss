@@ -256,7 +256,9 @@ class ExtractionStage(BaseStage):
                 if ex_cnt > 0:
                     if self.adapter.table_exists("idr_out.identity_identifiers_current"):
                         excl_h = self._exclusion_match_predicate(
-                            "h.identifier_type", "h.identifier_value_norm"
+                            "h.identifier_type",
+                            "h.identifier_value_norm",
+                            dialect=self.adapter.dialect,
                         )
                         impacted_branches.append(f"""
                             SELECT DISTINCT h.entity_key
@@ -265,7 +267,9 @@ class ExtractionStage(BaseStage):
                         """)
                     if self.adapter.table_exists("idr_out.identity_edges_current"):
                         excl_e = self._exclusion_match_predicate(
-                            "e.identifier_type", "e.identifier_value_norm"
+                            "e.identifier_type",
+                            "e.identifier_value_norm",
+                            dialect=self.adapter.dialect,
                         )
                         impacted_branches.append(f"""
                             SELECT DISTINCT e.left_entity_key AS entity_key
@@ -594,6 +598,7 @@ class ExtractionStage(BaseStage):
             excl_delta = self._exclusion_match_predicate(
                 "_excl_tgt.identifier_type",
                 "_excl_tgt.identifier_value_norm",
+                dialect=self.adapter.dialect,
             )
             self.adapter.execute(f"""
                 DELETE FROM idr_work.identifiers_delta AS _excl_tgt
@@ -772,7 +777,9 @@ class ExtractionStage(BaseStage):
                 excl_filter_sql = ""
                 if self.adapter.table_exists("idr_meta.identifier_exclusion"):
                     excl_hist = self._exclusion_match_predicate(
-                        "h.identifier_type", "h.identifier_value_norm"
+                        "h.identifier_type",
+                        "h.identifier_value_norm",
+                        dialect=self.adapter.dialect,
                     )
                     excl_filter_sql = f"AND NOT {excl_hist}"
                 self.adapter.execute(f"""
@@ -780,10 +787,17 @@ class ExtractionStage(BaseStage):
                     SELECT entity_key, identifier_type, identifier_value_norm, is_hashed, max_group_size
                     FROM idr_work.identifiers_delta
                     UNION DISTINCT
-                    SELECT h.entity_key, h.identifier_type, h.identifier_value_norm, h.is_hashed, 10000 AS max_group_size
+                    SELECT h.entity_key, h.identifier_type, h.identifier_value_norm, h.is_hashed,
+                           COALESCE(r.max_group_size, 10000) AS max_group_size
                     FROM idr_work.expanded_cluster_entities exp
                     JOIN idr_out.identity_identifiers_current h
                       ON exp.entity_key = h.entity_key
+                    LEFT JOIN (
+                        SELECT identifier_type, MIN(max_group_size) AS max_group_size
+                        FROM idr_meta.rule
+                        WHERE is_active = TRUE
+                        GROUP BY identifier_type
+                    ) r ON UPPER(r.identifier_type) = UPPER(h.identifier_type)
                     WHERE h.entity_key NOT IN (
                         SELECT entity_key FROM idr_work.reextracted_entities
                     )

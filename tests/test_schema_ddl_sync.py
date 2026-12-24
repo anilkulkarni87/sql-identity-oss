@@ -52,13 +52,6 @@ def test_static_ddl_files_include_core_tables(dialect):
     assert "max_allowed" in content
 
 
-def test_dbt_label_propagation_macro_avoids_unsafe_rename():
-    macro_path = REPO_ROOT / "dbt_idr" / "macros" / "label_propagation.sql"
-    content = macro_path.read_text().lower()
-    assert "rename to" not in content
-    assert "create or replace table" in content
-
-
 def test_exclusions_roundtrip_in_sql_to_config():
     conn = duckdb.connect(":memory:")
     adapter = DuckDBAdapter(conn)
@@ -183,5 +176,69 @@ def test_declarative_schema_upgrade_and_opt_in_edge_evidence():
     res2 = IDRRunner(adapter).run(RunConfig(run_mode="INCR", strict=True))
     assert res2.status == "SUCCESS"
     assert adapter.query_one("SELECT COUNT(*) FROM idr_out.edge_evidence") > 0
+    adapter.close()
+
+
+@pytest.mark.integration
+def test_identity_identifiers_current_legacy_pk_migration():
+    """Legacy 2-col PK (entity_key, identifier_type) migrates cleanly to 3-col PK preserving rows."""
+    conn = duckdb.connect(":memory:")
+    adapter = DuckDBAdapter(conn)
+    conn.execute("CREATE SCHEMA idr_meta")
+    conn.execute("CREATE SCHEMA idr_work")
+    conn.execute("CREATE SCHEMA idr_out")
+    conn.execute("""
+        CREATE TABLE idr_out.identity_identifiers_current (
+            entity_key VARCHAR,
+            identifier_type VARCHAR,
+            identifier_value_norm VARCHAR,
+            is_hashed BOOLEAN,
+            updated_at TIMESTAMP,
+            run_id VARCHAR,
+            PRIMARY KEY (entity_key, identifier_type)
+        )
+    """)
+    conn.execute("""
+        INSERT INTO idr_out.identity_identifiers_current VALUES
+            ('crm:1', 'EMAIL', 'aaa@x.com', FALSE, TIMESTAMP '2026-01-01 00:00:00', 'run_old')
+    """)
+
+    applied = SchemaManager(adapter).ensure_schema()
+    assert "MIGRATE_PK idr_out.identity_identifiers_current" in applied
+
+    cols = adapter.get_table_columns("idr_out.identity_identifiers_current")
+    pk_cols = {c["name"].lower() for c in cols if c.get("is_pk")}
+    assert pk_cols == {"entity_key", "identifier_type", "identifier_value_norm"}
+
+    conn.execute("CREATE TABLE raw_t (id INT, email VARCHAR, ts TIMESTAMP)")
+    conn.execute("""
+        INSERT INTO raw_t VALUES
+            (1, 'aaa@x.com', TIMESTAMP '2026-01-01 00:00:00'),
+            (1, 'zzz@x.com', TIMESTAMP '2026-01-01 00:00:00')
+    """)
+    apply_config_to_warehouse(
+        adapter,
+        {
+            "sources": [
+                {
+                    "id": "crm",
+                    "table": "raw_t",
+                    "entity_key": "id",
+                    "watermark_column": "ts",
+                    "identifiers": [{"type": "EMAIL", "expr": "email"}],
+                }
+            ],
+            "rules": [{"id": "r1", "match_keys": ["EMAIL"], "canonicalize": "LOWERCASE"}],
+        },
+    )
+    res = IDRRunner(adapter).run(RunConfig(run_mode="FULL"))
+    assert res.status == "SUCCESS"
+    vals = {
+        r["identifier_value_norm"]
+        for r in adapter.query(
+            "SELECT identifier_value_norm FROM idr_out.identity_identifiers_current WHERE entity_key = 'crm:1'"
+        )
+    }
+    assert vals == {"aaa@x.com", "zzz@x.com"}
     adapter.close()
 

@@ -150,6 +150,15 @@ def register_semantic_tools(mcp, get_adapter_fn: Callable[[], Any]) -> Dict[str,
         from idr_core.segments import create_segment, get_segment
         from idr_core.segments import materialize_segment as _materialize_segment
 
+        try:
+            from idr_api.mcp_auth import require_mcp_write_access
+
+            require_mcp_write_access()
+        except ImportError:
+            pass
+        except PermissionError as exc:
+            return {"status": "FORBIDDEN", "error": str(exc)}
+
         adapter = get_adapter_fn()
         if not adapter:
             return {"error": "Not connected to warehouse"}

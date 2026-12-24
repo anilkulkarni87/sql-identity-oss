@@ -222,8 +222,11 @@ class SnowflakeAdapter(IDRAdapter):
 
     def get_table_columns(self, table_fqn: str) -> List[Dict[str, Any]]:
         """Get column names, types, and optional PK/comment/tag metadata for a table (lowercase)."""
+        from ..config import validate_fqn
+
         # DESCRIBE returns: name (0), type (1), kind (2), null? (3), default (4),
         # primary key (5), unique key (6), check (7), expression (8), comment (9)
+        validate_fqn(table_fqn, "table_fqn")
         raw_fqn = table_fqn
         table_fqn = self._rewrite_table_fqn(table_fqn)
         if self.is_snowpark:
@@ -251,6 +254,9 @@ class SnowflakeAdapter(IDRAdapter):
 
     def get_table_description(self, table_fqn: str) -> Optional[str]:
         """Best-effort fetch of Snowflake table COMMENT from INFORMATION_SCHEMA.TABLES."""
+        from ..config import validate_fqn
+
+        validate_fqn(table_fqn, "table_fqn")
         cache = getattr(self, "_table_descriptions", None)
         if cache is None:
             cache = {}
@@ -285,9 +291,12 @@ class SnowflakeAdapter(IDRAdapter):
         info_schema = "information_schema.tables"
         schema_filter = schema
         if schema and "." in schema:
+            from ..config import validate_identifier
+
             db_part, schema_part = schema.split(".", 1)
             clean_db = db_part.strip().replace('"', "").replace("'", "")
             if clean_db:
+                validate_identifier(clean_db, "database")
                 info_schema = f"{clean_db}.information_schema.tables"
             schema_filter = schema_part.strip()
 

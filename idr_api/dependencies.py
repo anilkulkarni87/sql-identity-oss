@@ -125,12 +125,13 @@ class IDRManager:
         except Exception:
             pass
         self._store.set_adapter(user_key, adapter, config)
-        try:
-            from idr_core.connection_manager import ConnectionManager
+        if user_key == DEFAULT_SCOPE:
+            try:
+                from idr_core.connection_manager import ConnectionManager
 
-            ConnectionManager.instance().set_adapter(adapter, config, close_previous=False)
-        except Exception:
-            pass
+                ConnectionManager.instance().set_adapter(adapter, config, close_previous=False)
+            except Exception:
+                pass
 
     def get_adapter_for_user(self, user_key: str) -> Optional[IDRAdapter]:
         return self._store.get_adapter(user_key)
@@ -292,6 +293,16 @@ async def _get_jwk_for_token(token: str) -> Dict[str, Any]:
     )
 
 
+def is_snowflake_spcs_runtime(token_path: str = "/snowflake/session/token") -> bool:
+    """Return True when running inside Snowpark Container Services with an OAuth token."""
+    return bool(os.getenv("SNOWFLAKE_HOST") and os.path.isfile(token_path))
+
+
+def is_managed_app_runtime() -> bool:
+    """Return True inside Databricks Apps or Snowflake SPCS managed app runtimes."""
+    return bool(os.getenv("DATABRICKS_APP_NAME")) or is_snowflake_spcs_runtime()
+
+
 def _is_trusted_proxy_request(request: Optional[Request]) -> bool:
     """Validate client IP against IDR_TRUSTED_PROXIES (comma-separated IPs/CIDRs) when configured."""
     raw = os.getenv("IDR_TRUSTED_PROXIES", "").strip()
@@ -314,6 +325,25 @@ def _is_trusted_proxy_request(request: Optional[Request]) -> bool:
         except ValueError:
             continue
     return False
+
+
+def _is_rbac_enforced() -> bool:
+    """Check if RBAC enforcement is active (checks module constant or dynamic env)."""
+    if ENFORCE_RBAC:
+        return True
+    return os.getenv("IDR_ENFORCE_RBAC", "false").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _managed_app_roles(user_identity: str) -> list[str]:
+    """Resolve roles for Databricks Apps / Snowflake SPCS users (Option B: allowlist when RBAC enabled)."""
+    if not _is_rbac_enforced():
+        return ["admin"]
+    admin_users = {
+        u.strip().lower()
+        for u in os.getenv("IDR_ADMIN_USERS", "").split(",")
+        if u.strip()
+    }
+    return ["admin"] if (user_identity or "").strip().lower() in admin_users else ["viewer"]
 
 
 async def get_current_user(
@@ -346,7 +376,21 @@ async def get_current_user(
                 "sub": db_user,
                 "email": db_user,
                 "name": db_user,
-                "roles": ["admin"],
+                "roles": _managed_app_roles(db_user),
+            }
+        if is_snowflake_spcs_runtime():
+            if not _is_trusted_proxy_request(request):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Untrusted proxy source for forwarded identity headers",
+                )
+            headers = request.headers if request is not None else {}
+            sf_user = headers.get("sf-context-current-user") or "snowflake-spcs-user"
+            return {
+                "sub": sf_user,
+                "email": sf_user,
+                "name": sf_user,
+                "roles": _managed_app_roles(sf_user),
             }
         if not _is_dev_auth_allowed():
             raise HTTPException(
@@ -426,7 +470,7 @@ def require_write_access(
     has_write = bool(roles & WRITE_ROLES)
     is_explicit_viewer = bool(roles & READ_ONLY_ROLES) and not has_write
 
-    if is_explicit_viewer or (ENFORCE_RBAC and not has_write):
+    if is_explicit_viewer or (_is_rbac_enforced() and not has_write):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Insufficient permissions: admin or operator role required",
@@ -436,7 +480,10 @@ def require_write_access(
 
 def get_adapter(current_user: Dict[str, Any] = Depends(get_current_user)) -> IDRAdapter:
     user_key = get_user_key(current_user)
-    adapter = get_manager().get_adapter_for_user(user_key)
+    manager = get_manager()
+    adapter = manager.get_adapter_for_user(user_key)
+    if not adapter and is_managed_app_runtime():
+        adapter = manager.get_adapter_for_user(DEFAULT_SCOPE)
     if not adapter:
         raise HTTPException(status_code=400, detail="Database not connected")
     return adapter

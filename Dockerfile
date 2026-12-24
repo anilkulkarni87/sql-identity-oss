@@ -22,7 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml Readme.md ./
+COPY pyproject.toml README.md ./
 COPY idr_core/ idr_core/
 COPY idr_api/ idr_api/
 COPY idr_mcp/ idr_mcp/

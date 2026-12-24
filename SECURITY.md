@@ -31,7 +31,7 @@ You can expect an initial acknowledgement within 72 hours.
 2. **Disable insecure dev auth and configure OIDC:**
    - Keep `IDR_ALLOW_INSECURE_DEV_AUTH=false` (default).
    - Set `IDR_AUTH_ISSUER`, `IDR_AUTH_AUDIENCE`, and `IDR_AUTH_JWKS_URL`.
-   - Enable role enforcement with `IDR_ENFORCE_RBAC=true`. (Note: `require_write_access` always blocks explicit `viewer`/`readonly` roles, while users with *no* role claims are only rejected when `IDR_ENFORCE_RBAC=true`.)
+   - Enable role enforcement with `IDR_ENFORCE_RBAC=true`. (Note: `require_write_access` always blocks explicit `viewer`/`readonly` roles, while users with *no* role claims are only rejected when `IDR_ENFORCE_RBAC=true`. In Databricks Apps and Snowflake SPCS managed runtimes, set `IDR_ADMIN_USERS` to a comma-separated list of admin emails/usernames; all other authenticated workspace users default to read-only `viewer` across both REST and remote `/mcp`.)
    - Startup fails closed if binding to a non-loopback host (`0.0.0.0`) with insecure dev auth enabled and no OIDC issuer configured.
 3. **Keep remote `/mcp` disabled unless authenticated:**
    - Remote Streamable HTTP `/mcp` is **disabled by default** (`IDR_ENABLE_REMOTE_MCP=false`).

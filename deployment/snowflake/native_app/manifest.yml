@@ -1,0 +1,34 @@
+manifest_version: 1
+
+version:
+  name: V0_9
+  label: "0.9.0"
+  comment: "SQL Identity Resolution Native App"
+
+artifacts:
+  setup_script: setup_script.sql
+  readme: README.md
+
+privileges:
+  - EXECUTE TASK:
+      description: "Allows scheduled incremental and full IDR runs inside the consumer account"
+  - BIND SERVICE ENDPOINT:
+      description: "Optional: exposes the Snowpark Container Services (SPCS) UI and /mcp ingress endpoint"
+
+references:
+  - source_tables:
+      label: "Source Tables"
+      description: "Consumer source tables to resolve (read-only zero-copy SELECT access)"
+      privileges:
+        - SELECT
+      object_type: TABLE
+      multi_valued: true
+      register_callback: core.register_reference
+  - idr_warehouse:
+      label: "IDR Compute Warehouse"
+      description: "Warehouse used for SQL identity resolution runs and stored procedures"
+      privileges:
+        - USAGE
+      object_type: WAREHOUSE
+      multi_valued: false
+      register_callback: core.register_reference

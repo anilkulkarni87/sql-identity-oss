@@ -1,0 +1,24 @@
+spec:
+  containers:
+    - name: sql-idr-ui
+      image: /sql_idr_pkg/app_stage/images/sql-identity-oss:0.9.0
+      env:
+        IDR_ENABLE_REMOTE_MCP: "true"
+        IDR_PII_ACCESS: "masked"
+        IDR_ENFORCE_RBAC: "false"
+        IDR_ADMIN_USERS: ""
+        SNOWFLAKE_SCHEMA: "IDR_OUT"
+      readinessProbe:
+        port: 8000
+        path: /api/health
+      resources:
+        requests:
+          cpu: 1
+          memory: 2Gi
+        limits:
+          cpu: 2
+          memory: 4Gi
+  endpoints:
+    - name: ui
+      port: 8000
+      public: true

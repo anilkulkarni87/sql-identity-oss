@@ -245,7 +245,7 @@ def handle_ai(args) -> int:
             print(f"\n📁 Config written to: {out_path}")
             if reasoning_out:
                 print(f"📄 Reasoning report written to: {reasoning_out}")
-            print(f"💡 Next step: Review {out_path}, then run `idr config apply --config {out_path}`.")
+            print(f"💡 Next step: Review {out_path}, then run `idr config apply -f {out_path}`.")
             return 0
         finally:
             adapter.close()

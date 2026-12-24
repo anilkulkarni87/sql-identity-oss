@@ -248,4 +248,50 @@ class SchemaManager:
                     added_columns.append(f"ADD {table_def.fqn}.{col.name}")
                 except Exception as e:
                     print(f"Warning: Failed to add column {col.name} on {table_def.fqn}: {e}")
+
+        # Safe PK evolution for identity_identifiers_current on enforced-PK dialects.
+        if (
+            table_def.fqn == "idr_out.identity_identifiers_current"
+            and self.dialect_name in ("duckdb", "postgres")
+        ):
+            existing_pks = {
+                str(c.get("name") or c.get("column_name")).lower()
+                for c in cols
+                if isinstance(c, dict)
+                and (c.get("name") or c.get("column_name"))
+                and c.get("is_pk")
+            }
+            expected_pks = {c.name.lower() for c in table_def.columns if c.is_pk}
+            if existing_pks and existing_pks != expected_pks:
+                self._migrate_identity_identifiers_pk(table_def, existing_cols)
+                added_columns.append("MIGRATE_PK idr_out.identity_identifiers_current")
+
         return added_columns
+
+    def _migrate_identity_identifiers_pk(
+        self, table_def: TableDef, existing_cols: set[str]
+    ) -> None:
+        """Rebuild idr_out.identity_identifiers_current with the 3-column PK while preserving rows."""
+        backup_tbl = "idr_work._migrate_identity_identifiers_current"
+        self.adapter.execute(
+            f"CREATE OR REPLACE TABLE {backup_tbl} AS SELECT * FROM {table_def.fqn}"
+        )
+        self.adapter.execute(f"DROP TABLE {table_def.fqn}")
+        self._create_table(table_def)
+        run_id_select = "MAX(run_id)" if "run_id" in existing_cols else "NULL"
+        self.adapter.execute(f"""
+            INSERT INTO {table_def.fqn}
+            (entity_key, identifier_type, identifier_value_norm, is_hashed, updated_at, run_id)
+            SELECT
+                entity_key,
+                identifier_type,
+                identifier_value_norm,
+                MAX(CAST(COALESCE(is_hashed, FALSE) AS INTEGER)) = 1 AS is_hashed,
+                MAX(updated_at) AS updated_at,
+                {run_id_select} AS run_id
+            FROM {backup_tbl}
+            WHERE identifier_value_norm IS NOT NULL
+              AND LENGTH(TRIM(identifier_value_norm)) > 0
+            GROUP BY entity_key, identifier_type, identifier_value_norm
+        """)
+        self.adapter.execute(f"DROP TABLE IF EXISTS {backup_tbl}")

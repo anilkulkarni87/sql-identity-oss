@@ -96,13 +96,20 @@ class BaseStage:
             ) from e
 
     @staticmethod
-    def _exclusion_match_predicate(type_expr: str, value_expr: str) -> str:
+    def _exclusion_match_predicate(type_expr: str, value_expr: str, dialect: str = "duckdb") -> str:
         """Build cross-dialect predicate matching idr_meta.identifier_exclusion.
 
         Separates EXACT exclusions into hash-joinable semi-joins (1-column for ANY/*,
         2-column for type-specific) so cloud warehouses (BigQuery, Snowflake, Databricks)
-        avoid correlated nested-loop scans unless LIKE rows are actually present.
+        avoid correlated nested-loop scans unless LIKE or REGEX rows are actually present.
         """
+        norm_dialect = str(dialect or "duckdb").lower()
+        if norm_dialect == "duckdb":
+            regex_pred = f"REGEXP_MATCHES(LOWER({value_expr}), LOWER(ex.identifier_value_pattern))"
+        elif norm_dialect == "bigquery":
+            regex_pred = f"REGEXP_CONTAINS(LOWER({value_expr}), LOWER(ex.identifier_value_pattern))"
+        else:
+            regex_pred = f"LOWER({value_expr}) RLIKE LOWER(ex.identifier_value_pattern)"
         return f"""
             (
                 LOWER({value_expr}) IN (
@@ -123,7 +130,8 @@ class BaseStage:
                 )
                 OR EXISTS (
                     SELECT 1 FROM idr_meta.identifier_exclusion ex
-                    WHERE (
+                    WHERE UPPER(COALESCE(ex.match_type, 'EXACT')) != 'REGEX'
+                    AND (
                         UPPER(COALESCE(ex.match_type, 'EXACT')) = 'LIKE'
                         OR REPLACE(ex.identifier_value_pattern, '%', '') != ex.identifier_value_pattern
                         OR REPLACE(ex.identifier_value_pattern, '_', '') != ex.identifier_value_pattern
@@ -140,6 +148,15 @@ class BaseStage:
                             ELSE CONCAT('%', LOWER(ex.identifier_value_pattern), '%')
                         END
                     )
+                )
+                OR EXISTS (
+                    SELECT 1 FROM idr_meta.identifier_exclusion ex
+                    WHERE UPPER(COALESCE(ex.match_type, 'EXACT')) = 'REGEX'
+                    AND (
+                        UPPER({type_expr}) = UPPER(ex.identifier_type)
+                        OR UPPER(ex.identifier_type) IN ('ANY', '*')
+                    )
+                    AND {regex_pred}
                 )
             )
         """.strip()

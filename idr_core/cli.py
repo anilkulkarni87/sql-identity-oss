@@ -175,51 +175,6 @@ Examples:
         help="Target SQL dialect",
     )
 
-    export_dbt_parser = config_subparsers.add_parser(
-        "export-dbt", help="Export YAML or live metadata config to dbt_idr seed CSVs"
-    )
-    export_dbt_parser.add_argument("--file", "-f", help="YAML config file path")
-    export_dbt_parser.add_argument(
-        "--output-dir", "-o", default="dbt_idr/seeds", help="Target directory for dbt seed CSVs"
-    )
-    export_dbt_parser.add_argument(
-        "--platform",
-        "-p",
-        choices=["duckdb", "bigquery", "snowflake", "databricks"],
-        help="Export from live warehouse metadata instead of YAML file",
-    )
-    export_dbt_parser.add_argument("--db", help="DuckDB database path")
-    export_dbt_parser.add_argument("--project", help="GCP project ID (BigQuery)")
-    export_dbt_parser.add_argument("--location", default="US", help="BigQuery location")
-    export_dbt_parser.add_argument(
-        "--meta-dataset", default="idr_meta", help="BigQuery metadata dataset"
-    )
-    export_dbt_parser.add_argument("--work-dataset", default="idr_work", help="BigQuery work dataset")
-
-    # === idr dbt ===
-    dbt_parser = subparsers.add_parser("dbt", help="dbt_idr package utilities")
-    dbt_subparsers = dbt_parser.add_subparsers(dest="dbt_cmd")
-    dbt_export = dbt_subparsers.add_parser(
-        "export", help="Export YAML or live metadata config to dbt_idr seed CSVs"
-    )
-    dbt_export.add_argument("--file", "-f", help="YAML config file path")
-    dbt_export.add_argument(
-        "--output-dir", "-o", default="dbt_idr/seeds", help="Target directory for dbt seed CSVs"
-    )
-    dbt_export.add_argument(
-        "--platform",
-        "-p",
-        choices=["duckdb", "bigquery", "snowflake", "databricks"],
-        help="Export from live warehouse metadata instead of YAML file",
-    )
-    dbt_export.add_argument("--db", help="DuckDB database path")
-    dbt_export.add_argument("--project", help="GCP project ID (BigQuery)")
-    dbt_export.add_argument("--location", default="US", help="BigQuery location")
-    dbt_export.add_argument(
-        "--meta-dataset", default="idr_meta", help="BigQuery metadata dataset"
-    )
-    dbt_export.add_argument("--work-dataset", default="idr_work", help="BigQuery work dataset")
-
     # === idr init ===
     init_parser = subparsers.add_parser("init", help="Initialize metadata tables")
     init_parser.add_argument(
@@ -710,12 +665,6 @@ Examples:
 
     if parsed_args.command == "config":
         return handle_config(parsed_args)
-
-    if parsed_args.command == "dbt":
-        if getattr(parsed_args, "dbt_cmd", None) == "export":
-            return handle_dbt_export(parsed_args)
-        dbt_parser.print_help()
-        return 0
 
     if parsed_args.command == "init":
         return handle_init(parsed_args)
@@ -1300,37 +1249,7 @@ def handle_config(args) -> int:
 
         return handle_config_export(args, get_adapter)
 
-    if args.config_cmd == "export-dbt":
-        return handle_dbt_export(args)
-
     return 0
-
-
-def handle_dbt_export(args) -> int:
-    """Export YAML configuration or active warehouse metadata into dbt_idr seed CSVs."""
-    from idr_core.config import config_to_dbt_seeds, load_config, sql_to_config
-
-    try:
-        if getattr(args, "file", None):
-            config = load_config(args.file)
-        else:
-            adapter = get_adapter(args)
-            try:
-                config = sql_to_config(adapter)
-            finally:
-                adapter.close()
-            if not config.get("sources"):
-                print("❌ No active sources found in warehouse metadata.")
-                return 1
-
-        written = config_to_dbt_seeds(config, output_dir=args.output_dir)
-        print(f"✅ Exported {len(written)} dbt_idr seed CSVs to {os.path.abspath(args.output_dir)}:")
-        for name, path in written.items():
-            print(f"   - {name} -> {path}")
-        return 0
-    except Exception as e:
-        print(f"❌ Failed to export dbt seeds: {e}")
-        return 1
 
 
 def handle_run(args) -> int:

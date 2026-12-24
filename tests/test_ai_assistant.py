@@ -92,7 +92,11 @@ def test_llm_client_masks_pii_for_cloud_and_preserves_for_ollama():
             return _fake_http_response({"candidates": [{"content": {"parts": [{"text": "OK"}]}}]})
         return _fake_http_response({"choices": [{"message": {"content": "OK"}}]})
 
-    with patch("urllib.request.urlopen", side_effect=_mock_urlopen):
+    class _FakeOpener:
+        def open(self, req, timeout=45.0):
+            return _mock_urlopen(req, timeout=timeout)
+
+    with patch("urllib.request.build_opener", return_value=_FakeOpener()):
         # 1. Local Ollama: unmasked by default
         ollama_client = LLMClient(LLMConfig(provider="ollama", model="llama3.2"))
         assert ollama_client.chat([{"role": "user", "content": "Check alice@shop.com"}]) == "OK"
@@ -172,7 +176,11 @@ def test_explain_and_triage_with_duckdb():
             )
         return _fake_http_response({"choices": [{"message": {"content": "- Merged on email"}}]})
 
-    with patch("urllib.request.urlopen", side_effect=_mock_urlopen):
+    class _FakeOpener:
+        def open(self, req, timeout=45.0):
+            return _mock_urlopen(req, timeout=timeout)
+
+    with patch("urllib.request.build_opener", return_value=_FakeOpener()):
         cloud_client = LLMClient(LLMConfig(provider="openai", api_key="sk-1"))
         exp = explain_cluster_with_ai(adapter, "cl_1", client=cloud_client)
         assert exp["pii_masked"] is True
@@ -210,10 +218,11 @@ def test_api_ai_endpoints_and_cli(capsys, monkeypatch):
     assert "sk-secret" not in resp2.text
 
     # CLI `idr ai test`
-    with patch(
-        "urllib.request.urlopen",
-        return_value=_fake_http_response({"choices": [{"message": {"content": "OK"}}]}),
-    ):
+    class _FakeCliOpener:
+        def open(self, req, timeout=45.0):
+            return _fake_http_response({"choices": [{"message": {"content": "OK"}}]})
+
+    with patch("urllib.request.build_opener", return_value=_FakeCliOpener()):
         rc = cli_main(["ai", "test", "--provider", "ollama", "--model", "llama3.2"])
         assert rc == 0
         assert "Connected to ollama (llama3.2)" in capsys.readouterr().out

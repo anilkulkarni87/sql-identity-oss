@@ -217,9 +217,13 @@ def _build_escalation_client(
     if not escalate_provider and not escalate_model:
         return None
     from .llm import LLMConfig, api_key_for_provider, infer_provider_from_model
+    from .warehouse_ai import validate_provider_for_dialect
 
     inferred_prov, clean_model = infer_provider_from_model(escalate_model, escalate_provider)
     prov = (inferred_prov or base_client.config.provider).strip().lower()
+    err = validate_provider_for_dialect(prov, getattr(adapter, "dialect", None))
+    if err:
+        raise ValueError(err)
     same_provider = prov == base_client.config.provider.strip().lower()
     cfg = LLMConfig(
         provider=prov,

@@ -637,8 +637,13 @@ class AIReviewService:
             )
         )
         findings.extend(build_coverage_gap_findings(config, tel, evaluated_types))
+        skipped_tbl = (
+            "idr_work.skipped_identifier_groups_dry"
+            if scoped.table_exists("idr_work.skipped_identifier_groups_dry")
+            else "idr_out.skipped_identifier_groups"
+        )
         skipped = scoped.query(
-            "SELECT identifier_type, COUNT(*) n, MIN(group_size) min_group, MAX(group_size) max_group FROM idr_out.skipped_identifier_groups WHERE run_id = ? GROUP BY identifier_type",
+            f"SELECT identifier_type, COUNT(*) n, MIN(group_size) min_group, MAX(group_size) max_group FROM {skipped_tbl} WHERE run_id = ? GROUP BY identifier_type",
             params=[run_id],
         )
         skipped = [

@@ -1,7 +1,7 @@
 # SQL Identity Resolution Makefile
 # One-liner commands for common operations
 
-.PHONY: demo test docs clean install help lint benchmark generate
+.PHONY: demo test docs clean install help lint benchmark generate ui-sync dab-validate snowflake-package
 
 # Default target
 help:
@@ -76,3 +76,15 @@ lint:
 benchmark:
 	@echo "Running scale & MCP benchmark..."
 	python tools/scale_test/run_scale_and_mcp_benchmark.py --rows=250000 --incr-rows=10000
+
+# Rebuild React UI and sync static assets served by idr_api/static/
+ui-sync:
+	cd idr_ui && npm run build && rm -rf ../idr_api/static/* && cp -R dist/* ../idr_api/static/
+
+# Validate Databricks Asset Bundle (DAB) strictly
+dab-validate:
+	databricks bundle validate --strict --target dev
+
+# Build Python wheel and validate Snowflake Native App package
+snowflake-package:
+	bash scripts/package_snowflake_native_app.sh

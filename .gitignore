@@ -3,13 +3,6 @@
 *.duckdb.wal
 *.parquet
 
-# dbt integration tests
-dbt_idr/integration_tests/target/
-dbt_idr/integration_tests/logs/
-dbt_idr/integration_tests/dbt_packages/
-dbt_idr/integration_tests/.user.yml
-dbt_idr/integration_tests/package-lock.yml
-
 # dbt general
 dbt_packages/
 target/
@@ -77,6 +70,9 @@ idr_api/static/
 
 # Benchmarks
 benchmarks/data/
+
+# Snowflake Native App staged wheel artifact
+deployment/snowflake/native_app/python/
 
 #Docs
 frontier_model.md

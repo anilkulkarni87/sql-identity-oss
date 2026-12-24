@@ -42,6 +42,7 @@ trap 'rm -rf "$STAGING_DIR"' EXIT
 cp app.yaml requirements.txt pyproject.toml "$STAGING_DIR/"
 rsync -a --exclude='__pycache__' --exclude='*.pyc' --exclude='.DS_Store' idr_core/ "$STAGING_DIR/idr_core/"
 rsync -a --exclude='__pycache__' --exclude='*.pyc' --exclude='.DS_Store' idr_api/ "$STAGING_DIR/idr_api/"
+rsync -a --exclude='__pycache__' --exclude='*.pyc' --exclude='.DS_Store' idr_mcp/ "$STAGING_DIR/idr_mcp/"
 
 echo "4. Creating app '${APP_NAME}' (if not already created)..."
 databricks apps create "${APP_NAME}" 2>/dev/null || true

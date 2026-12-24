@@ -58,7 +58,7 @@ Core dependencies installed automatically: `pyyaml`, `pydantic`.
 | `bigquery` | `google-cloud-bigquery`, `pandas`, `db-dtypes` | Google Cloud BigQuery adapter |
 | `databricks` | `databricks-sql-connector` | Databricks SQL Warehouse / Unity Catalog adapter |
 | `api` | `fastapi`, `uvicorn`, `PyJWT[crypto]`, `httpx`, `prometheus-client` | FastAPI backend, OIDC auth, and React Web UI server (`idr ui`) |
-| `mcp` | `mcp[fastmcp]` | Model Context Protocol server (`idr mcp`, 39 base tools) |
+| `mcp` | `mcp[fastmcp]` | Model Context Protocol server (`idr mcp`, 38 base tools) |
 | `context` | `mcp[fastmcp]` | Governed Domain Context CLI & MCP server (`idr-context`, 9 context tools) |
 | `enterprise` | `redis` | Distributed Redis session lease store for multi-replica API deployments |
 | `all` | All warehouse, `api`, `mcp`, `context`, and `enterprise` packages | Full installation across all engines and interfaces |
@@ -119,7 +119,7 @@ Start the integrated FastAPI + React Web UI server with a single command:
 idr ui
 
 # Or pre-connect a specific DuckDB file
-idr ui --db demo.duckdb
+IDR_DATABASE=demo.duckdb idr ui
 ```
 
 Open **[http://127.0.0.1:8000](http://127.0.0.1:8000)** in your browser to:
@@ -149,7 +149,7 @@ Both the CLI (`idr`) and the Web UI (`idr ui`) automatically discover local clou
 
 ## 4. Downstream Consumption & Reverse-ETL SQL Cookbook
 
-Once `idr run` finishes, all resolved outputs live in `idr_out.*` inside your warehouse—ready for BI, dbt models, or Reverse ETL tools (Hightouch, Census, RudderStack).
+Once `idr run` finishes, all resolved outputs live in `idr_out.*` inside your warehouse—ready for BI or Reverse ETL tools (Hightouch, Census, RudderStack).
 
 ### Recipe 1: Join `resolved_id` Back to Fact & Event Tables
 
@@ -249,7 +249,7 @@ uvx --from "sql-identity-resolution[duckdb,api] @ https://github.com/anilkulkarn
 
 # Or install globally with pipx
 pipx install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
-idr demo --rows 10000 --port 8000
+IDR_DATABASE=quickstart_demo.duckdb idr demo --rows 10000 --port 8000
 ```
 
 `idr demo` generates a synthetic DuckDB dataset, runs the full identity resolution pipeline, and launches the bundled Explorer UI at `http://127.0.0.1:8000`. Remote HTTP `/mcp` is **disabled by default** (`IDR_ENABLE_REMOTE_MCP=false`); use `idr mcp` or `idr-context mcp` over `stdio` for local desktop AI clients, or see [Security & Hardening](security.md) before enabling remote `/mcp`.

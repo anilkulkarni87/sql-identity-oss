@@ -12,7 +12,7 @@ This 5-minute walkthrough takes you from zero to resolved entities, quality-chec
 
 ## Step 1: Install `v0.9.0`
 
-Install the pre-built wheel with DuckDB, Web UI/API, base MCP (`39` tools), and `idr-context` (`9` tools):
+Install the pre-built wheel with DuckDB, Web UI/API, base MCP (`38` tools), and `idr-context` (`9` tools):
 
 ```bash
 pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
@@ -26,9 +26,10 @@ Create a 10,000-row synthetic multi-source retail dataset and run the full 6-sta
 
 ```bash
 idr quickstart --rows 10000 --output demo.duckdb
+idr run -p duckdb --db demo.duckdb --mode FULL --emit-profile-provenance --emit-profile-quality
 ```
 
-This creates `idr_meta`, `idr_work`, and `idr_out` schemas in `demo.duckdb`, builds star-graph edges with anchor stabilization, computes cluster confidence scores, and materializes Golden Profiles.
+This creates `idr_meta`, `idr_work`, and `idr_out` schemas in `demo.duckdb`, builds star-graph edges with anchor stabilization, computes cluster confidence scores, and materializes Golden Profiles along with the opt-in `golden_profile_provenance` and `golden_profile_quality` tables used in Steps 3–5.
 
 > **Want to combine deterministic SQL with probabilistic matching?** See [Benchmarks: Accuracy & Multi-Warehouse Performance](benchmarks.md) to run Splink `5.0.0` or unsupervised TF-IDF into `external_edges` with full clustering parity.
 
@@ -52,7 +53,7 @@ idr explain <resolved_id> -p duckdb --db demo.duckdb --inspect-prompt
 Optionally launch the interactive Explorer & Identity Studio UI on loopback:
 
 ```bash
-idr ui --db demo.duckdb
+IDR_DATABASE=demo.duckdb idr ui
 ```
 
 Open `http://127.0.0.1:8000` to inspect the Cytoscape identity graph, Golden Record provenance, and manual stewardship overrides (`FORCE_LINK`, `DO_NOT_LINK`, `ISOLATE`).
@@ -131,4 +132,4 @@ To connect **Claude Desktop** or **Cursor**, add the `stdio` MCP server (see [Do
 - **Run on Snowflake, BigQuery, or Databricks**: [Supported Warehouses & Schema](warehouses-and-schema.md)
 - **Harden auth, RBAC, remote `/mcp`, and RTBF**: [Security & Hardening](security.md)
 - **Deep-dive into `idr-context` policies & tools**: [Domain Context & Governed Agent MCP](domain-context.md)
-- **Automate with dbt, FastAPI, or webhooks**: [Interfaces, MCP & dbt](interfaces-and-dbt.md)
+- **Automate with FastAPI, MCP, or webhooks**: [Interfaces, API & MCP](interfaces-and-dbt.md)

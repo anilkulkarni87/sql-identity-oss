@@ -7,14 +7,12 @@ Decomposed into cohesive, bounded submodules (`<= 800` lines each) while preserv
 - `sql_helpers`: Dialect-specific UPSERT (`ON CONFLICT` / `MERGE INTO`) and literal formatting
 - `loader`: YAML loading (`load_config`) and top-level schema validation (`validate_config`)
 - `roundtrip_sql`: Co-located `config_to_sql` and `sql_to_config`
-- `dbt_export`: `config_to_dbt_seeds` CSV export for `dbt_idr`
 - `warehouse_sync`: `apply_config_to_warehouse`, `config_snapshot` history, dry-run meta backup/restore
 - `graph_diff`: `compute_dry_run_summary` and `compute_lens_diff`
 """
 
 from __future__ import annotations
 
-from .dbt_export import config_to_dbt_seeds
 from .graph_diff import compute_dry_run_summary, compute_lens_diff
 from .loader import HAS_YAML, load_config, validate_config
 from .roundtrip_sql import config_to_sql, sql_to_config
@@ -53,7 +51,6 @@ __all__ = [
     "build_where_clause",
     "compute_dry_run_summary",
     "compute_lens_diff",
-    "config_to_dbt_seeds",
     "config_to_sql",
     "get_attr_expr",
     "get_config_snapshots",

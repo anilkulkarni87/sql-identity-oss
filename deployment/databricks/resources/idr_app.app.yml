@@ -1,0 +1,12 @@
+resources:
+  apps:
+    sql_idr_app:
+      name: ${var.app_name}
+      description: "SQL Identity Resolution Workbench & MCP Server"
+      source_code_path: ../../..
+      resources:
+        - name: sql-warehouse
+          description: "Serverless SQL Warehouse used by the SQL-IDR app and /mcp endpoint"
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: CAN_USE

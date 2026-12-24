@@ -316,7 +316,7 @@ Every cluster ID transition (`m.resolved_id != l.label`) is upserted into `idr_o
 
 ## 6. External Probabilistic & ML Edges (`external_edges`)
 
-For teams that compute probabilistic or machine-learning entity links outside SQL (using **Splink**, **Zingg**, **dbt**, or Python/Spark record-linkage pipelines), IDR provides first-class `external_edges` ingestion via `idr_meta.external_edge_source`:
+For teams that compute probabilistic or machine-learning entity links outside SQL (using **Splink**, **Zingg**, or Python/Spark record-linkage pipelines), IDR provides first-class `external_edges` ingestion via `idr_meta.external_edge_source`:
 
 ```mermaid
 flowchart TD
@@ -354,7 +354,7 @@ When invoked with `--dry-run` or via the **Dry Run Preview** checkbox in the Web
     LEFT JOIN idr_out.identity_resolved_membership_current m ON e.entity_key = m.entity_key;
     ```
 
-3. **Zero Production Mutation**: The dry run writes zero records to `idr_out`, saves execution telemetry with run prefix `dry_run_*` in `idr_meta.run_history`, and presents the impact summary directly in the UI.
+3. **Zero Production Mutation**: The dry run writes zero records to `idr_out` (except `dry_run_results` / `dry_run_summary`), saves execution telemetry with run prefix `dry_run_*` in `idr_out.run_history`, and presents the impact summary directly in the UI. If label propagation does not converge within `max_iters`, Stage 5 raises `GraphNotConverged` rather than publishing a partial partition.
 
 ---
 
@@ -376,18 +376,14 @@ For empirical execution times across 6.3M entities and 15 tables on DuckDB (94s)
 
 > **In Plain English:** A cluster linked by **4 independent identifiers** (email + phone + loyalty ID + address) is far more trustworthy than a cluster linked by just 1. Conversely, if **296 people** all share the exact same value, that's likely a shared household or corporate hub—so we **penalize high fan-out** to surface risky over-merges at the bottom of the confidence ranking.
 
-For multi-entity clusters ($|C| > 1$), `sql-identity-resolution` computes a continuous confidence score in $(0, 1]$ by combining **Noisy-OR identifier corroboration** with **square-root fan-out damping**:
+For multi-entity clusters ($|C| > 1$), `OutputStage.compute_confidence_scores()` computes a continuous confidence score in `[0.05, 0.995]` from **corroboration tiers** (`edge_diversity` + source diversity bonus + `+0.005` extra-edge bonus) multiplied by **square-root fan-out damping** over `subject_fanout`:
 
-$$
-P_{\text{corrob}}(C) = 1 - \prod_{t \in T(C)} (1 - w_t), \qquad
-f_{\text{fanout}}(C) = \min\!\left(1.0, \; \frac{2}{\sqrt{\max_{i \in C} \text{fanout}(i)}}\right)
-$$
+- **Singletons** ($|C| = 1$): receive `1.0` with reason `'SINGLETON_NO_MATCH_REQUIRED'`.
+- **Corroborated clusters (`edge_diversity >= 2`)**: base tiers from `0.840` (`edge_diversity = 2`) up to `0.980` (`edge_diversity >= 6`), plus a source-diversity bonus (`0.015`–`0.035` scaled by distinct sources) and `+0.005` when `edge_count > cluster_size - 1`.
+- **Single-rule clusters (`edge_diversity = 1`)**: `max_fidelity * connectivity_ratio`, where `connectivity_ratio = min(1.0, edge_count / max(1, cluster_size - 1))`.
+- **Fan-out damping**: `min(1.0, sqrt(max(2, fanout_threshold)) / sqrt(max(2, fanout_threshold, subject_fanout)))`, clamped to `[0.05, 0.995]` and rounded to `3` decimal places (`idr_core/stages/output.py`).
 
-$$
-\text{confidence\_score}(C) = \text{round}\!\Big( P_{\text{corrob}}(C) \cdot f_{\text{fanout}}(C) \cdot \big(0.85 + 0.15 \cdot s_{\text{div}}(C)\big), \; 4 \Big)
-$$
-
-where $T(C)$ is the set of distinct identifier types supporting cluster $C$, $w_t \in (0, 1)$ is the identifier-type reliability weight, $\text{fanout}(i)$ is the maximum number of entities sharing a single identifier value in $C$, and $s_{\text{div}}(C) \in [0, 1]$ measures source-system diversity. Singletons ($|C| = 1$) receive `1.0` with reason `'SINGLETON_NO_MATCH_REQUIRED'` so they never pollute multi-entity triage queues.
+Working labels live in `idr_work.lp_labels` during propagation and are persisted to `idr_out.identity_resolved_membership_current` once converged.
 
 ---
 

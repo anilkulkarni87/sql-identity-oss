@@ -85,80 +85,90 @@ class GraphStage(BaseStage):
                 )
             """)
 
-            # 1. DO_NOT_LINK: remove direct edges and shared-anchor edges between blocked pairs
-            dnl_rows = self.adapter.query("""
-                SELECT entity_key_a, entity_key_b
-                FROM idr_meta.identity_override
-                WHERE is_active = TRUE AND UPPER(override_type) = 'DO_NOT_LINK'
-            """)
-            for row in dnl_rows:
-                a = self._validate_metadata_value(
-                    row["entity_key_a"], "expr", "override.entity_key_a"
-                )
-                b = self._validate_metadata_value(
-                    row["entity_key_b"], "expr", "override.entity_key_b"
-                )
-                high_key = max(a, b)
-                # Remove direct edge between a and b
-                self.adapter.execute(f"""
-                    DELETE FROM idr_work.edges_new
-                    WHERE (left_entity_key = '{a}' AND right_entity_key = '{b}')
-                       OR (left_entity_key = '{b}' AND right_entity_key = '{a}')
-                """)
-                # Detach high_key from the true anchor of any shared identifier group containing both low_key and high_key
-                low_key = min(a, b)
-                self.adapter.execute(f"""
-                    DELETE FROM idr_work.edges_new
-                    WHERE left_entity_key = '{high_key}'
-                      AND right_entity_key IN (
-                          SELECT MIN(i.entity_key)
-                          FROM idr_work.identifiers_all i
-                          JOIN (
-                              SELECT identifier_type, identifier_value_norm
-                              FROM idr_work.identifiers_all
-                              WHERE entity_key IN ('{low_key}', '{high_key}')
-                              GROUP BY identifier_type, identifier_value_norm
-                              HAVING COUNT(DISTINCT entity_key) = 2
-                          ) shared ON i.identifier_type = shared.identifier_type
-                                  AND i.identifier_value_norm = shared.identifier_value_norm
-                          GROUP BY i.identifier_type, i.identifier_value_norm
+            # 1. DO_NOT_LINK: set-based removal of direct edges and shared-anchor edges (zero Python string interpolation)
+            self.adapter.execute("""
+                DELETE FROM idr_work.edges_new
+                WHERE EXISTS (
+                    SELECT 1 FROM idr_meta.identity_override o
+                    WHERE o.is_active = TRUE
+                      AND UPPER(o.override_type) = 'DO_NOT_LINK'
+                      AND (
+                          (idr_work.edges_new.left_entity_key = o.entity_key_a AND idr_work.edges_new.right_entity_key = o.entity_key_b)
+                          OR (idr_work.edges_new.left_entity_key = o.entity_key_b AND idr_work.edges_new.right_entity_key = o.entity_key_a)
                       )
-                """)
-
-            # 2. FORCE_LINK: inject explicit edges and ensure entities exist in entities_delta
-            fl_rows = self.adapter.query("""
-                SELECT entity_key_a, entity_key_b, COALESCE(reason, 'FORCE_LINK') AS reason
-                FROM idr_meta.identity_override
-                WHERE is_active = TRUE AND UPPER(override_type) = 'FORCE_LINK'
+                )
             """)
-            for row in fl_rows:
-                a = self._validate_metadata_value(
-                    row["entity_key_a"], "expr", "override.entity_key_a"
+            self.adapter.execute("""
+                DELETE FROM idr_work.edges_new
+                WHERE EXISTS (
+                    SELECT 1 FROM idr_meta.identity_override o
+                    WHERE o.is_active = TRUE
+                      AND UPPER(o.override_type) = 'DO_NOT_LINK'
+                      AND idr_work.edges_new.left_entity_key = CASE WHEN o.entity_key_a > o.entity_key_b THEN o.entity_key_a ELSE o.entity_key_b END
+                      AND EXISTS (
+                          SELECT 1 FROM idr_work.identifiers_all ia
+                          JOIN idr_work.identifiers_all ib
+                            ON ia.identifier_type = ib.identifier_type
+                           AND ia.identifier_value_norm = ib.identifier_value_norm
+                          WHERE ia.entity_key = o.entity_key_a
+                            AND ib.entity_key = o.entity_key_b
+                            AND idr_work.edges_new.identifier_type = ia.identifier_type
+                            AND idr_work.edges_new.identifier_value_norm = ia.identifier_value_norm
+                      )
                 )
-                b = self._validate_metadata_value(
-                    row["entity_key_b"], "expr", "override.entity_key_b"
+            """)
+
+            # 2. FORCE_LINK: set-based edge injection (skipping isolated endpoints)
+            float_type = self._dialect.get("float_type", "DOUBLE")
+            split_expr = self._dialect["split_part"]("ek.entity_key", ":", 1)
+            self.adapter.execute(f"""
+                INSERT INTO idr_work.edges_new (left_entity_key, right_entity_key, identifier_type, identifier_value_norm, edge_score)
+                SELECT
+                    CASE WHEN o.entity_key_a > o.entity_key_b THEN o.entity_key_a ELSE o.entity_key_b END,
+                    CASE WHEN o.entity_key_a > o.entity_key_b THEN o.entity_key_b ELSE o.entity_key_a END,
+                    'MANUAL_OVERRIDE',
+                    'FORCE_LINK',
+                    CAST(1.0 AS {float_type})
+                FROM idr_meta.identity_override o
+                WHERE o.is_active = TRUE
+                  AND UPPER(o.override_type) = 'FORCE_LINK'
+                  AND o.entity_key_a IS NOT NULL
+                  AND o.entity_key_b IS NOT NULL
+                  AND o.entity_key_a != o.entity_key_b
+                  AND NOT EXISTS (
+                      SELECT 1 FROM idr_meta.identity_override iso
+                      WHERE iso.is_active = TRUE
+                        AND UPPER(iso.override_type) = 'ISOLATE'
+                        AND iso.entity_key_a IN (o.entity_key_a, o.entity_key_b)
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM idr_work.edges_new en
+                      WHERE en.left_entity_key = CASE WHEN o.entity_key_a > o.entity_key_b THEN o.entity_key_a ELSE o.entity_key_b END
+                        AND en.right_entity_key = CASE WHEN o.entity_key_a > o.entity_key_b THEN o.entity_key_b ELSE o.entity_key_a END
+                  )
+            """)
+            self.adapter.execute(f"""
+                INSERT INTO idr_work.entities_delta (run_id, table_id, entity_key, watermark_value)
+                SELECT DISTINCT
+                    '{self.run_id}',
+                    CASE WHEN POSITION(':' IN ek.entity_key) > 0 THEN {split_expr} ELSE 'manual' END,
+                    ek.entity_key,
+                    NULL
+                FROM (
+                    SELECT entity_key_a AS entity_key
+                    FROM idr_meta.identity_override
+                    WHERE is_active = TRUE AND UPPER(override_type) = 'FORCE_LINK'
+                      AND entity_key_a IS NOT NULL AND entity_key_b IS NOT NULL AND entity_key_a != entity_key_b
+                    UNION
+                    SELECT entity_key_b AS entity_key
+                    FROM idr_meta.identity_override
+                    WHERE is_active = TRUE AND UPPER(override_type) = 'FORCE_LINK'
+                      AND entity_key_a IS NOT NULL AND entity_key_b IS NOT NULL AND entity_key_a != entity_key_b
+                ) ek
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM idr_work.entities_delta ed WHERE ed.entity_key = ek.entity_key
                 )
-                if a == b:
-                    continue
-                left_k, right_k = (a, b) if a > b else (b, a)
-                float_type = self._dialect.get("float_type", "DOUBLE")
-                self.adapter.execute(f"""
-                    INSERT INTO idr_work.edges_new (left_entity_key, right_entity_key, identifier_type, identifier_value_norm, edge_score)
-                    SELECT '{left_k}', '{right_k}', 'MANUAL_OVERRIDE', 'FORCE_LINK', CAST(1.0 AS {float_type})
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM idr_work.edges_new
-                        WHERE left_entity_key = '{left_k}' AND right_entity_key = '{right_k}'
-                    )
-                """)
-                for ekey in (a, b):
-                    tbl_prefix = ekey.split(":", 1)[0] if ":" in ekey else "manual"
-                    self.adapter.execute(f"""
-                        INSERT INTO idr_work.entities_delta (run_id, table_id, entity_key, watermark_value)
-                        SELECT '{self.run_id}', '{tbl_prefix}', '{ekey}', NULL
-                        WHERE NOT EXISTS (
-                            SELECT 1 FROM idr_work.entities_delta WHERE entity_key = '{ekey}'
-                        )
-                    """)
+            """)
         except Exception as e:
             self.logger.warning(f"Failed to apply post-edge overrides: {e}")
 
@@ -171,9 +181,9 @@ class GraphStage(BaseStage):
         self._apply_pre_edge_overrides()
 
         max_allowed_expr = (
-            f"LEAST(COALESCE(MAX(max_group_size), 10000), {int(self.config.max_group_size)})"
+            f"LEAST(COALESCE(MIN(max_group_size), 10000), {int(self.config.max_group_size)})"
             if getattr(self.config, "max_group_size", None)
-            else "COALESCE(MAX(max_group_size), 10000)"
+            else "COALESCE(MIN(max_group_size), 10000)"
         )
 
         # This uses the N-1 edge approach (anchor-based) instead of N² fully connected.
@@ -200,7 +210,7 @@ class GraphStage(BaseStage):
                         LOWER(COALESCE(NULLIF(TRIM(st.entity_kind), ''), 'person')) AS entity_kind,
                         i.identifier_type,
                         i.identifier_value_norm,
-                        MAX(i.max_group_size) AS max_group_size
+                        MIN(i.max_group_size) AS max_group_size
                     FROM idr_work.identifiers_all i
                     LEFT JOIN idr_meta.source_table st
                         ON st.table_id = {src_prefix_expr}
@@ -249,7 +259,7 @@ class GraphStage(BaseStage):
                         entity_key,
                         identifier_type,
                         identifier_value_norm,
-                        MAX(max_group_size) AS max_group_size
+                        MIN(max_group_size) AS max_group_size
                     FROM idr_work.identifiers_all
                     WHERE identifier_value_norm IS NOT NULL
                       AND LENGTH(TRIM(identifier_value_norm)) > 0
@@ -293,35 +303,102 @@ class GraphStage(BaseStage):
                     "External edge sources skipped (--strict deterministic mode)"
                 )
         else:
-            ingest_external_edges(self, self.run_mode)
+            ext_ingested = ingest_external_edges(self, self.run_mode)
+            if (
+                ext_ingested > 0
+                and self.run_mode == "INCR"
+                and self.adapter.table_exists("idr_out.identity_resolved_membership_current")
+            ):
+                # Expand entities_delta to include full existing clusters of external edge endpoints
+                # so INCR label propagation never tears existing clusters apart.
+                split_expr = self._dialect["split_part"]("ep.entity_key", ":", 1)
+                self.adapter.execute(f"""
+                    INSERT INTO idr_work.entities_delta (run_id, table_id, entity_key, watermark_value)
+                    SELECT DISTINCT
+                        '{self.run_id}',
+                        {split_expr},
+                        ep.entity_key,
+                        NULL
+                    FROM (
+                        SELECT left_entity_key AS entity_key FROM idr_work.external_edges_staged WHERE is_hub_skipped = 0
+                        UNION
+                        SELECT right_entity_key AS entity_key FROM idr_work.external_edges_staged WHERE is_hub_skipped = 0
+                        UNION
+                        SELECT m2.entity_key
+                        FROM (
+                            SELECT left_entity_key AS entity_key FROM idr_work.external_edges_staged WHERE is_hub_skipped = 0
+                            UNION
+                            SELECT right_entity_key AS entity_key FROM idr_work.external_edges_staged WHERE is_hub_skipped = 0
+                        ) ext_ep
+                        JOIN idr_out.identity_resolved_membership_current m1 ON m1.entity_key = ext_ep.entity_key
+                        JOIN idr_out.identity_resolved_membership_current m2 ON m2.resolved_id = m1.resolved_id
+                    ) ep
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM idr_work.entities_delta ed
+                        WHERE ed.run_id = '{self.run_id}' AND ed.entity_key = ep.entity_key
+                    )
+                """)
 
         self._apply_post_edge_overrides()
 
-        # Log skipped groups (optional - table may not exist)
+        # Log skipped groups (dry_run writes to idr_work staging so idr_out stays untouched)
         try:
-            self.adapter.execute(f"""
-                INSERT INTO idr_out.skipped_identifier_groups
-                (run_id, identifier_type, identifier_value_norm, group_size, max_allowed, sample_entity_keys, reason, skipped_at)
-                SELECT
-                    '{self.run_id}' as run_id,
-                    identifier_type,
-                    identifier_value_norm,
-                    group_size,
-                    max_allowed,
-                    '' as sample_entity_keys,
-                    'EXCEEDED_MAX_GROUP_SIZE' as reason,
-                    {self._dialect["current_timestamp"]} as skipped_at
-                FROM (
-                    SELECT
-                        identifier_type,
-                        identifier_value_norm,
-                        COUNT(*) as group_size,
-                        {max_allowed_expr} as max_allowed
-                    FROM idr_work.identifiers_all
+            skipped_src = (
+                f"""
+                    SELECT identifier_type, identifier_value_norm, COUNT(*) AS group_size, {max_allowed_expr} AS max_allowed
+                    FROM (
+                        SELECT i.entity_key, LOWER(COALESCE(NULLIF(TRIM(st.entity_kind), ''), 'person')) AS entity_kind,
+                               i.identifier_type, i.identifier_value_norm, MIN(i.max_group_size) AS max_group_size
+                        FROM idr_work.identifiers_all i
+                        LEFT JOIN idr_meta.source_table st ON st.table_id = {src_prefix_expr}
+                        WHERE i.identifier_value_norm IS NOT NULL AND LENGTH(TRIM(i.identifier_value_norm)) > 0
+                        GROUP BY i.entity_key, LOWER(COALESCE(NULLIF(TRIM(st.entity_kind), ''), 'person')), i.identifier_type, i.identifier_value_norm
+                    ) d
+                    GROUP BY entity_kind, identifier_type, identifier_value_norm
+                    HAVING COUNT(*) > {max_allowed_expr}
+                """
+                if multi_kind
+                else f"""
+                    SELECT identifier_type, identifier_value_norm, COUNT(*) AS group_size, {max_allowed_expr} AS max_allowed
+                    FROM (
+                        SELECT entity_key, identifier_type, identifier_value_norm, MIN(max_group_size) AS max_group_size
+                        FROM idr_work.identifiers_all
+                        WHERE identifier_value_norm IS NOT NULL AND LENGTH(TRIM(identifier_value_norm)) > 0
+                        GROUP BY entity_key, identifier_type, identifier_value_norm
+                    ) d
                     GROUP BY identifier_type, identifier_value_norm
                     HAVING COUNT(*) > {max_allowed_expr}
-                ) skipped
-            """)
+                """
+            )
+            if self.config and self.config.dry_run:
+                self.adapter.execute(f"""
+                    CREATE OR REPLACE TABLE idr_work.skipped_identifier_groups_dry AS
+                    SELECT
+                        '{self.run_id}' as run_id,
+                        identifier_type,
+                        identifier_value_norm,
+                        group_size,
+                        max_allowed,
+                        '' as sample_entity_keys,
+                        'EXCEEDED_MAX_GROUP_SIZE' as reason,
+                        {self._dialect["current_timestamp"]} as skipped_at
+                    FROM ({skipped_src}) skipped
+                """)
+            else:
+                self.adapter.execute(f"""
+                    INSERT INTO idr_out.skipped_identifier_groups
+                    (run_id, identifier_type, identifier_value_norm, group_size, max_allowed, sample_entity_keys, reason, skipped_at)
+                    SELECT
+                        '{self.run_id}' as run_id,
+                        identifier_type,
+                        identifier_value_norm,
+                        group_size,
+                        max_allowed,
+                        '' as sample_entity_keys,
+                        'EXCEEDED_MAX_GROUP_SIZE' as reason,
+                        {self._dialect["current_timestamp"]} as skipped_at
+                    FROM ({skipped_src}) skipped
+                """)
         except Exception:
             pass  # Table may have different schema
 
@@ -413,7 +490,9 @@ class GraphStage(BaseStage):
                     excl_edge_filter = ""
                     if self.adapter.table_exists("idr_meta.identifier_exclusion"):
                         excl_e = self._exclusion_match_predicate(
-                            "e.identifier_type", "e.identifier_value_norm"
+                            "e.identifier_type",
+                            "e.identifier_value_norm",
+                            dialect=self.adapter.dialect,
                         )
                         excl_edge_filter = f"AND NOT {excl_e}"
                     existing_edges_sql = f"""
@@ -616,12 +695,14 @@ class GraphStage(BaseStage):
             )
 
     def _resolve_transitive_do_not_link_conflicts(self, max_iters: int) -> int:
-        """Sever multi-hop transitive bridges for any DO_NOT_LINK pair sharing a converged label."""
+        """Sever multi-hop transitive bridges for any DO_NOT_LINK pair sharing a converged label (set-based SQL)."""
         try:
             if not self.adapter.table_exists("idr_meta.identity_override"):
                 return 0
-            conflicts = self.adapter.query("""
-                SELECT o.entity_key_a, o.entity_key_b
+            self.adapter.execute("""
+                CREATE OR REPLACE TABLE idr_work.dnl_conflict_keys AS
+                SELECT DISTINCT
+                    CASE WHEN o.entity_key_a > o.entity_key_b THEN o.entity_key_a ELSE o.entity_key_b END AS entity_key
                 FROM idr_meta.identity_override o
                 JOIN idr_work.lp_labels la ON la.entity_key = o.entity_key_a
                 JOIN idr_work.lp_labels lb ON lb.entity_key = o.entity_key_b
@@ -629,32 +710,25 @@ class GraphStage(BaseStage):
                   AND UPPER(o.override_type) = 'DO_NOT_LINK'
                   AND la.label = lb.label
             """)
-            if not conflicts:
+            conflict_cnt = int(
+                self.adapter.query_one("SELECT COUNT(*) FROM idr_work.dnl_conflict_keys") or 0
+            )
+            if conflict_cnt == 0:
+                self.adapter.execute("DROP TABLE IF EXISTS idr_work.dnl_conflict_keys")
                 return 0
 
-            high_keys = sorted(
-                {
-                    max(
-                        self._validate_metadata_value(
-                            row["entity_key_a"], "expr", "override.entity_key_a"
-                        ),
-                        self._validate_metadata_value(
-                            row["entity_key_b"], "expr", "override.entity_key_b"
-                        ),
-                    )
-                    for row in conflicts
-                }
-            )
-            high_keys_in = ", ".join(f"'{k}'" for k in high_keys)
-            self.adapter.execute(f"""
+            self.adapter.execute("""
                 DELETE FROM idr_work.lp_edges
-                WHERE src IN ({high_keys_in}) OR dst IN ({high_keys_in})
+                WHERE src IN (SELECT entity_key FROM idr_work.dnl_conflict_keys)
+                   OR dst IN (SELECT entity_key FROM idr_work.dnl_conflict_keys)
             """)
             if self.adapter.table_exists("idr_work.edges_new"):
-                self.adapter.execute(f"""
+                self.adapter.execute("""
                     DELETE FROM idr_work.edges_new
-                    WHERE left_entity_key IN ({high_keys_in}) OR right_entity_key IN ({high_keys_in})
+                    WHERE left_entity_key IN (SELECT entity_key FROM idr_work.dnl_conflict_keys)
+                       OR right_entity_key IN (SELECT entity_key FROM idr_work.dnl_conflict_keys)
                 """)
+            self.adapter.execute("DROP TABLE IF EXISTS idr_work.dnl_conflict_keys")
 
             # Re-initialize and re-converge on remaining lp_edges
             edge_cnt = self.adapter.query_one("SELECT COUNT(*) FROM idr_work.lp_edges") or 0
@@ -926,11 +1000,14 @@ class GraphStage(BaseStage):
         else:
             src_pred = "1=1"
 
+        del_filter = ""
+        if self.run_mode == "INCR" and self.adapter.table_exists("idr_work.deleted_no_wm_entities"):
+            del_filter = "AND entity_key NOT IN (SELECT entity_key FROM idr_work.deleted_no_wm_entities)"
         self.adapter.execute(f"""
             CREATE OR REPLACE TABLE idr_work.entities_lens AS
             SELECT DISTINCT entity_key
             FROM idr_work.entities_delta
-            WHERE run_id = '{self.run_id}' AND {src_pred}
+            WHERE run_id = '{self.run_id}' AND {src_pred} {del_filter}
         """)
 
         type_preds = ["1=1"]
@@ -969,7 +1046,9 @@ class GraphStage(BaseStage):
                     excl_filter = ""
                     if self.adapter.table_exists("idr_meta.identifier_exclusion"):
                         excl_e = self._exclusion_match_predicate(
-                            "e.identifier_type", "e.identifier_value_norm"
+                            "e.identifier_type",
+                            "e.identifier_value_norm",
+                            dialect=self.adapter.dialect,
                         )
                         excl_filter = f"AND NOT {excl_e}"
                     existing_edges_sql = f"""
@@ -1128,12 +1207,14 @@ class GraphStage(BaseStage):
         return {"lens_id": lens_id, "iterations": iterations, "clusters": clusters}
 
     def _resolve_lens_do_not_link_conflicts(self, max_iters: int) -> int:
-        """Sever remaining DO_NOT_LINK bridges (star-hub or multi-hop) in idr_work.lp_edges_lens."""
+        """Sever remaining DO_NOT_LINK bridges (star-hub or multi-hop) in idr_work.lp_edges_lens (set-based SQL)."""
         try:
             if not self.adapter.table_exists("idr_meta.identity_override"):
                 return 0
-            conflicts = self.adapter.query("""
-                SELECT o.entity_key_a, o.entity_key_b
+            self.adapter.execute("""
+                CREATE OR REPLACE TABLE idr_work.dnl_conflict_keys AS
+                SELECT DISTINCT
+                    CASE WHEN o.entity_key_a > o.entity_key_b THEN o.entity_key_a ELSE o.entity_key_b END AS entity_key
                 FROM idr_meta.identity_override o
                 JOIN idr_work.lp_labels_lens la ON la.entity_key = o.entity_key_a
                 JOIN idr_work.lp_labels_lens lb ON lb.entity_key = o.entity_key_b
@@ -1141,27 +1222,19 @@ class GraphStage(BaseStage):
                   AND UPPER(o.override_type) = 'DO_NOT_LINK'
                   AND la.label = lb.label
             """)
-            if not conflicts:
+            conflict_cnt = int(
+                self.adapter.query_one("SELECT COUNT(*) FROM idr_work.dnl_conflict_keys") or 0
+            )
+            if conflict_cnt == 0:
+                self.adapter.execute("DROP TABLE IF EXISTS idr_work.dnl_conflict_keys")
                 return 0
 
-            high_keys = sorted(
-                {
-                    max(
-                        self._validate_metadata_value(
-                            row["entity_key_a"], "expr", "override.entity_key_a"
-                        ),
-                        self._validate_metadata_value(
-                            row["entity_key_b"], "expr", "override.entity_key_b"
-                        ),
-                    )
-                    for row in conflicts
-                }
-            )
-            high_keys_in = ", ".join(f"'{k}'" for k in high_keys)
-            self.adapter.execute(f"""
+            self.adapter.execute("""
                 DELETE FROM idr_work.lp_edges_lens
-                WHERE src IN ({high_keys_in}) OR dst IN ({high_keys_in})
+                WHERE src IN (SELECT entity_key FROM idr_work.dnl_conflict_keys)
+                   OR dst IN (SELECT entity_key FROM idr_work.dnl_conflict_keys)
             """)
+            self.adapter.execute("DROP TABLE IF EXISTS idr_work.dnl_conflict_keys")
 
             edge_cnt = self.adapter.query_one("SELECT COUNT(*) FROM idr_work.lp_edges_lens") or 0
             extra_iters = 0

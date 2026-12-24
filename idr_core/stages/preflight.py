@@ -11,17 +11,30 @@ from .base import BaseStage
 class PreflightStage(BaseStage):
     """Validates environment and metadata before pipeline execution."""
 
-    def run(self) -> None:
+    def run(self, lock_ttl_seconds: int = 14400, force_unlock: bool = False) -> None:
         """Validate metadata configuration and prevent concurrent runs."""
-        # Clean up stale RUNNING runs (older than 4 hours) from previous failures
-        if self.adapter.dialect == "bigquery":
-            time_filter = "started_at < TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 4 HOUR)"
+        # Clean up stale RUNNING runs older than lock_ttl_seconds (or all if force_unlock)
+        ttl = max(1, int(lock_ttl_seconds))
+        if force_unlock:
+            time_filter = "1=1"
+        elif ttl % 3600 == 0:
+            hours = ttl // 3600
+            if self.adapter.dialect == "bigquery":
+                time_filter = f"started_at < TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {hours} HOUR)"
+            elif self.adapter.dialect == "snowflake":
+                time_filter = f"started_at < DATEADD('hour', -{hours}, CURRENT_TIMESTAMP())"
+            elif self.adapter.dialect == "databricks":
+                time_filter = f"started_at < TIMESTAMPADD(HOUR, -{hours}, CURRENT_TIMESTAMP())"
+            else:
+                time_filter = f"started_at < CURRENT_TIMESTAMP - INTERVAL '{hours} hours'"
+        elif self.adapter.dialect == "bigquery":
+            time_filter = f"started_at < TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {ttl} SECOND)"
         elif self.adapter.dialect == "snowflake":
-            time_filter = "started_at < DATEADD('hour', -4, CURRENT_TIMESTAMP())"
+            time_filter = f"started_at < DATEADD('second', -{ttl}, CURRENT_TIMESTAMP())"
         elif self.adapter.dialect == "databricks":
-            time_filter = "started_at < TIMESTAMPADD(HOUR, -4, CURRENT_TIMESTAMP())"
+            time_filter = f"started_at < TIMESTAMPADD(SECOND, -{ttl}, CURRENT_TIMESTAMP())"
         else:
-            time_filter = "started_at < CURRENT_TIMESTAMP - INTERVAL '4 hours'"
+            time_filter = f"started_at < CURRENT_TIMESTAMP - INTERVAL '{ttl} seconds'"
 
         # Ensure schema is up to date (Migration for v0.5.0)
         self._ensure_schema_upgrades()

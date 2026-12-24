@@ -156,22 +156,59 @@ class DatabricksAdapter(IDRAdapter):
 
     @staticmethod
     def _bind_spark_params(sql: str, params: Optional[List[Any]]) -> str:
-        """Bind positional '?' parameters safely for Spark SQL execution."""
+        """Bind positional '?' parameters safely for Spark SQL execution in a single pass."""
         if not params or "?" not in sql:
             return sql
-        bound = sql
-        for p in params:
-            if p is None:
-                lit = "NULL"
-            elif isinstance(p, bool):
-                lit = "TRUE" if p else "FALSE"
-            elif isinstance(p, (int, float)):
-                lit = str(p)
-            else:
-                escaped = str(p).replace("'", "''")
-                lit = f"'{escaped}'"
-            bound = bound.replace("?", lit, 1)
-        return bound
+        out: List[str] = []
+        i = 0
+        n = len(sql)
+        p_idx = 0
+        in_single_quote = False
+        while i < n:
+            ch = sql[i]
+            if in_single_quote:
+                out.append(ch)
+                if ch == "\\" and i + 1 < n:
+                    out.append(sql[i + 1])
+                    i += 2
+                    continue
+                if ch == "'":
+                    if i + 1 < n and sql[i + 1] == "'":
+                        out.append("'")
+                        i += 2
+                        continue
+                    in_single_quote = False
+                i += 1
+                continue
+            if ch == "'":
+                in_single_quote = True
+                out.append(ch)
+                i += 1
+                continue
+            if ch == "?":
+                if p_idx >= len(params):
+                    raise ValueError("More '?' placeholders than parameters provided.")
+                p = params[p_idx]
+                p_idx += 1
+                if p is None:
+                    lit = "NULL"
+                elif isinstance(p, bool):
+                    lit = "TRUE" if p else "FALSE"
+                elif isinstance(p, (int, float)):
+                    lit = str(p)
+                else:
+                    escaped = str(p).replace("\\", "\\\\").replace("'", "''")
+                    lit = f"'{escaped}'"
+                out.append(lit)
+                i += 1
+                continue
+            out.append(ch)
+            i += 1
+        if p_idx != len(params):
+            raise ValueError(
+                f"Parameter count mismatch: received {len(params)} param(s) for {p_idx} placeholder(s)."
+            )
+        return "".join(out)
 
     def query(self, sql: str, params: Optional[List[Any]] = None) -> List[Dict[str, Any]]:
         """Execute SQL and return results as list of dicts."""
@@ -275,7 +312,10 @@ class DatabricksAdapter(IDRAdapter):
 
     def get_table_columns(self, table_fqn: str) -> List[Dict[str, Any]]:
         """Get column names, types, and optional Unity Catalog comments/tags for a table (lowercase)."""
+        from ..config import validate_fqn
+
         # DESCRIBE returns col_name (0), data_type (1), comment (2)
+        validate_fqn(table_fqn, "table_fqn")
         table_fqn = self._rewrite_table_fqn(table_fqn)
         if self.is_spark:
             result = self.conn_obj.sql(f"DESCRIBE TABLE {table_fqn}").collect()
@@ -299,6 +339,9 @@ class DatabricksAdapter(IDRAdapter):
 
     def get_table_description(self, table_fqn: str) -> Optional[str]:
         """Best-effort fetch of Unity Catalog table comment from information_schema.tables."""
+        from ..config import validate_fqn
+
+        validate_fqn(table_fqn, "table_fqn")
         cache = getattr(self, "_table_descriptions", None)
         if cache is None:
             cache = {}

@@ -81,7 +81,6 @@ jobs:
           idr version
           idr quickstart --help
           idr ui --help
-          idr dbt export --help
 
       - name: Attest Python artifacts
         uses: actions/attest-build-provenance@v2

@@ -71,7 +71,6 @@ idr semantic inspect -p snowflake --json
 # Export BI / Warehouse-AI semantic models
 idr semantic export -p snowflake --format snowflake --schema idr_out -o semantic_view.yaml --json
 idr semantic export -p databricks --format databricks --catalog prod --schema idr_out -o metric_view.yaml --json
-idr semantic export -p duckdb --db warehouse.duckdb --format dbt -o ./dbt_models --json
 idr semantic export -p duckdb --db warehouse.duckdb --format manifest -o manifest.json --json
 
 # Preview or push single-statement COMMENT / SET OPTIONS DDL to warehouse metadata
@@ -83,7 +82,6 @@ idr semantic publish -p bigquery --project my-gcp-project --apply-comments --jso
 |---------------|--------|
 | `snowflake` | Cortex Analyst-compatible **Snowflake Semantic View YAML** (`tables`, `relationships`, `metrics`, `verified_queries`). |
 | `databricks` | Unity Catalog **Databricks Metric View YAML** (`version: "0.1"`, joins to quality & clusters). |
-| `dbt` | Portable `schema.yml` (`not_null`/`unique` tests, PII metadata) + MetricFlow `semantic_models.yml`. |
 | `manifest` | Canonical JSON schema for custom downstream catalogs and agents. |
 
 ---
@@ -127,4 +125,4 @@ idr segments list -p duckdb --db warehouse.duckdb --json
 |---------|-------------|
 | **MCP (`idr_mcp`)** | `get_semantic_catalog`, `export_semantic_spec`, `suggest_segments`, `preview_segment`, `materialize_segment`, and resource `idr://semantic/golden-catalog`. |
 | **FastAPI (`idr_api`)** | `GET /api/semantic/catalog`, `GET /api/semantic/export`, `POST /api/semantic/publish`, `GET/POST/DELETE /api/segments*`, `POST /api/segments/{id}/materialize`, `POST /api/segments/suggest`. |
-| **Web UI (`idr ui`)** | Navigate to **Semantic & Segments** (`/semantic`) for the Semantic Catalog inspector, Snowflake/Databricks/dbt spec exporter & warehouse comment publisher, and AI-assisted Segment Builder. |
+| **Web UI (`idr ui`)** | Navigate to **Semantic & Segments** (`/semantic`) for the Semantic Catalog inspector, Snowflake/Databricks spec exporter & warehouse comment publisher, and AI-assisted Segment Builder. |

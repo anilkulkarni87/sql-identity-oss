@@ -80,6 +80,7 @@ def config_to_sql(
             "entity_kind": entity_kind,
             "entity_key_expr": resolve_entity_key_expr(src, dialect),
             "watermark_column": wm_col,
+            "watermark_lookback_minutes": int(src.get("watermark_lookback_minutes") or 0),
             "deduplicate": bool(src.get("deduplicate", False)),
             "dedup_order_by": src.get("dedup_order_by"),
             "is_active": True,

@@ -168,7 +168,6 @@ def test_idr_core_config_public_api_contract():
         "build_where_clause",
         "compute_dry_run_summary",
         "compute_lens_diff",
-        "config_to_dbt_seeds",
         "config_to_sql",
         "get_attr_expr",
         "get_config_snapshots",
@@ -193,7 +192,6 @@ def test_idr_core_config_public_api_contract():
         "idr_core.config.sql_helpers",
         "idr_core.config.loader",
         "idr_core.config.roundtrip_sql",
-        "idr_core.config.dbt_export",
         "idr_core.config.warehouse_sync",
         "idr_core.config.graph_diff",
     ):

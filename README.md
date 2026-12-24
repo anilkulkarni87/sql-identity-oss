@@ -12,7 +12,7 @@
 
 **Resolve duplicate entities and publish governed golden profiles inside your own SQL warehouse — zero data movement, zero black-box ML, 100% SQL-auditable.**
 
-Run deterministically (plus optional Splink/ML `external_edges`) across **DuckDB, Snowflake, BigQuery, and Databricks** via CLI (`--json`), Python, dbt, FastAPI, Web UI, or MCP (`48` agent tools with `idr_context`).
+Run deterministically (plus optional Splink/ML `external_edges`) across **DuckDB, Snowflake, BigQuery, and Databricks** via CLI (`--json`), Python, FastAPI, Web UI, or MCP (`47` agent tools with `idr_context`).
 
 ---
 
@@ -34,12 +34,12 @@ python -c "import duckdb; con = duckdb.connect('my_data.duckdb'); con.execute(\"
 idr init --db my_data.duckdb
 idr bootstrap --db my_data.duckdb -o idr_config.yaml --apply
 idr run --db my_data.duckdb --mode FULL --emit-profile-provenance --emit-profile-quality
-idr ui --db my_data.duckdb
+IDR_DATABASE=my_data.duckdb idr ui
 ```
 
 ### Track B — Isolated Warehouse POC (Snowflake · BigQuery · Databricks)
 
-Uses your existing local credentials (`~/.snowflake/connections.toml`, `gcloud` ADC, `~/.databrickscfg`, or `~/.dbt/profiles.yml`). `IDR_SCHEMA_PREFIX=idr_poc_` isolates every metadata/work/out schema so **production is never touched**.
+Uses your existing local credentials (`~/.snowflake/connections.toml`, `gcloud` ADC, or `~/.databrickscfg`). `IDR_SCHEMA_PREFIX=idr_poc_` isolates every metadata/work/out schema so **production is never touched**.
 
 ```bash
 export IDR_SCHEMA_PREFIX=idr_poc_
@@ -60,7 +60,7 @@ Attach [`SKILL.md`](skills/sql-identity-resolution/SKILL.md) (or start the MCP s
 ### Track D — No Data Handy? 30-Second Synthetic Demo
 
 ```bash
-idr demo --rows 10000   # Generates 10K synthetic records, resolves, and opens Explorer UI
+IDR_DATABASE=quickstart_demo.duckdb idr demo --rows 10000   # Generates 10K synthetic records, resolves, and opens Explorer UI
 # Or headless CLI only:
 # idr quickstart --rows 10000 --output demo.duckdb
 ```
@@ -79,9 +79,9 @@ idr demo --rows 10000   # Generates 10K synthetic records, resolves, and opens E
 ## 🔎 What Happens After Your First Run?
 
 1. **Sanity-check clusters & quality**: Query `idr_out.identity_clusters_current`, `idr_out.skipped_identifier_groups`, and `idr_out.golden_profile_quality`—or run `idr profiles quality --conflicts-only --json`.
-2. **Explore visually & steward merges**: Launch `idr ui --db my_data.duckdb` for the Cytoscape Graph Explorer, Multi-Lens diff, manual overrides (`FORCE_LINK`, `DO_NOT_LINK`, `ISOLATE`), and GDPR erasure.
-3. **Publish semantic views & governed segments**: Run `idr semantic export --format snowflake|databricks|dbt` and `idr segments materialize <id>`.
-4. **Connect AI agents safely**: Run `idr mcp` (39 base tools) or `idr-context mcp` (+9 KB/policy/k-anonymity tools) with PII masking enabled by default.
+2. **Explore visually & steward merges**: Launch `IDR_DATABASE=my_data.duckdb idr ui` for the Cytoscape Graph Explorer, Multi-Lens diff, manual overrides (`FORCE_LINK`, `DO_NOT_LINK`, `ISOLATE`), and GDPR erasure.
+3. **Publish semantic views & governed segments**: Run `idr semantic export --format snowflake|databricks` and `idr segments materialize <id>`.
+4. **Connect AI agents safely**: Run `idr mcp` (38 base tools) or `idr-context mcp` (+9 KB/policy/k-anonymity tools) with PII masking enabled by default.
 
 ## 📊 Architecture
 
@@ -103,8 +103,8 @@ graph LR
     subgraph "Interfaces"
         CLI["CLI (--json) & SKILL.md"]
         API["REST API & Workbench UI"]
-        MCP["39 Base + 9 idr_context MCP Tools"]
-        BI["Snowflake / Databricks / dbt"]
+        MCP["38 Base + 9 idr_context MCP Tools"]
+        BI["Snowflake / Databricks"]
     end
 
     S1 --> Core
@@ -138,9 +138,9 @@ flowchart LR
 
 - **Core Engine (`idr_core`)** — Anchor-based star-graph edges ($O(N)$), iterative pure-SQL Label Propagation (zero recursive CTEs), cross-run `resolved_id` stabilization & crosswalk, `external_edges` ingestion, Multi-Lens views, and opt-in `identity_activation_delta`.
 - **Golden Layer v2** — `idr_out.golden_profiles` with per-attribute lineage (`golden_profile_provenance`), completeness & conflict scoring (`golden_profile_quality`), cross-source type reconciliation, and lens-scoped profiles.
-- **Semantic Publishing & Governed Segments** — Zero-PII `SemanticCatalog` inheriting catalog `COMMENT` & governance tags; native exports to **Snowflake Semantic Views**, **Databricks Metric Views**, **dbt + MetricFlow**, and JSON manifests; validated read-only SQL segments (`idr segments`).
+- **Semantic Publishing & Governed Segments** — Zero-PII `SemanticCatalog` inheriting catalog `COMMENT` & governance tags; native exports to **Snowflake Semantic Views**, **Databricks Metric Views**, and JSON manifests; validated read-only SQL segments (`idr segments`).
 - **Governed Domain Context (`idr_context`)** — Optional wrapper pairing SQLite FTS5 team playbooks with deterministic `policy.yaml` guardrails, 4-dialect k-anonymized `query_golden_metrics`, and **9 MCP tools, 3 resources, 3 prompts**. See [Domain Context](docs/domain-context.md) & [Client Recipes](examples/context/client_recipes.md).
-- **API, UI, dbt & MCP** — FastAPI (`65` endpoints + `/metrics`), React Workbench UI (`idr ui`), standalone `dbt_idr` package (`idr dbt export`), **39 base MCP tools** (+9 `idr_context` = **48 total**), and full `--json` CLI parity (`idr capabilities --json`, [SKILL.md](skills/sql-identity-resolution/SKILL.md)).
+- **API, UI & MCP** — FastAPI (`65` endpoints + `/metrics`), React Workbench UI (`idr ui`), **38 base MCP tools** (+9 `idr_context` = **47 total**), and full `--json` CLI parity (`idr capabilities --json`, [SKILL.md](skills/sql-identity-resolution/SKILL.md)).
 
 ## 🏭 Domain Rule Blueprints (`examples/templates/`)
 

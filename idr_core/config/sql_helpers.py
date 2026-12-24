@@ -9,10 +9,13 @@ from typing import Any, Dict, List, Optional
 
 
 def escape_sql_string(val: str, dialect: str) -> str:
-    """Escape single quotes in SQL string literals across the 4 supported dialects."""
-    if dialect == "bigquery":
-        return str(val).replace("'", "\\'")
-    return str(val).replace("'", "''")
+    """Escape backslashes and single quotes in SQL string literals across the 4 supported dialects."""
+    text = str(val)
+    if dialect in ("bigquery", "databricks"):
+        return text.replace("\\", "\\\\").replace("'", "\\'")
+    if dialect == "snowflake":
+        return text.replace("\\", "\\\\").replace("'", "''")
+    return text.replace("'", "''")
 
 
 def build_bq_type_map() -> Dict[tuple, Any]:

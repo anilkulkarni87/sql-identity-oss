@@ -1,0 +1,25 @@
+# Secrets, local keys, and environment files
+keys/
+*.p8
+*.pem
+.env
+.env.*
+setup_snowflake_key.sh
+
+# Local databases and caches
+*.duckdb
+*.duckdb.wal
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Development, VCS, and docs not needed in runtime image
+.git/
+.github/
+tests/
+benchmarks/
+docs/
+idr_ui/node_modules/

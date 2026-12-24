@@ -11,4 +11,16 @@ env:
     valueFrom: sql-warehouse
   - name: IDR_DATABRICKS_CATALOG
     value: ""
-
+  - name: IDR_ENABLE_REMOTE_MCP
+    value: "true"
+  - name: IDR_PII_ACCESS
+    value: "masked"
+  # Set to comma-separated proxy IPs/CIDRs in production (empty trusts platform ingress headers).
+  - name: IDR_TRUSTED_PROXIES
+    value: ""
+  # In production, set IDR_ENFORCE_RBAC="true" and list comma-separated admin emails in IDR_ADMIN_USERS;
+  # all other authenticated workspace users receive read-only viewer access (REST + /mcp).
+  - name: IDR_ENFORCE_RBAC
+    value: "false"
+  - name: IDR_ADMIN_USERS
+    value: ""

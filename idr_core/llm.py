@@ -381,8 +381,8 @@ class LLMClient:
             mask_pii=False,
             normalize_sentinels=False,
         )["prompt_text"]
-        escaped_prompt = full_prompt.replace("'", "''")
-        escaped_model = (model or "").strip().replace("'", "''")
+        escaped_prompt = full_prompt.replace("\\", "\\\\").replace("'", "''")
+        escaped_model = (model or "").strip().replace("\\", "\\\\").replace("'", "''")
 
         if dialect == "snowflake":
             from idr_core.warehouse_ai import (
@@ -500,16 +500,22 @@ class LLMClient:
         return str(val or "").strip()
 
     def _post_json(self, url: str, body: Dict[str, Any], headers: Dict[str, str]) -> Dict[str, Any]:
+        class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+                raise RuntimeError("HTTP redirects are not allowed for LLM endpoints")
+
+        safe_url = url.split("?", 1)[0]
         payload = json.dumps(body).encode("utf-8")
         req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+        opener = urllib.request.build_opener(_NoRedirectHandler())
         try:
-            with urllib.request.urlopen(req, timeout=self.config.timeout) as resp:
+            with opener.open(req, timeout=self.config.timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="ignore")
-            raise RuntimeError(f"LLM HTTP {exc.code} from {url}: {detail[:300]}") from exc
+            raise RuntimeError(f"LLM HTTP {exc.code} from {safe_url}: {detail[:300]}") from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise RuntimeError(f"Failed to reach LLM endpoint {url}: {exc}") from exc
+            raise RuntimeError(f"Failed to reach LLM endpoint {safe_url}: {exc}") from exc
 
     def _call_openai_compatible(
         self,
@@ -591,8 +597,12 @@ class LLMClient:
             body["generationConfig"]["responseMimeType"] = "application/json"
         if system_parts:
             body["systemInstruction"] = {"parts": [{"text": "\n".join(system_parts)}]}
-        url = f"{base_url}/models/{model}:generateContent?key={urllib.parse.quote(self.config.api_key)}"
-        data = self._post_json(url, body, {"Content-Type": "application/json"})
+        url = f"{base_url}/models/{model}:generateContent"
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self.config.api_key,
+        }
+        data = self._post_json(url, body, headers)
         candidates = data.get("candidates") or []
         if not candidates:
             raise RuntimeError(f"Empty candidates in Gemini response: {data}")

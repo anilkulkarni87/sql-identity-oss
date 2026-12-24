@@ -10,6 +10,7 @@ compliance receipt to idr_meta.privacy_audit_log.
 import hashlib
 import json
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -86,6 +87,53 @@ class PrivacyManager:
 
         return specs, errors
 
+    @staticmethod
+    def _candidate_identifier_values(value: str) -> List[str]:
+        """Generate normalized variants and SHA-256 digests so hashed/canonicalized values match."""
+        raw = str(value).strip()
+        if not raw:
+            return []
+        low = raw.lower()
+        seeds: Set[str] = {raw, low}
+        if "@" in low:
+            local, domain = low.rsplit("@", 1)
+            if "+" in local:
+                seeds.add(f"{local.split('+', 1)[0]}@{domain}")
+        digits = re.sub(r"[^0-9]", "", raw)
+        if digits:
+            seeds.add(digits)
+            if len(digits) == 11 and digits.startswith("1"):
+                seeds.add(digits[1:])
+        alnum_up = re.sub(r"[^A-Za-z0-9]", "", raw).upper()
+        if alnum_up:
+            seeds.add(alnum_up)
+            seeds.add(alnum_up.lower())
+        all_candidates: Set[str] = set()
+        for s in seeds:
+            all_candidates.add(s.lower())
+            all_candidates.add(hashlib.sha256(s.encode("utf-8")).hexdigest().lower())
+            all_candidates.add(hashlib.sha256(s.lower().encode("utf-8")).hexdigest().lower())
+        return sorted(all_candidates)
+
+    def _assert_no_active_run(self) -> None:
+        """Refuse live RTBF purge while an IDR pipeline run holds an active lock."""
+        if self.adapter.table_exists("idr_meta.run_state"):
+            rows = self.adapter.query(
+                "SELECT last_run_id, updated_at FROM idr_meta.run_state WHERE table_id = '__idr_run_lock__'"
+            )
+            if rows and rows[0].get("last_run_id"):
+                raise RuntimeError(
+                    f"Cannot execute RTBF purge while IDR run '{rows[0]['last_run_id']}' holds the active run lock."
+                )
+        if self.adapter.table_exists("idr_out.run_history"):
+            running = self.adapter.query(
+                "SELECT run_id FROM idr_out.run_history WHERE status = 'RUNNING' LIMIT 1"
+            )
+            if running and running[0].get("run_id"):
+                raise RuntimeError(
+                    f"Cannot execute RTBF purge while IDR run '{running[0]['run_id']}' is RUNNING."
+                )
+
     def discover_subject(
         self,
         identifier_value: Optional[str] = None,
@@ -111,16 +159,15 @@ class PrivacyManager:
             seed_clusters.add(resolved_id.strip())
 
         if identifier_value:
-            norm_val = self._escape_sql(identifier_value.strip().lower())
-            raw_val = self._escape_sql(identifier_value.strip())
+            candidates = self._candidate_identifier_values(identifier_value)
+            cand_in = ", ".join(f"'{self._escape_sql(c)}'" for c in candidates) if candidates else "''"
 
             # Search persistent identifiers store
             if self.adapter.table_exists("idr_out.identity_identifiers_current"):
                 rows = self.adapter.query(f"""
                     SELECT DISTINCT entity_key
                     FROM idr_out.identity_identifiers_current
-                    WHERE LOWER(identifier_value_norm) = '{norm_val}'
-                       OR identifier_value_norm = '{raw_val}'
+                    WHERE LOWER(identifier_value_norm) IN ({cand_in})
                 """)
                 for r in rows:
                     if r.get("entity_key"):
@@ -131,8 +178,7 @@ class PrivacyManager:
                 rows = self.adapter.query(f"""
                     SELECT DISTINCT entity_key
                     FROM idr_work.identifiers_all
-                    WHERE LOWER(identifier_value_norm) = '{norm_val}'
-                       OR identifier_value_norm = '{raw_val}'
+                    WHERE LOWER(identifier_value_norm) IN ({cand_in})
                 """)
                 for r in rows:
                     if r.get("entity_key"):
@@ -143,8 +189,7 @@ class PrivacyManager:
                 rows = self.adapter.query(f"""
                     SELECT left_entity_key, right_entity_key
                     FROM idr_out.identity_edges_current
-                    WHERE LOWER(identifier_value_norm) = '{norm_val}'
-                       OR identifier_value_norm = '{raw_val}'
+                    WHERE LOWER(identifier_value_norm) IN ({cand_in})
                 """)
                 for r in rows:
                     if r.get("left_entity_key"):
@@ -276,6 +321,7 @@ class PrivacyManager:
                 )
 
             if not dry_run:
+                self._assert_no_active_run()
                 # 1. Purge core + derived output tables
                 delete_specs = [
                     (
@@ -331,6 +377,10 @@ class PrivacyManager:
                         f"entity_key_a IN ({ek_in}) OR entity_key_b IN ({ek_in}) "
                         f"OR resolved_id_a IN ({rid_in}) OR resolved_id_b IN ({rid_in})",
                     ),
+                    (
+                        "idr_out.dry_run_results",
+                        f"entity_key IN ({ek_in}) OR current_resolved_id IN ({rid_in}) OR new_resolved_id IN ({rid_in})",
+                    ),
                     # 2. Purge work/staging tables if present
                     (
                         "idr_work.entities_delta",
@@ -354,12 +404,12 @@ class PrivacyManager:
                     ),
                 ]
                 if identifier_value:
-                    norm_val = self._escape_sql(identifier_value.strip().lower())
-                    raw_val = self._escape_sql(identifier_value.strip())
+                    cand_vals = self._candidate_identifier_values(identifier_value)
+                    cand_in = ", ".join(f"'{self._escape_sql(c)}'" for c in cand_vals) if cand_vals else "''"
                     delete_specs.append(
                         (
                             "idr_out.skipped_identifier_groups",
-                            f"LOWER(identifier_value_norm) = '{norm_val}' OR identifier_value_norm = '{raw_val}'",
+                            f"LOWER(identifier_value_norm) IN ({cand_in})",
                         )
                     )
                 dyn_specs, dyn_errors = self._dynamic_derived_delete_specs(rid_in, all_rid_in)

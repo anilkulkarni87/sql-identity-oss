@@ -591,6 +591,7 @@ class OutputStage(BaseStage):
                     excl_edge = self._exclusion_match_predicate(
                         "_excl_tgt.identifier_type",
                         "_excl_tgt.identifier_value_norm",
+                        dialect=self.adapter.dialect,
                     )
                     self.adapter.execute(f"""
                         DELETE FROM idr_out.identity_edges_current AS _excl_tgt
@@ -651,6 +652,7 @@ class OutputStage(BaseStage):
                         excl_id = self._exclusion_match_predicate(
                             "_excl_tgt.identifier_type",
                             "_excl_tgt.identifier_value_norm",
+                            dialect=self.adapter.dialect,
                         )
                         self.adapter.execute(f"""
                             DELETE FROM idr_out.identity_identifiers_current AS _excl_tgt
@@ -662,15 +664,17 @@ class OutputStage(BaseStage):
                         SELECT
                             entity_key,
                             identifier_type,
-                            MAX(identifier_value_norm) AS identifier_value_norm,
+                            identifier_value_norm,
                             MAX(CAST(is_hashed AS INTEGER)) = 1 AS is_hashed,
                             {current_ts} AS updated_at,
                             '{self.run_id}' AS run_id
                         FROM idr_work.identifiers_all
-                        GROUP BY entity_key, identifier_type
+                        WHERE identifier_value_norm IS NOT NULL
+                          AND LENGTH(TRIM(identifier_value_norm)) > 0
+                        GROUP BY entity_key, identifier_type, identifier_value_norm
                     """,
-                    key_cols=["entity_key", "identifier_type"],
-                    update_cols=["identifier_value_norm", "is_hashed", "updated_at", "run_id"],
+                    key_cols=["entity_key", "identifier_type", "identifier_value_norm"],
+                    update_cols=["is_hashed", "updated_at", "run_id"],
                     insert_cols=[
                         "entity_key",
                         "identifier_type",
@@ -695,7 +699,7 @@ class OutputStage(BaseStage):
                 source_query=f"""
                     SELECT
                         l.label AS resolved_id,
-                        COUNT(*) AS cluster_size,
+                        COALESCE(cc.cluster_size, COUNT(*)) AS cluster_size,
                         {current_ts} AS updated_at,
                         '{self.run_id}' AS run_id,
                         COALESCE(cc.confidence_score, 1.0) AS confidence_score,
@@ -710,16 +714,9 @@ class OutputStage(BaseStage):
                     FROM idr_work.lp_labels l
                     LEFT JOIN idr_work.cluster_confidence cc ON l.label = cc.resolved_id
                     GROUP BY
-                        l.label,
-                        cc.confidence_score,
-                        cc.edge_diversity,
-                        cc.edge_count,
-                        cc.max_fanout,
-                        cc.connectivity_ratio,
-                        cc.primary_reason,
-                        cc.subject_count,
-                        cc.child_count,
-                        cc.subject_fanout
+                        l.label, cc.cluster_size, cc.confidence_score, cc.edge_diversity,
+                        cc.edge_count, cc.max_fanout, cc.connectivity_ratio,
+                        cc.primary_reason, cc.subject_count, cc.child_count, cc.subject_fanout
                 """,
                 key_cols=["resolved_id"],
                 update_cols=[
@@ -851,18 +848,17 @@ class OutputStage(BaseStage):
                     or 0
                 )
 
-            # 5. Update watermarks (ignore NULL watermark_value rows from candidate expansion / overrides)
+            # 5. Update watermarks monotonically (ignore NULLs and never regress backward)
             self.upsert(
                 target_table="idr_meta.run_state",
                 source_query=f"""
                     SELECT
-                        table_id,
-                        MAX(watermark_value) AS last_watermark_value,
+                        d.table_id,
+                        CASE WHEN rs.last_watermark_value IS NOT NULL AND rs.last_watermark_value > d.max_wm THEN rs.last_watermark_value ELSE d.max_wm END AS last_watermark_value,
                         '{self.run_id}' AS last_run_id,
                         {current_ts} AS updated_at
-                    FROM idr_work.entities_delta
-                    WHERE watermark_value IS NOT NULL
-                    GROUP BY table_id
+                    FROM (SELECT table_id, MAX(watermark_value) AS max_wm FROM idr_work.entities_delta WHERE watermark_value IS NOT NULL GROUP BY table_id) d
+                    LEFT JOIN idr_meta.run_state rs ON rs.table_id = d.table_id
                 """,
                 key_cols=["table_id"],
                 update_cols=["last_watermark_value", "last_run_id", "updated_at"],
@@ -960,10 +956,9 @@ class OutputStage(BaseStage):
         )
 
         if self.config and self.config.run_mode == "FULL":
-            self.adapter.execute(f"""
-                DELETE FROM idr_out.identity_lens_membership_current
-                WHERE lens_id = '{safe_lens}' AND run_id != '{self.run_id}'
-            """)
+            self.adapter.execute(f"DELETE FROM idr_out.identity_lens_membership_current WHERE lens_id = '{safe_lens}' AND run_id != '{self.run_id}'")
+        elif self.adapter.table_exists("idr_work.deleted_no_wm_entities"):
+            self.adapter.execute(f"DELETE FROM idr_out.identity_lens_membership_current WHERE lens_id = '{safe_lens}' AND entity_key IN (SELECT entity_key FROM idr_work.deleted_no_wm_entities)")
 
         self.upsert(
             target_table="idr_out.identity_lens_clusters_current",

@@ -93,7 +93,7 @@ idr run --platform databricks --mode INCR
 
 ## 2. Complete Warehouse Schema Reference
 
-All tables are defined in `idr_core/schema_defs.py` (`SYSTEM_TABLES`) and mirrored in `sql/ddl/{duckdb,snowflake,bigquery,databricks}.sql`. During **Stage 1 (`preflight`)**, `PreflightStage._ensure_schema_upgrades()` automatically creates any missing tables on existing deployments.
+`SchemaManager.generate_ddl()` (reading `SYSTEM_TABLES` in `idr_core/schema_defs.py`) is the canonical source of DDL for all 32 system tables across DuckDB, Snowflake, BigQuery, and Databricks (`sql/ddl/*.sql` holds base reference scripts). During **Stage 1 (`preflight`)**, `PreflightStage._ensure_schema_upgrades()` automatically creates any missing tables on existing deployments.
 
 ### `idr_meta` (Config & Governance)
 

@@ -148,8 +148,8 @@ def validate_segment_filter_sql(
         return "1 = 1"
     if len(raw) > 1000:
         raise ValueError("filter_sql exceeds maximum length of 1000 characters")
-    if "\x00" in raw or "`" in raw or '"' in raw:
-        raise ValueError("filter_sql contains unsupported quote or control characters")
+    if "\x00" in raw or "`" in raw or '"' in raw or "\\" in raw:
+        raise ValueError("filter_sql contains unsupported quote, escape, or control characters")
     if ";" in raw or "--" in raw or "/*" in raw or "*/" in raw:
         raise ValueError("filter_sql cannot contain semicolons or SQL comments")
 

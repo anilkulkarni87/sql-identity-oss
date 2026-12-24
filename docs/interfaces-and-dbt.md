@@ -1,10 +1,10 @@
 ---
-title: Interfaces, Web UI, MCP & dbt
+title: Interfaces, Web UI, API & MCP
 ---
 
-# Interfaces: CLI, Web UI, FastAPI, MCP Server & dbt
+# Interfaces: CLI, Web UI, FastAPI & MCP Server
 
-`sql-identity-resolution` provides five first-class interfaces that share the exact same underlying metadata model and graph resolution semantics.
+`sql-identity-resolution` provides four first-class interfaces that share the exact same underlying metadata model and graph resolution semantics.
 
 ---
 
@@ -22,16 +22,15 @@ title: Interfaces, Web UI, MCP & dbt
 | `idr config rollback` | Restore `idr_meta.*` to the previous saved snapshot (or a specific `--hash` prefix). | `idr config rollback --db demo.duckdb [--hash a1b2c3d4]` |
 | `idr run` | Execute the 6-stage resolution pipeline (+ multi-lens & activation delta) (`--mode FULL\|INCR`, `--dry-run`, `--critique`, `--config <yaml>`, `--emit-profile-provenance`, `--emit-profile-quality`, `--activation-delta`, `--strict`). | `idr run --db demo.duckdb --mode FULL --emit-profile-provenance --emit-profile-quality --json` |
 | `idr discover` / `clusters` / `profiles` | Autonomous `--json` warehouse discovery, cluster inspection, and Golden Layer v2 provenance/quality queries. | `idr profiles quality --db demo.duckdb --conflicts-only --json` |
-| `idr semantic inspect\|export\|publish` | Build Zero-PII `SemanticCatalog`, export Snowflake/Databricks/dbt specs, and push warehouse `COMMENT`/`SET OPTIONS` DDL. | `idr semantic export --db demo.duckdb --format snowflake -o view.yaml --json` |
+| `idr semantic inspect\|export\|publish` | Build Zero-PII `SemanticCatalog`, export Snowflake/Databricks specs, and push warehouse `COMMENT`/`SET OPTIONS` DDL. | `idr semantic export --db demo.duckdb --format snowflake -o view.yaml --json` |
 | `idr segments suggest\|create\|preview\|materialize` | Propose domain segments via Zero-PII AI, validate read-only predicates, preview quality-gate counts, and materialize `idr_out.segment_<id>`. | `idr segments materialize high_value_clean --db demo.duckdb --json` |
 | `idr capabilities --json` | Emit compact machine-readable CLI schema, survivorship options, and workflows for AI agents. | `idr capabilities --json` |
 | `idr ai generate-config` | Zero-PII AI Rule & Config Generator with live 5-step progress (`--grain`, `--event-policy`, `--system-of-record`, `--goal`). | `idr ai generate-config --db demo.duckdb --grain individual --event-policy bridge -o idr_config.yaml` |
 | `idr explain` / `idr triage` | Explain merged clusters or run 3-tier AI triage; pass `--inspect-prompt` to audit exact masked prompts and `prompt_sha256` without calling an LLM. | `idr explain C1 --db demo.duckdb --inspect-prompt` |
 | `idr ai eval` | Run 6 offline prompt-contract & cross-warehouse equivalence checks (`$0`) or opt-in `--live` warehouse LLM benchmarks. | `idr ai eval --json` |
-| `idr privacy forget` | Execute GDPR/CCPA right-to-be-forgotten erasure by `--entity-key` or `--identifier-value`. | `idr privacy forget --db demo.duckdb --entity-key crm:101` |
-| `idr ui` / `idr serve` | Launch the FastAPI backend and bundled React Web UI (`http://127.0.0.1:8000`). | `idr ui --db demo.duckdb --port 8000` |
-| `idr mcp` | Launch the FastMCP server for Claude Desktop, Cursor, and AI coding agents. | `idr mcp --db demo.duckdb` |
-| `idr dbt export` | Export YAML config or live warehouse `idr_meta.*` tables into the 7 `dbt_idr` seed CSVs. | `idr dbt export --file config.yaml --output-dir dbt_idr/seeds` |
+| `idr privacy forget` | Execute GDPR/CCPA right-to-be-forgotten erasure by `--entity-key`, `--identifier`, or `--resolved-id`. | `idr privacy forget --db demo.duckdb --entity-key crm:101` |
+| `idr ui` / `idr serve` | Launch the FastAPI backend and bundled React Web UI (`http://127.0.0.1:8000`). | `IDR_DATABASE=demo.duckdb idr ui --port 8000` |
+| `idr mcp` | Launch the FastMCP server for Claude Desktop, Cursor, and AI coding agents. | `IDR_PLATFORM=duckdb IDR_DATABASE=demo.duckdb idr mcp` |
 | `idr runs list` / `idr runs get <run_id>` | Print recent pipeline runs, stage metrics, and activation delta from `idr_out.run_history`. | `idr runs list --db demo.duckdb --json` |
 | `idr clusters get <resolved_id>` | Inspect a resolved cluster (`resolved_id`), its members, edges, and confidence metrics. | `idr clusters get crm:1 --db demo.duckdb --json` |
 
@@ -46,7 +45,7 @@ Launch the full-stack UI and API with a single command (serves the production bu
 idr ui
 
 # Or specify a local DuckDB database / custom port
-idr ui --db demo.duckdb --port 8000
+IDR_DATABASE=demo.duckdb idr ui --port 8000
 ```
 
 > **Local UI Development (`idr_ui/`)**: When modifying React/TypeScript files in `idr_ui/src/`, run `cd idr_ui && npm run dev` for hot-reloading at `http://localhost:3000` (which proxies `/api` to `http://127.0.0.1:8000`), and run `cd idr_ui && npm run build && rm -rf ../idr_api/static/* && cp -R dist/* ../idr_api/static/` so `idr ui` on `:8000` serves the latest production assets.
@@ -68,7 +67,7 @@ For the complete proposal, privacy, policy, preview and comparison workflow, see
 [PII-safe AI configuration and review](ai-configuration-and-review.md).
 
 ### Identity Studio (`/setup`)
-- **Connect Data Warehouse**: Clean 2-column connection workspace with auto-discovered local credentials (**1-Click Connect** for `~/.dbt/profiles.yml`, `~/.databrickscfg`, `gcloud` ADC, and local DuckDB files) and segmented auth selectors:
+- **Connect Data Warehouse**: Clean 2-column connection workspace with auto-discovered local credentials (**1-Click Connect** for `~/.snowflake/connections.toml`, `~/.databrickscfg`, `gcloud` ADC, and local DuckDB files) and segmented auth selectors:
   - **Snowflake**: Switch cleanly between `Password` and `RSA Key-Pair (JWT)` (`private_key_path` / inline PEM + optional passphrase).
   - **Databricks**: Switch cleanly between `Personal Access Token (PAT)` and `OAuth M2M (Client Secret)`.
 - **Persistent Sticky Studio Header**: Quick actions for `Switch Warehouse`, `History` (view & restore `idr_out.config_snapshot` versions), `Discard` unsaved draft changes, `Save Config`, and `JSON` import/export.
@@ -87,7 +86,7 @@ For the complete proposal, privacy, policy, preview and comparison workflow, see
 
 ### Semantic & Segments Workbench (`/semantic`)
 - **Semantic Catalog Tab**: Inspect dynamic `entity_kind` distributions, mapped identifiers and PII/PHI protection badges, survivorship lineage, fill/conflict rates, and safe aggregate stats (never exposes PII or high-cardinality raw text).
-- **Export & Publish Tab**: Generate, copy, or download **Snowflake Semantic View YAML**, **Databricks Metric View YAML**, **dbt + MetricFlow** (`schema.yml` + `semantic_models.yml`), or portable JSON manifests, and preview/apply warehouse `COMMENT` / `SET OPTIONS` metadata.
+- **Export & Publish Tab**: Generate, copy, or download **Snowflake Semantic View YAML**, **Databricks Metric View YAML**, or portable JSON manifests, and preview/apply warehouse `COMMENT` / `SET OPTIONS` metadata.
 - **Governed Segments Tab**: Run Zero-PII AI segment discovery, build read-only SQL predicates with clickable safe-attribute chips and Golden Layer v2 quality gates (`min_completeness`, `exclude_conflicts`, `min_confidence`), preview exclusion breakdowns, and materialize `idr_out.segment_<segment_id>` tables.
 
 ### Cluster Explorer & Stewardship Workbench (`/explorer`)
@@ -118,10 +117,10 @@ For the complete proposal, privacy, policy, preview and comparison workflow, see
 | `POST /api/exclusions` | Add a poison-pill identifier exclusion pattern to `idr_meta.identifier_exclusion`. |
 | `POST /api/privacy/forget` | Execute GDPR/CCPA erasure via `PrivacyManager` and return the audit receipt. |
 | `GET /api/semantic/catalog` | Return domain-neutral, Zero-PII `SemanticCatalog` over Golden Layer v2. |
-| `GET /api/semantic/export` | Export Snowflake Semantic View YAML, Databricks Metric View YAML, dbt YAML, or JSON manifest. |
+| `GET /api/semantic/export` | Export Snowflake Semantic View YAML, Databricks Metric View YAML, or JSON manifest. |
 | `POST /api/semantic/publish` | Dry-run or apply warehouse `COMMENT` / `SET OPTIONS` DDL (`require_write_access`). |
 | `GET` / `POST` / `DELETE /api/segments*` | List, create/validate, preview Zero-PII gate counts, materialize (`idr_out.segment_<id>`), AI-suggest, and delete segments. |
-| `GET /metrics` | Prometheus metrics endpoint (`idr_entities_processed`, `idr_clusters_created`, `idr_run_duration_seconds`). |
+| `GET /metrics` | Prometheus metrics endpoint (`idr_entities_processed_total`, `idr_clusters_impacted_total`, `idr_last_run_duration_seconds`). |
 
 ---
 
@@ -247,11 +246,11 @@ Add to `.vscode/settings.json`:
 - **Standalone HTTP**: Run `IDR_MCP_TRANSPORT=streamable-http idr-mcp` to expose Streamable HTTP directly (prefer `stdio` via `idr mcp` or `idr-context mcp` for local desktop clients).
 - **Self-Documenting Specs**: Exposes MCP Resources (`idr://spec/config-schema`, `idr://spec/cli-commands`, `idr://spec/canonicalizers`), the `model_config_from_tables` prompt, [`llms.txt`](llms.txt), and [`skills/sql-identity-resolution/SKILL.md`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/skills/sql-identity-resolution/SKILL.md).
 
-### Exposed MCP Tools (39 Base Tools + 9 Context Tools = 48 Total)
-The base `idr_mcp` server exposes **39 tools** (`34` in `idr_mcp/server.py` + `5` in `idr_mcp/semantic_tools.py`). The standalone `idr_context` wrapper adds **9 governed KB/policy/analytics tools**—see [Domain Context & Governed Agent MCP](domain-context.md) for the full context tool reference.
+### Exposed MCP Tools (38 Base Tools + 9 Context Tools = 47 Total)
+The base `idr_mcp` server exposes **38 tools** (`33` in `idr_mcp/server.py` + `5` in `idr_mcp/semantic_tools.py`). The standalone `idr_context` wrapper adds **9 governed KB/policy/analytics tools**—see [Domain Context & Governed Agent MCP](domain-context.md) for the full context tool reference.
 - `resolve_entity_360(identifier_value, identifier_type)` (legacy alias `resolve_customer_360`) — Single-call Entity 360 context grounding across domains (canonical identity, golden profile, linked records & identifiers).
 - `get_semantic_catalog(lens_id, max_categorical_values)` — Retrieve the strictly Zero-PII Golden Layer v2 semantic catalog across `entity_kind`s, survivorship rules, and quality metrics.
-- `export_semantic_spec(format, lens_id, ...)` — Export `manifest`, `snowflake`, `databricks`, or `dbt` semantic specifications.
+- `export_semantic_spec(format, lens_id, ...)` — Export `manifest`, `snowflake`, or `databricks` semantic specifications.
 - `suggest_segments(goal, lens_id, max_suggestions)` — Propose governed domain segments via Zero-PII AI and verify every SQL predicate against live dry-run counts.
 - `preview_segment(...)` & `materialize_segment(...)` — Preview Zero-PII quality-gate exclusion breakdowns and materialize `idr_out.segment_<segment_id>`.
 - `discover_and_suggest_rules()` & `generate_idr_rules(...)` — Autonomous table profiling, PII detection, and validated IDR YAML synthesis.
@@ -259,7 +258,7 @@ The base `idr_mcp` server exposes **39 tools** (`34` in `idr_mcp/server.py` + `5
 - `get_triage_queue(...)`, `run_tiered_triage(...)`, & `submit_evaluation_label(...)` — 3-tier over-merge triage cascade (`Tier 0 SQL` → `Tier 1 LLM` → `Tier 2 Escalation`) and ground-truth labeling.
 - `explain_cluster(...)`, `explain_cluster_bridge(...)`, `diagnose_run_anomalies()`, `diff_lenses_summary(...)`, `validate_unified_profile(...)`, `get_activation_delta(...)` — Bounded graph forensics, cross-lens diffs, and activation delta feeds.
 - `forget_entity_identity(...)` (alias `forget_customer_identity`) & `manage_identity_override(...)` — Two-step **preview-then-confirm** guardrails (`dry_run=True` returns a 5-minute `confirmation_token` + `blast_radius_summary`).
-- `get_cluster(...)`, `explain_edge(...)`, `search_identifier(...)`, `get_golden_profile(...)`, `list_external_edges()`, `list_skipped_groups()`, `get_metrics_summary()`, `get_system_status()`, `dry_run_pipeline()`, `export_dbt_seeds()`, & `run_history()` — Plus MCP Resource `idr://semantic/golden-catalog`.
+- `get_cluster(...)`, `explain_edge(...)`, `search_identifier(...)`, `get_golden_profile(...)`, `list_external_edges()`, `list_skipped_groups()`, `get_metrics_summary()`, `get_system_status()`, `dry_run_pipeline()`, & `run_history()` — Plus MCP Resource `idr://semantic/golden-catalog`.
 
 ### Event Webhooks for Autonomous Ops (Headless)
 Set `IDR_WEBHOOK_URL` (and optional `IDR_WEBHOOK_SECRET` for `X-IDR-Signature: sha256=...` HMAC verification) to receive non-blocking JSON events on:
@@ -270,62 +269,4 @@ Set `IDR_WEBHOOK_URL` (and optional `IDR_WEBHOOK_SECRET` for `X-IDR-Signature: s
 
 ### PII Safety Controls
 By default, all sensitive PII (emails, phone numbers, exact match values) is masked in tool outputs (`jo***hn@example.com`). To grant the agent full unmasked values, explicitly pass `"IDR_PII_ACCESS": "full"` in the server `"env"`.
-
----
-
-## 5. `dbt_idr` Package Integration
-
-For teams that orchestrate transformations strictly through **dbt Core** or **dbt Cloud**, [`dbt_idr`](https://github.com/anilkulkarni87/sql-identity-oss/tree/main/dbt_idr) provides a pure-Jinja SQL implementation compatible with `dbt-duckdb`, `dbt-snowflake`, `dbt-bigquery`, and `dbt-databricks`.
-
-> **When to use `dbt_idr` vs. `idr run` (`idr_core`)**: `dbt_idr` is designed as a **batch/full-refresh dbt starter** (supporting anchor-star edges, `max_group_size`, `FORCE_LINK`/`DO_NOT_LINK`/`ISOLATE` overrides, confidence scoring, and `golden_profiles`). Unlike ID-stitching-only dbt packages, it includes survivorship and stewardship overrides out of the box—and shares the same metadata schema so you can graduate to `idr run` (`idr_core`) whenever you need **incremental cluster splits**, **cross-run `resolved_id` stabilization**, **pre-write blast-radius gates**, or **`external_edges` ingestion**.
-
-### Exporting Config to dbt Seeds (`idr dbt export`)
-
-You can design your rules in YAML or the Web UI and export all **7 standard `dbt_idr` seed CSVs** in one command:
-
-```bash
-# Export from YAML file
-idr dbt export --file examples/config_retail.yaml --output-dir dbt_idr/seeds
-
-# Or export directly from a live warehouse's idr_meta.* tables
-idr dbt export --platform duckdb --db demo.duckdb --output-dir dbt_idr/seeds
-```
-
-### Generated Seed Files (`dbt_idr/seeds/`)
-1. `idr_sources.csv` — Source table coordinates, `entity_key_column`, and `watermark_column`.
-2. `idr_identifier_mappings.csv` — Source identifier columns (`EMAIL`, `PHONE`, `LOYALTY`, etc.).
-3. `idr_attribute_mappings.csv` — Source attribute mappings for survivorship.
-4. `idr_rules.csv` — Match rules, `canonicalize` strategy (`EMAIL_STANDARD`, `EMAIL_STRIP_PLUS`, `PHONE_US_10`, inline SQL `{val}`, etc.), and `max_group_size`.
-5. `idr_exclusions.csv` — Default and custom exclusions (including `ANY` wildcard patterns).
-6. `idr_survivorship_rules.csv` — `PRIORITY`, `RECENCY`, and `FREQUENCY` survivorship rules.
-7. `idr_overrides.csv` — Manual stewardship overrides (`FORCE_LINK`, `DO_NOT_LINK`, `ISOLATE`).
-
-### Running `dbt_idr`
-
-```bash
-cd dbt_idr
-dbt seed
-dbt run
-dbt test
-```
-
-### `dbt_idr` Model DAG
-
-```mermaid
-flowchart LR
-    Seeds["7 Seed CSVs (idr_meta)"]
-    M1["stg_identifiers (Canonicalizers and Exclusions)"]
-    M2["int_edges (ISOLATE, Star Edges, Overrides)"]
-    M3["int_labels (Iterative Label Propagation)"]
-    M4["identity_membership (Entity to resolved_id Map)"]
-    M5["identity_clusters (Confidence Scoring)"]
-    M6["golden_profiles (Dynamic Survivorship)"]
-
-    Seeds --> M1
-    M1 --> M2
-    M2 --> M3
-    M3 --> M4
-    M4 --> M5
-    M4 --> M6
-```
 

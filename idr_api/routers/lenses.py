@@ -219,13 +219,19 @@ def get_lens_cluster_detail(
             """,
             params=entity_keys + entity_keys,
         )
+        import os
+
+        from idr_core.llm import mask_pii_text
+
+        mask_pii = os.getenv("IDR_PII_ACCESS", "").strip().lower() == "masked"
         for er in edge_rows:
+            raw_val = er.get("identifier_value_norm") or ""
             edges.append(
                 EdgeInfo(
                     left_entity_key=er["left_entity_key"],
                     right_entity_key=er["right_entity_key"],
                     identifier_type=er["identifier_type"],
-                    identifier_value=er.get("identifier_value_norm") or "",
+                    identifier_value=mask_pii_text(str(raw_val)) if mask_pii and raw_val else raw_val,
                     rule_id=er.get("identifier_type") or "",
                     score=float(er.get("edge_score")) if er.get("edge_score") is not None else 1.0,
                 )

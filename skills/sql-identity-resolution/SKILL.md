@@ -12,13 +12,13 @@ Drive end-to-end deterministic identity resolution (+ optional `external_edges` 
 ## 1. Security, Authentication & Isolation Guardrails
 
 ### Non-Negotiable Security Rules
-1. **Never print, echo, log, or embed secrets.** Do not inspect or output contents of passwords, PATs, OAuth client secrets, private key files, `~/.snowflake/connections.toml`, `~/.databrickscfg`, `~/.dbt/profiles.yml`, or `~/.config/gcloud` JSON files.
-2. **Rely on `idr`'s native local credential discovery first** (precedence: `Environment Variables` → `Platform CLI Configs` → `dbt Profiles` → `gcloud ADC` → `Local DuckDB files`):
+1. **Never print, echo, log, or embed secrets.** Do not inspect or output contents of passwords, PATs, OAuth client secrets, private key files, `~/.snowflake/connections.toml`, `~/.databrickscfg`, or `~/.config/gcloud` JSON files.
+2. **Rely on `idr`'s native local credential discovery first** (precedence: `Environment Variables` → `Platform CLI Configs` → `gcloud ADC` → `Local DuckDB files`):
 
 | Platform | Default Local Config / Auth Mechanism | Recommended Connection Flags | Notes |
 |---|---|---|---|
 | **DuckDB** | File path (`*.duckdb`) or `IDR_DATABASE` | `-p duckdb --db <path>` | Purely local; zero network/auth required |
-| **Snowflake** | `~/.snowflake/connections.toml` (supports `SNOWFLAKE_JWT` key-pair, `role`, `default_connection_name`), `SNOWFLAKE_*` env vars, or dbt profile | `-p snowflake [--connection <name>]` | Use `--connection <name>` (or `IDR_SNOWFLAKE_CONNECTION`) if multiple profiles exist; `connections.toml` takes precedence over stale `~/.dbt/profiles.yml` |
+| **Snowflake** | `~/.snowflake/connections.toml` (supports `SNOWFLAKE_JWT` key-pair, `role`, `default_connection_name`) or `SNOWFLAKE_*` env vars | `-p snowflake [--connection <name>]` | Use `--connection <name>` (or `IDR_SNOWFLAKE_CONNECTION`) if multiple profiles exist |
 | **BigQuery** | `gcloud auth application-default login` (ADC) + GCP project | `-p bigquery --project <gcp_project> [--location US]` | Or set `IDR_PROJECT` / `GOOGLE_CLOUD_PROJECT`; match `--location` to the region of the user's raw datasets |
 | **Databricks** | `~/.databrickscfg` (`[DEFAULT]` or named profile) or `DATABRICKS_HOST` + `DATABRICKS_HTTP_PATH` + `DATABRICKS_TOKEN` / OAuth M2M (`DATABRICKS_CLIENT_ID` + `DATABRICKS_CLIENT_SECRET`) | `-p databricks [--connection <profile>]` | Use `--connection <profile>` (e.g. `token`) if `[DEFAULT]` omits `http_path`; optionally set `DATABRICKS_CATALOG` for Unity Catalog |
 
@@ -216,10 +216,9 @@ Works across **any** domain (`patient`/`provider`, `organization`/`supplier`, `p
 # 1. Inspect the Zero-PII semantic catalog over Golden Layer v2 (auto-excludes identifiers, PHI/PII, and high-cardinality text)
 idr semantic inspect <CONN> --json
 
-# 2. Export Snowflake Semantic View YAML, Databricks Metric View YAML, dbt schema+metrics YAML, or JSON manifest
+# 2. Export Snowflake Semantic View YAML, Databricks Metric View YAML, or JSON manifest
 idr semantic export <CONN> --format snowflake --schema idr_out --output golden_semantic_view.yaml --json
 idr semantic export <CONN> --format databricks --catalog main --schema idr_out --output metric_view.yaml --json
-idr semantic export <CONN> --format dbt --output ./dbt_models --json
 
 # 3. Preview or apply warehouse COMMENT / SET OPTIONS metadata directly on idr_out.golden_profiles
 idr semantic publish <CONN> --json
@@ -262,13 +261,8 @@ Nested JSON payloads are recursively masked and warehouse-specific mask sentinel
 
 ---
 
-## 4. MCP Server & Governed `dbt_idr` Handoff
+## 4. MCP Server & Semantic Handoff
 
-- **Start FastMCP Server (39 base tools + 9 `idr_context` tools = 48 total):** `idr mcp` (stdio) or `IDR_MCP_TRANSPORT=streamable-http idr mcp` (`idr-context mcp --context <dir>` for the governed domain-context wrapper).
+- **Start FastMCP Server (38 base tools + 9 `idr_context` tools = 47 total):** `idr mcp` (stdio) or `IDR_MCP_TRANSPORT=streamable-http idr-mcp` (`idr-context mcp --context <dir>` for the governed domain-context wrapper).
   - Use `resolve_entity_360` / `get_golden_profile` / `get_triage_queue` / `run_tiered_triage` / `explain_cluster_bridge` / `get_activation_delta`, plus `get_semantic_catalog` / `export_semantic_spec` / `suggest_segments` / `preview_segment` / `materialize_segment`.
   - Destructive MCP tools (`forget_entity_identity`, `manage_identity_override`) require 2-step confirmation tokens (`idr_conf_...`) after `dry_run=True`.
-- **Export pure-Jinja `dbt_idr` seeds:**
-  ```bash
-  idr config export-dbt --file idr_config.yaml --output-dir dbt_idr/seeds
-  # or from live metadata: idr dbt export <CONN> --output-dir dbt_idr/seeds
-  ```

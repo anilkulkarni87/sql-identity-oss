@@ -29,9 +29,10 @@ For private vulnerability reporting, supported versions, and acknowledgements, s
 - **Role Enforcement (`IDR_ENFORCE_RBAC`)**:
   - `require_write_access` **always** blocks explicit read-only roles (`viewer`, `read_only`, `readonly`, `idr-viewer`).
   - Users carrying *no* role claims or unknown roles are blocked only when `IDR_ENFORCE_RBAC=true`. Enable `IDR_ENFORCE_RBAC=true` in every shared environment so write endpoints strictly require `admin`, `operator`, `idr-admin`, `idr-operator`, or `write`.
-- **Databricks Apps Proxy Headers (`IDR_TRUSTED_PROXIES`)**:
-  - When `DATABRICKS_APP_NAME` is set, `get_current_user()` authenticates via platform-forwarded `x-forwarded-email` / `x-forwarded-preferred-username` / `x-forwarded-user` headers.
+- **Databricks Apps & Snowflake SPCS Managed Runtimes (`IDR_TRUSTED_PROXIES`, `IDR_ADMIN_USERS`)**:
+  - When `DATABRICKS_APP_NAME` is set, `get_current_user()` authenticates via platform-forwarded `x-forwarded-email` / `x-forwarded-preferred-username` / `x-forwarded-user` headers. When running inside Snowflake SPCS (`SNOWFLAKE_HOST` + `/snowflake/session/token`), it authenticates via `Sf-Context-Current-User`.
   - Set `IDR_TRUSTED_PROXIES` to a comma-separated list of allowed proxy IPs/CIDRs. When left empty, forwarded headers are accepted from **any** source IP, so configuring `IDR_TRUSTED_PROXIES` is required whenever the app could be reached outside a strictly isolated platform proxy.
+  - **Least-privilege allowlist (Option B):** When `IDR_ENFORCE_RBAC=true`, only identities listed in `IDR_ADMIN_USERS` (comma-separated, case-insensitive) receive the `admin` role; every other authenticated workspace user defaults to read-only `viewer` across both REST endpoints and remote `/mcp` mutating tools. When `IDR_ENFORCE_RBAC=false`, managed-app users default to `admin` for zero-config dev/POC ergonomics.
 
 ---
 
@@ -117,8 +118,9 @@ docker compose -f docker-compose.enterprise.yml up -d --build
 | `IDR_AUTH_JWKS_TTL_SECONDS` | `"300"` | JWKS public key cache TTL in seconds. |
 | `IDR_AUTH_JWKS_HTTP_TIMEOUT_SECONDS` | `"5"` | HTTP timeout when fetching JWKS keys. |
 | `IDR_ALLOW_INSECURE_DEV_AUTH` | `"false"` | Permit local unauthenticated dev user on loopback hosts only. |
-| `IDR_ENFORCE_RBAC` | `"false"` | Set `"true"` to reject users with missing or unknown role claims on write routes. |
-| `IDR_TRUSTED_PROXIES` | `""` | Comma-separated IPs/CIDRs trusted to supply `x-forwarded-*` headers in Databricks Apps mode. |
+| `IDR_ENFORCE_RBAC` | `"false"` | Set `"true"` to reject users with missing or unknown role claims on write routes (and enforce `IDR_ADMIN_USERS` in managed apps). |
+| `IDR_ADMIN_USERS` | `""` | Comma-separated emails/usernames (case-insensitive) granted `admin` role in Databricks Apps & Snowflake SPCS when `IDR_ENFORCE_RBAC=true`; all other users receive `viewer`. |
+| `IDR_TRUSTED_PROXIES` | `""` | Comma-separated IPs/CIDRs trusted to supply forwarded identity headers in Databricks Apps & Snowflake SPCS mode. |
 | `IDR_ENABLE_REMOTE_MCP` | `"false"` | Set `"true"` to mount authenticated, per-user-scoped Streamable HTTP `/mcp`. |
 | `IDR_RATE_LIMIT_PER_MINUTE` | `"300"` | Per-IP HTTP rate limit (`0` disables; `/api/health` and `/metrics` exempt). |
 | `IDR_BIND_HOST` | `"127.0.0.1"` | Host interface binding for published Docker Compose ports. |

@@ -42,7 +42,9 @@ from idr_api.dependencies import get_manager
 from idr_api.mcp_auth import (
     InMemoryRateLimitMiddleware,
     MCPAuthMiddleware,
+    MCPPathNormalizeMiddleware,
     SecurityHeadersMiddleware,
+    configure_mcp_transport_security,
     is_remote_mcp_enabled,
     validate_startup_security,
 )
@@ -153,6 +155,48 @@ def _auto_connect_on_startup() -> None:
         except Exception as e:
             print(f"Failed to auto-connect to Databricks SQL Warehouse {warehouse_id}: {e}")
 
+    # Auto-connect to Snowflake when running inside Snowpark Container Services (SPCS)
+    from idr_api.dependencies import is_snowflake_spcs_runtime
+
+    if is_snowflake_spcs_runtime():
+        try:
+            import snowflake.connector
+
+            from idr_core.adapters.snowflake import SnowflakeAdapter
+
+            with open("/snowflake/session/token", encoding="utf-8") as tok_fh:
+                spcs_token = tok_fh.read().strip()
+
+            sf_kwargs = {
+                "host": os.getenv("SNOWFLAKE_HOST"),
+                "account": os.getenv("SNOWFLAKE_ACCOUNT"),
+                "authenticator": "oauth",
+                "token": spcs_token,
+                "schema": os.getenv("SNOWFLAKE_SCHEMA", "IDR_OUT"),
+            }
+            if os.getenv("SNOWFLAKE_WAREHOUSE"):
+                sf_kwargs["warehouse"] = os.getenv("SNOWFLAKE_WAREHOUSE")
+            if os.getenv("SNOWFLAKE_DATABASE"):
+                sf_kwargs["database"] = os.getenv("SNOWFLAKE_DATABASE")
+
+            conn = snowflake.connector.connect(**sf_kwargs)
+            _manager.set_adapter(
+                SnowflakeAdapter(conn),
+                {
+                    "platform": "snowflake",
+                    "spcs": True,
+                    "host": sf_kwargs["host"],
+                    "account": sf_kwargs["account"],
+                    "database": sf_kwargs.get("database"),
+                    "schema": sf_kwargs["schema"],
+                    "warehouse": sf_kwargs.get("warehouse"),
+                },
+            )
+            print("✓ Auto-connected to Snowflake via SPCS OAuth token")
+            return
+        except Exception as e:
+            print(f"Failed to auto-connect to Snowflake SPCS: {e}")
+
     # Fallback: check for local demo DB
     db_paths = [
         "../retail_test.duckdb",
@@ -252,10 +296,13 @@ app.include_router(semantic.router)
 if is_remote_mcp_enabled():
     try:
         from idr_mcp.server import get_mcp_http_app
+        from idr_mcp.server import mcp as idr_fastmcp
 
+        configure_mcp_transport_security(idr_fastmcp)
         _mcp_http_app = get_mcp_http_app()
         if _mcp_http_app is not None:
             app.mount("/mcp", MCPAuthMiddleware(_mcp_http_app))
+            app.add_middleware(MCPPathNormalizeMiddleware)
     except Exception as e:
         print(f"WARNING: Failed to mount /mcp Streamable HTTP endpoint: {e}")
 
@@ -307,13 +354,14 @@ try:
             """Serve static file if it exists, otherwise fallback to index.html for SPA routes."""
             if full_path == "api" or full_path.startswith("api/"):
                 raise HTTPException(status_code=404, detail="Not found")
-            candidate = os.path.normpath(os.path.join(_static_dir, full_path))
+            real_static = os.path.realpath(_static_dir)
+            real_candidate = os.path.realpath(os.path.join(_static_dir, full_path))
             if (
                 full_path
-                and candidate.startswith(_static_dir)
-                and os.path.isfile(candidate)
+                and os.path.commonpath([real_candidate, real_static]) == real_static
+                and os.path.isfile(real_candidate)
             ):
-                return FileResponse(candidate)
+                return FileResponse(real_candidate)
             return FileResponse(
                 os.path.join(_static_dir, "index.html"),
                 headers={"Cache-Control": "no-cache, no-store, must-revalidate"},

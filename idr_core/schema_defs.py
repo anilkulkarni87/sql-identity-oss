@@ -467,7 +467,7 @@ SYSTEM_TABLES: List[TableDef] = [
         columns=[
             ColumnDef("entity_key", ColumnType.STRING, is_pk=True),
             ColumnDef("identifier_type", ColumnType.STRING, is_pk=True),
-            ColumnDef("identifier_value_norm", ColumnType.STRING),
+            ColumnDef("identifier_value_norm", ColumnType.STRING, is_pk=True),
             ColumnDef("is_hashed", ColumnType.BOOL, default="FALSE"),
             ColumnDef("updated_at", ColumnType.TIMESTAMP),
             ColumnDef("run_id", ColumnType.STRING),

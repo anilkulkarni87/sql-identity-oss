@@ -1,0 +1,22 @@
+definition_version: 2
+entities:
+  sql_idr_pkg:
+    type: application package
+    stage: app_stage
+    manifest: manifest.yml
+    artifacts:
+      - src: manifest.yml
+        dest: manifest.yml
+      - src: setup_script.sql
+        dest: setup_script.sql
+      - src: README.md
+        dest: README.md
+      - src: spcs_spec.yaml
+        dest: spcs_spec.yaml
+      - src: python/sql_identity_resolution.whl
+        dest: python/sql_identity_resolution.whl
+  sql_idr_app:
+    type: application
+    from:
+      target: sql_idr_pkg
+    debug: true

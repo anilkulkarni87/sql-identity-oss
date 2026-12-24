@@ -36,7 +36,7 @@ idr run --db my_data.duckdb --mode FULL \
   --emit-profile-quality
 
 # 4. Open the populated visual Graph Explorer & Identity Studio (http://127.0.0.1:8000)
-idr ui --db my_data.duckdb
+IDR_DATABASE=my_data.duckdb idr ui
 ```
 
 Prefer the standalone `duckdb` CLI (if installed)? Use:
@@ -49,7 +49,7 @@ duckdb my_data.duckdb -c "CREATE TABLE crm AS SELECT * FROM 'crm.csv'; CREATE TA
 
 ## Path B: Isolated POC on Your Warehouse (Snowflake, BigQuery, Databricks)
 
-`sql-identity-resolution` automatically detects your existing local credentials (`~/.snowflake/connections.toml`, `gcloud` ADC, `~/.databrickscfg`, or `~/.dbt/profiles.yml`). Setting **`IDR_SCHEMA_PREFIX=idr_poc_`** writes everything into isolated scratch schemas (`idr_poc_idr_meta`, `idr_poc_idr_work`, `idr_poc_idr_out`) so you **never touch existing tables or production schemas**.
+`sql-identity-resolution` automatically detects your existing local credentials (`~/.snowflake/connections.toml`, `gcloud` ADC, or `~/.databrickscfg`). Setting **`IDR_SCHEMA_PREFIX=idr_poc_`** writes everything into isolated scratch schemas (`idr_poc_idr_meta`, `idr_poc_idr_work`, `idr_poc_idr_out`) so you **never touch existing tables or production schemas**.
 
 ```bash
 # 1. Isolate all IDR metadata, staging, and output schemas
@@ -76,7 +76,7 @@ idr run -p snowflake --mode FULL --emit-profile-provenance --emit-profile-qualit
 
 > **Tip — Databricks & BigQuery Flags:**
 > - **BigQuery:** Pass `--project <gcp-project> --location <US|EU|...>` matching the region of your raw datasets.
-> - **Databricks:** Pass `--connection <profile>` if your `~/.databrickscfg` uses a named profile, and optionally set `DATABRICKS_CATALOG`.
+> - **Databricks:** Pass `--connection <profile>` on `init`, `discover`, `run`, and `config apply` if your `~/.databrickscfg` uses a named profile (not supported on `bootstrap` or `doctor`; use `DATABRICKS_CONFIG_PROFILE` or default profile instead), and optionally set `DATABRICKS_CATALOG`.
 > - **Zero-PII AI Draft (optional):** Replace `idr bootstrap` with `idr ai generate-config -p <platform> --schema YOUR_RAW_SCHEMA -o idr_config.yaml` (only schema metadata & aggregate overlap stats leave the warehouse—never raw rows).
 
 ---

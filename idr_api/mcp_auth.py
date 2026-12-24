@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from . import dependencies as deps
 
 CURRENT_MCP_USER_KEY: ContextVar[Optional[str]] = ContextVar("idr_mcp_user_key", default=None)
+CURRENT_MCP_USER: ContextVar[Optional[Dict[str, Any]]] = ContextVar("idr_mcp_user", default=None)
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
@@ -36,7 +37,7 @@ def validate_startup_security(host: str) -> None:
     normalized_host = (host or "127.0.0.1").strip().lower()
     if normalized_host in _LOOPBACK_HOSTS:
         return
-    if deps.OIDC_ISSUER or os.getenv("DATABRICKS_APP_NAME"):
+    if deps.OIDC_ISSUER or deps.is_managed_app_runtime():
         return
     if not deps._is_dev_auth_allowed():
         return
@@ -54,13 +55,65 @@ def get_scoped_mcp_adapter() -> Any:
     mcp_user_key = CURRENT_MCP_USER_KEY.get()
     if mcp_user_key is None:
         return None
-    adapter = deps.get_manager().get_adapter_for_user(mcp_user_key)
+    manager = deps.get_manager()
+    adapter = manager.get_adapter_for_user(mcp_user_key)
+    if adapter is None and deps.is_managed_app_runtime():
+        adapter = manager.get_adapter_for_user(deps.DEFAULT_SCOPE)
     if adapter is None:
         raise RuntimeError(
             "No warehouse connected for authenticated MCP user. "
             "Connect via POST /api/setup/connect first."
         )
     return adapter
+
+
+def require_mcp_write_access() -> None:
+    """Enforce RBAC write access for remote `/mcp` callers; no-op for local stdio."""
+    user = CURRENT_MCP_USER.get()
+    if user is None:
+        return
+    try:
+        deps.require_write_access(current_user=user)
+    except HTTPException as exc:
+        raise PermissionError(str(exc.detail)) from exc
+
+
+def configure_mcp_transport_security(mcp_obj: Any) -> None:
+    """Configure FastMCP Host validation for cloud app ingress or explicit allowed hosts."""
+    ts = getattr(getattr(mcp_obj, "settings", None), "transport_security", None)
+    if ts is None:
+        return
+
+    raw_hosts = os.getenv("IDR_MCP_ALLOWED_HOSTS", "").strip()
+    if raw_hosts:
+        ts.enable_dns_rebinding_protection = True
+        allowed = list(getattr(ts, "allowed_hosts", []) or [])
+        for entry in raw_hosts.split(","):
+            host = entry.strip()
+            if not host:
+                continue
+            if host not in allowed:
+                allowed.append(host)
+            if ":" not in host:
+                wildcard_port = f"{host}:*"
+                if wildcard_port not in allowed:
+                    allowed.append(wildcard_port)
+        ts.allowed_hosts = allowed
+    elif deps.is_managed_app_runtime():
+        # Databricks Apps / Snowflake SPCS terminate TLS and validate Host/SSO at platform ingress.
+        ts.enable_dns_rebinding_protection = False
+
+
+class MCPPathNormalizeMiddleware:
+    """Rewrite exact `/mcp` to `/mcp/` so Starlette Mount does not issue a 307 redirect on POST."""
+
+    def __init__(self, app: Any):
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http" and scope.get("path") == "/mcp":
+            scope = {**scope, "path": "/mcp/"}
+        await self.app(scope, receive, send)
 
 
 class MCPAuthMiddleware:
@@ -96,9 +149,15 @@ class MCPAuthMiddleware:
 
         user_key = deps.get_user_key(user)
         token = CURRENT_MCP_USER_KEY.set(user_key)
+        user_tok = CURRENT_MCP_USER.set(user)
+        if scope.get("path") == "/mcp/mcp":
+            scope = {**scope, "path": "/mcp/"}
+        elif scope.get("path") in ("", "/mcp"):
+            scope = {**scope, "path": "/"}
         try:
             await self.app(scope, receive, send)
         finally:
+            CURRENT_MCP_USER.reset(user_tok)
             CURRENT_MCP_USER_KEY.reset(token)
 
 
