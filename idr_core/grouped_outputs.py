@@ -145,7 +145,11 @@ def materialize_grouped_outputs(
             ]
             # Compute source expressions before the membership join, so arbitrary
             # input key/field names cannot become ambiguous with resolved_id.
-            raw = f"SELECT CAST(({key}) AS {string}) AS _idr_source_key, {recency_expr} AS _idr_effective_at, {','.join(values)} FROM {relation} src"
+            from .composite_rules import normalize_delete_expr
+
+            del_expr = normalize_delete_expr(source, adapter.dialect)
+            del_pred = f" AND NOT COALESCE(({del_expr}), FALSE)" if del_expr else ""
+            raw = f"SELECT CAST(({key}) AS {string}) AS _idr_source_key, {recency_expr} AS _idr_effective_at, {','.join(values)} FROM {relation} src WHERE 1=1{del_pred}"
             priority = (
                 definition.source_priority.index(mapping.source_id)
                 if mapping.source_id in definition.source_priority

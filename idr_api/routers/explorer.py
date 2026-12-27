@@ -217,6 +217,15 @@ def get_cluster(
     )
     from idr_core.llm import mask_pii_payload, mask_pii_text
 
+    ext_types = set()
+    try:
+        if adapter.table_exists("idr_meta.external_edge_source"):
+            ext_rows = adapter.query(
+                "SELECT DISTINCT UPPER(edge_type) AS et FROM idr_meta.external_edge_source WHERE is_active = TRUE"
+            )
+            ext_types = {str(r["et"]) for r in (ext_rows or []) if r.get("et")}
+    except Exception:
+        ext_types = set()
     mask_pii = os.getenv("IDR_PII_ACCESS", "").strip().lower() == "masked"
     truncated = len(entities) >= safe_max_entities or len(edges_raw) >= safe_max_edges
     edges = [
@@ -231,6 +240,10 @@ def get_cluster(
             ),
             rule_id=e.get("rule_id") or f"exact_{e.get('identifier_type', 'unknown')}",
             score=float(e.get("edge_score")) if e.get("edge_score") is not None else 1.0,
+            is_external=(
+                str(e.get("identifier_type") or "").upper() in ext_types
+                or str(e.get("identifier_type") or "").upper().startswith("EXT_")
+            ),
         )
         for e in edges_raw
     ]
@@ -305,11 +318,7 @@ def get_cluster(
     subj_fanout = int(cluster.get("subject_fanout") or cluster.get("max_fanout") or 1)
     edge_div = int(cluster.get("edge_diversity") or 0)
     edge_cnt = int(cluster.get("edge_count") or 0)
-    has_external = any(
-        (ed.score is not None and ed.score < 1.0)
-        or ed.identifier_type.upper().startswith("EXT_")
-        for ed in edges
-    )
+    has_external = any(ed.is_external for ed in edges)
     verdict = (
         "SINGLETON"
         if c_size <= 1

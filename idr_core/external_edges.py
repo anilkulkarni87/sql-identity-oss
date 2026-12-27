@@ -69,6 +69,7 @@ def build_external_edge_sql(
     pair_table_cols: Optional[Set[str]] = None,
     active_source_ids: Optional[Set[str]] = None,
     has_existing_edges: bool = False,
+    has_deleted_entities: bool = False,
 ) -> Tuple[str, str, str]:
     """
     Build single-statement 4-dialect SQL statements for external scored edge ingestion.
@@ -129,13 +130,18 @@ def build_external_edge_sql(
     )
 
     if str(run_mode).upper() == "INCR":
+        del_pred = (
+            "\n            WHERE entity_key NOT IN (SELECT entity_key FROM idr_work.deleted_entities)"
+            if has_deleted_entities
+            else ""
+        )
         known_entities_cte = f"""
             SELECT DISTINCT entity_key
             FROM idr_work.entities_delta
             WHERE run_id = '{run_id}'
             UNION DISTINCT
             SELECT DISTINCT entity_key
-            FROM idr_out.identity_resolved_membership_current
+            FROM idr_out.identity_resolved_membership_current{del_pred}
         """
     else:
         known_entities_cte = f"""
@@ -368,6 +374,7 @@ def ingest_external_edges(stage: Any, run_mode: str) -> int:
             pair_table_cols=pair_cols,
             active_source_ids=active_source_ids,
             has_existing_edges=adapter.table_exists("idr_out.identity_edges_current"),
+            has_deleted_entities=adapter.table_exists("idr_work.deleted_entities"),
         )
 
         adapter.execute(stage_sql)

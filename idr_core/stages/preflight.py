@@ -127,19 +127,42 @@ class PreflightStage(BaseStage):
             if not mappings:
                 return
 
-            active_rules = self.adapter.query(
-                "SELECT DISTINCT identifier_type FROM idr_meta.rule WHERE is_active = TRUE"
-            )
-            active_rule_types = {r["identifier_type"] for r in (active_rules or [])}
+            try:
+                active_rules = self.adapter.query(
+                    "SELECT rule_id, identifier_type, rule_type, composite_components_json "
+                    "FROM idr_meta.rule WHERE is_active = TRUE"
+                )
+            except Exception:
+                active_rules = self.adapter.query(
+                    "SELECT DISTINCT identifier_type FROM idr_meta.rule WHERE is_active = TRUE"
+                )
+            from ..composite_rules import parse_composite_spec
+
+            active_rule_types = set()
+            composite_rules = []
+            for r in active_rules or []:
+                if r.get("identifier_type"):
+                    active_rule_types.add(str(r["identifier_type"]).upper())
+                if (
+                    str(r.get("rule_type") or "").upper() == "COMPOSITE_EXACT"
+                    or r.get("composite_components_json")
+                ):
+                    comps, _ = parse_composite_spec(r.get("composite_components_json"))
+                    if comps:
+                        composite_rules.append((str(r.get("rule_id") or "composite"), comps))
+                        for c in comps:
+                            active_rule_types.add(c["identifier_type"].upper())
 
             tables_by_id_type: dict[str, list[str]] = {}
+            table_id_sets: dict[str, set[str]] = {}
             for row in mappings:
-                id_type = row["identifier_type"]
+                id_type = str(row["identifier_type"])
                 tables_by_id_type.setdefault(id_type, []).append(row["table_id"])
+                table_id_sets.setdefault(row["table_id"], set()).add(id_type.upper())
 
             for id_type in sorted(tables_by_id_type):
                 tables = sorted(tables_by_id_type[id_type])
-                if id_type not in active_rule_types:
+                if id_type.upper() not in active_rule_types:
                     msg = (
                         f"Identifier '{id_type}' is mapped on {len(tables)} source table(s) "
                         f"({', '.join(tables)}) but has no active rule in idr_meta.rule — "
@@ -152,6 +175,17 @@ class PreflightStage(BaseStage):
                         f"Identifier '{id_type}' is only mapped on 1 active source table "
                         f"({tables[0]}) — it can only deduplicate within that table and will "
                         f"not form cross-table edges."
+                    )
+                    self._warnings.append(msg)
+                    self.logger.warning(msg, extra={"run_id": self.run_id})
+
+            for rid, comps in composite_rules:
+                req = {c["identifier_type"].upper() for c in comps}
+                eligible = [tid for tid, mapped in table_id_sets.items() if req.issubset(mapped)]
+                if not eligible:
+                    msg = (
+                        f"Composite rule '{rid}' requires components {sorted(req)} but no active "
+                        f"source table maps all of them."
                     )
                     self._warnings.append(msg)
                     self.logger.warning(msg, extra={"run_id": self.run_id})

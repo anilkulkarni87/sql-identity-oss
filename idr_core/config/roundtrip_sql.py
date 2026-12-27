@@ -69,6 +69,14 @@ def config_to_sql(
             if raw_kind
             else "person"
         )
+        from ..composite_rules import (
+            is_composite_rule,
+            normalize_composite_components,
+            normalize_delete_expr,
+            resolve_composite_identifier_type,
+            serialize_composite_spec,
+        )
+
         data = {
             "table_id": src["id"],
             "table_fqn": (
@@ -83,6 +91,7 @@ def config_to_sql(
             "watermark_lookback_minutes": int(src.get("watermark_lookback_minutes") or 0),
             "deduplicate": bool(src.get("deduplicate", False)),
             "dedup_order_by": src.get("dedup_order_by"),
+            "delete_expr": normalize_delete_expr(src, dialect),
             "is_active": True,
         }
         statements.append(generate_upsert("idr_meta.source_table", ["table_id"], data))
@@ -198,35 +207,29 @@ def config_to_sql(
         rules_list = inferred_rules
 
     for rule in rules_list:
-        raw_canon = rule.get("canonicalize", "LOWERCASE")
-        if isinstance(raw_canon, dict):
-            canon_val = raw_canon.get(dialect) or raw_canon.get("default") or "LOWERCASE"
+        if is_composite_rule(rule):
+            comps = normalize_composite_components(rule, dialect)
+            rule_type = "COMPOSITE_EXACT"
+            id_type_val = resolve_composite_identifier_type(rule)
+            canon_val = "COMPOSITE"
+            comp_json = serialize_composite_spec(comps, hash_token=bool(rule.get("hash_token", True)))
         else:
-            canon_val = raw_canon
+            raw_canon = rule.get("canonicalize", "LOWERCASE")
+            canon_val = (raw_canon.get(dialect) or raw_canon.get("default") or "LOWERCASE") if isinstance(raw_canon, dict) else raw_canon
+            rule_type = "EXACT"
+            id_type_val = rule.get("identifier_type") or (rule["match_keys"][0] if rule.get("match_keys") else rule.get("type", str(rule.get("id", "rule")).upper()))
+            comp_json = None
         data = {
             "rule_id": rule.get("id") or rule.get("rule_id", "rule_1"),
-            "identifier_type": (
-                rule.get("identifier_type")
-                or (
-                    rule["match_keys"][0]
-                    if rule.get("match_keys")
-                    else rule.get("type", str(rule.get("id", "rule")).upper())
-                )
-            ),
+            "identifier_type": id_type_val,
             "canonicalize": canon_val,
             "max_group_size": rule.get("max_group_size", 10000),
             "priority": rule.get("priority", 100),
             "is_active": True,
-            "confidence_weight": (
-                float(rule["confidence_weight"])
-                if rule.get("confidence_weight") is not None
-                else None
-            ),
-            "fanout_threshold": (
-                int(rule["fanout_threshold"])
-                if rule.get("fanout_threshold") is not None
-                else None
-            ),
+            "confidence_weight": float(rule["confidence_weight"]) if rule.get("confidence_weight") is not None else None,
+            "fanout_threshold": int(rule["fanout_threshold"]) if rule.get("fanout_threshold") is not None else None,
+            "rule_type": rule_type,
+            "composite_components_json": comp_json,
         }
         statements.append(generate_upsert("idr_meta.rule", ["rule_id"], data))
 
@@ -430,7 +433,7 @@ def sql_to_config(adapter: Any) -> Dict[str, Any]:
             try:
                 return adp.query("""
                     SELECT table_id, table_fqn, entity_type, entity_kind, entity_key_expr,
-                           watermark_column, watermark_lookback_minutes, deduplicate, dedup_order_by
+                           watermark_column, watermark_lookback_minutes, deduplicate, dedup_order_by, delete_expr
                     FROM idr_meta.source_table
                     WHERE is_active = TRUE
                 """)
@@ -439,34 +442,15 @@ def sql_to_config(adapter: Any) -> Dict[str, Any]:
                     raise e
                 try:
                     return adp.query("""
-                        SELECT table_id, table_fqn, entity_type, entity_key_expr,
+                        SELECT table_id, table_fqn, entity_type, entity_kind, entity_key_expr,
                                watermark_column, watermark_lookback_minutes, deduplicate, dedup_order_by
-                        FROM idr_meta.source_table
-                        WHERE is_active = TRUE
+                        FROM idr_meta.source_table WHERE is_active = TRUE
                     """)
                 except Exception:
-                    try:
-                        return adp.query("""
-                            SELECT table_id, table_fqn, entity_type, entity_key_expr,
-                                   watermark_column, watermark_lookback_minutes
-                            FROM idr_meta.source_table
-                            WHERE is_active = TRUE
-                        """)
-                    except Exception:
-                        try:
-                            return adp.query("""
-                                SELECT table_id, table_fqn, entity_type, entity_key_expr, watermark_column
-                                FROM idr_meta.source_table
-                                WHERE is_active = TRUE
-                            """)
-                        except Exception:
-                            print(
-                                "Warning: 'is_active' column missing in source_table, assuming all active."
-                            )
-                            return adp.query("""
-                                SELECT table_id, table_fqn, entity_type, entity_key_expr, watermark_column
-                                FROM idr_meta.source_table
-                            """)
+                    return adp.query("""
+                        SELECT table_id, table_fqn, entity_type, entity_key_expr, watermark_column
+                        FROM idr_meta.source_table
+                    """)
 
         def _query_ids():
             return adapter.query("SELECT * FROM idr_meta.identifier_mapping")
@@ -631,17 +615,37 @@ def sql_to_config(adapter: Any) -> Dict[str, Any]:
                 source["deduplicate"] = True
             if src_row.get("dedup_order_by"):
                 source["dedup_order_by"] = src_row["dedup_order_by"]
+            if src_row.get("delete_expr"):
+                source["is_deleted_expr"] = src_row["delete_expr"]
             config["sources"].append(source)
 
+        from ..composite_rules import parse_composite_spec
+
         for rule_row in results["rules"]:
-            rule: Dict[str, Any] = {
-                "id": rule_row["rule_id"],
-                "type": "EXACT",
-                "match_keys": [rule_row["identifier_type"]],
-                "priority": rule_row["priority"],
-                "canonicalize": rule_row.get("canonicalize", "LOWERCASE"),
-                "max_group_size": int(rule_row.get("max_group_size") or 10000),
-            }
+            rtype = str(rule_row.get("rule_type") or "EXACT").upper()
+            comp_raw = rule_row.get("composite_components_json")
+            if rtype == "COMPOSITE_EXACT" or comp_raw:
+                comps, hash_tok = parse_composite_spec(comp_raw)
+                rule: Dict[str, Any] = {
+                    "id": rule_row["rule_id"],
+                    "type": "COMPOSITE_EXACT",
+                    "identifier_type": rule_row["identifier_type"],
+                    "match_keys": [c["identifier_type"] for c in comps],
+                    "components": comps,
+                    "priority": rule_row["priority"],
+                    "max_group_size": int(rule_row.get("max_group_size") or 10000),
+                }
+                if not hash_tok:
+                    rule["hash_token"] = False
+            else:
+                rule = {
+                    "id": rule_row["rule_id"],
+                    "type": "EXACT",
+                    "match_keys": [rule_row["identifier_type"]],
+                    "priority": rule_row["priority"],
+                    "canonicalize": rule_row.get("canonicalize", "LOWERCASE"),
+                    "max_group_size": int(rule_row.get("max_group_size") or 10000),
+                }
             if rule_row.get("confidence_weight") is not None:
                 rule["confidence_weight"] = float(rule_row["confidence_weight"])
             if rule_row.get("fanout_threshold") is not None:

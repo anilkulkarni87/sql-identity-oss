@@ -223,17 +223,28 @@ def get_lens_cluster_detail(
 
         from idr_core.llm import mask_pii_text
 
+        ext_types = set()
+        try:
+            if adapter.table_exists("idr_meta.external_edge_source"):
+                ext_rows = adapter.query(
+                    "SELECT DISTINCT UPPER(edge_type) AS et FROM idr_meta.external_edge_source WHERE is_active = TRUE"
+                )
+                ext_types = {str(r["et"]) for r in (ext_rows or []) if r.get("et")}
+        except Exception:
+            ext_types = set()
         mask_pii = os.getenv("IDR_PII_ACCESS", "").strip().lower() == "masked"
         for er in edge_rows:
             raw_val = er.get("identifier_value_norm") or ""
+            itype = str(er.get("identifier_type") or "")
             edges.append(
                 EdgeInfo(
                     left_entity_key=er["left_entity_key"],
                     right_entity_key=er["right_entity_key"],
-                    identifier_type=er["identifier_type"],
+                    identifier_type=itype,
                     identifier_value=mask_pii_text(str(raw_val)) if mask_pii and raw_val else raw_val,
-                    rule_id=er.get("identifier_type") or "",
+                    rule_id=itype,
                     score=float(er.get("edge_score")) if er.get("edge_score") is not None else 1.0,
+                    is_external=itype.upper() in ext_types or itype.upper().startswith("EXT_"),
                 )
             )
 

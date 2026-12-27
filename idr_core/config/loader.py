@@ -68,6 +68,9 @@ def validate_config(config: Dict[str, Any]) -> bool:
 
         if src.get("dedup_order_by"):
             validate_sql_expr(str(src["dedup_order_by"]), f"Source {i} dedup_order_by")
+        from ..composite_rules import normalize_delete_expr
+
+        normalize_delete_expr(src)
 
         if src.get("entity_kind") is not None and str(src["entity_kind"]).strip():
             validate_identifier(str(src["entity_kind"]).strip().lower(), f"Source {i} entity_kind")
@@ -111,8 +114,27 @@ def validate_config(config: Dict[str, Any]) -> bool:
                     f"Supported: {valid}"
                 )
 
-    if config.get("rules") is not None and not isinstance(config["rules"], list):
-        raise ValueError("Config 'rules' must be a list")
+    if config.get("rules") is not None:
+        if not isinstance(config["rules"], list):
+            raise ValueError("Config 'rules' must be a list")
+        from ..composite_rules import (
+            is_composite_rule,
+            normalize_composite_components,
+            resolve_composite_identifier_type,
+        )
+
+        for idx, rule in enumerate(config["rules"]):
+            if not isinstance(rule, dict):
+                continue
+            if is_composite_rule(rule):
+                normalize_composite_components(rule)
+                resolve_composite_identifier_type(rule)
+            if rule.get("confidence_weight") is not None:
+                cw = float(rule["confidence_weight"])
+                if cw <= 0.0 or cw > 1.0:
+                    raise ValueError(f"rules[{idx}].confidence_weight must be in (0.0, 1.0], got {cw}")
+            if rule.get("fanout_threshold") is not None and int(rule["fanout_threshold"]) < 2:
+                raise ValueError(f"rules[{idx}].fanout_threshold must be >= 2")
 
     if config.get("fuzzy_rules"):
         raise ValueError(

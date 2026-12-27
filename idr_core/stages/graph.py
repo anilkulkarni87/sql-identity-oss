@@ -196,6 +196,24 @@ class GraphStage(BaseStage):
         )
         multi_kind = self._has_multiple_entity_kinds()
         float_type = self._dialect.get("float_type", "DOUBLE")
+        try:
+            id_cols = {
+                str(c.get("name", "")).lower()
+                for c in (self.adapter.get_table_columns("idr_work.identifiers_all") or [])
+            }
+        except Exception:
+            id_cols = set()
+        has_edge_score_col = "edge_score" in id_cols
+        es_agg_i = (
+            f"MAX(COALESCE(i.edge_score, CAST(1.0 AS {float_type}))) AS edge_score"
+            if has_edge_score_col
+            else f"CAST(1.0 AS {float_type}) AS edge_score"
+        )
+        es_agg = (
+            f"MAX(COALESCE(edge_score, CAST(1.0 AS {float_type}))) AS edge_score"
+            if has_edge_score_col
+            else f"CAST(1.0 AS {float_type}) AS edge_score"
+        )
         if multi_kind:
             src_prefix_expr = (
                 "SPLIT(i.entity_key, ':')[SAFE_OFFSET(0)]"
@@ -210,7 +228,8 @@ class GraphStage(BaseStage):
                         LOWER(COALESCE(NULLIF(TRIM(st.entity_kind), ''), 'person')) AS entity_kind,
                         i.identifier_type,
                         i.identifier_value_norm,
-                        MIN(i.max_group_size) AS max_group_size
+                        MIN(i.max_group_size) AS max_group_size,
+                        {es_agg_i}
                     FROM idr_work.identifiers_all i
                     LEFT JOIN idr_meta.source_table st
                         ON st.table_id = {src_prefix_expr}
@@ -229,7 +248,8 @@ class GraphStage(BaseStage):
                         identifier_value_norm,
                         COUNT(*) as group_size,
                         MIN(entity_key) as anchor_key,
-                        {max_allowed_expr} as max_allowed
+                        {max_allowed_expr} as max_allowed,
+                        MAX(edge_score) as edge_score
                     FROM dedup_identifiers
                     GROUP BY entity_kind, identifier_type, identifier_value_norm
                     HAVING COUNT(*) > 1
@@ -243,7 +263,7 @@ class GraphStage(BaseStage):
                     g.anchor_key AS right_entity_key,
                     i.identifier_type,
                     i.identifier_value_norm,
-                    CAST(1.0 AS {float_type}) AS edge_score
+                    CAST(g.edge_score AS {float_type}) AS edge_score
                 FROM dedup_identifiers i
                 JOIN valid_groups g
                     ON i.entity_kind = g.entity_kind
@@ -259,7 +279,8 @@ class GraphStage(BaseStage):
                         entity_key,
                         identifier_type,
                         identifier_value_norm,
-                        MIN(max_group_size) AS max_group_size
+                        MIN(max_group_size) AS max_group_size,
+                        {es_agg}
                     FROM idr_work.identifiers_all
                     WHERE identifier_value_norm IS NOT NULL
                       AND LENGTH(TRIM(identifier_value_norm)) > 0
@@ -271,7 +292,8 @@ class GraphStage(BaseStage):
                         identifier_value_norm,
                         COUNT(*) as group_size,
                         MIN(entity_key) as anchor_key,
-                        {max_allowed_expr} as max_allowed
+                        {max_allowed_expr} as max_allowed,
+                        MAX(edge_score) as edge_score
                     FROM dedup_identifiers
                     GROUP BY identifier_type, identifier_value_norm
                     HAVING COUNT(*) > 1
@@ -289,7 +311,7 @@ class GraphStage(BaseStage):
                     g.anchor_key AS right_entity_key,
                     i.identifier_type,
                     i.identifier_value_norm,
-                    CAST(1.0 AS {float_type}) AS edge_score
+                    CAST(g.edge_score AS {float_type}) AS edge_score
                 FROM dedup_identifiers i
                 JOIN valid_groups g
                     ON i.identifier_type = g.identifier_type
@@ -1001,8 +1023,10 @@ class GraphStage(BaseStage):
             src_pred = "1=1"
 
         del_filter = ""
-        if self.run_mode == "INCR" and self.adapter.table_exists("idr_work.deleted_no_wm_entities"):
-            del_filter = "AND entity_key NOT IN (SELECT entity_key FROM idr_work.deleted_no_wm_entities)"
+        if self.run_mode == "INCR":
+            del_tbl = "idr_work.deleted_entities" if self.adapter.table_exists("idr_work.deleted_entities") else ("idr_work.deleted_no_wm_entities" if self.adapter.table_exists("idr_work.deleted_no_wm_entities") else "")
+            if del_tbl:
+                del_filter = f"AND entity_key NOT IN (SELECT entity_key FROM {del_tbl})"
         self.adapter.execute(f"""
             CREATE OR REPLACE TABLE idr_work.entities_lens AS
             SELECT DISTINCT entity_key

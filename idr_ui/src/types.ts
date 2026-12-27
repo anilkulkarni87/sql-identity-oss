@@ -25,6 +25,8 @@ export interface SourceConfig {
     key_columns?: string[];
     deduplicate?: boolean;
     dedup_order_by?: string;
+    deleted_column?: string;
+    is_deleted_expr?: string;
     watermark_column?: string;
     watermark_lookback_minutes?: number;
     identifiers?: Identifier[];
@@ -32,13 +34,23 @@ export interface SourceConfig {
     // UI specific helpers might be added here if needed, but keeping it clean
 }
 
+export interface CompositeComponent {
+    identifier_type: string;
+    canonicalize?: string;
+}
+
 export interface MatchingRule {
     id: number | string;
-    type: string; // 'EXACT'
+    type: string; // 'EXACT' | 'COMPOSITE_EXACT'
+    identifier_type?: string;
     match_keys: string[];
+    components?: CompositeComponent[];
+    hash_token?: boolean;
     priority: number;
     canonicalize?: string; // Presets (EMAIL_STANDARD, EMAIL_STRIP_PLUS, PHONE_US_10, PHONE_DIGITS, ALPHANUMERIC_UPPER, LOWERCASE, UPPERCASE, EXACT) or custom {val} SQL
     max_group_size?: number;
+    confidence_weight?: number | null;
+    fanout_threshold?: number | null;
 }
 
 export interface ExternalEdgeSource {

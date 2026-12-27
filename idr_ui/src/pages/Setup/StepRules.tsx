@@ -1,6 +1,7 @@
 import AIConfigPolicy from '../../components/AIConfigPolicy'
 import AIProposalReview from '../../components/AIProposalReview'
 import ExternalEdgesEditor from '../../components/ExternalEdgesEditor'
+import CompositeRulesEditor from '../../components/CompositeRulesEditor'
 import { defaultAIContext, localGoalObjectives } from '../../types'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -557,7 +558,7 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                     )}
 
                     <div className="space-y-2.5">
-                        {rules.map((rule, idx) => (
+                        {rules.map((rule, idx) => ((rule.type || '').toUpperCase() === 'COMPOSITE_EXACT' || (rule.components && rule.components.length > 0)) ? null : (
                                 <div key={rule.id} className="flex gap-3 p-3.5 bg-surface border border-line rounded-md">
                                     <div className="flex flex-col items-center gap-0.5 pt-0.5 shrink-0">
                                         <button
@@ -663,6 +664,20 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                                                 <span className="text-[11px] text-ink-muted">
                                                     Skips identifier values linked to more records than this threshold.
                                                 </span>
+                                                <label className="text-xs text-ink-muted ml-2">Weight:</label>
+                                                <input
+                                                    type="number"
+                                                    step="0.05"
+                                                    min="0.05"
+                                                    max="1.0"
+                                                    value={rule.confidence_weight ?? ''}
+                                                    placeholder="1.0"
+                                                    onChange={(e) => {
+                                                        const raw = e.target.value.trim()
+                                                        updateRuleField(idx, 'confidence_weight', raw ? parseFloat(raw) : null)
+                                                    }}
+                                                    className="input-field w-20 font-mono tabular-nums text-xs py-1"
+                                                />
                                             </div>
                                         </div>
                                     </div>
@@ -701,6 +716,18 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                                 </select>
                             )
                         })()}
+                    </div>
+
+                    <div className="pt-3">
+                        <CompositeRulesEditor
+                            rules={rules}
+                            availableTypes={availableTypes}
+                            canonicalizerOptions={BUILTIN_CANONICALIZERS}
+                            onChange={(nextRules) => {
+                                setRules(nextRules)
+                                emitChange(nextRules)
+                            }}
+                        />
                     </div>
                 </div>
             )}

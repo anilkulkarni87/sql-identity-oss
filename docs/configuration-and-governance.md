@@ -140,7 +140,33 @@ overrides:
 
 ---
 
-## 2. Built-In Domain Canonicalizers & Custom SQL
+## 2. Built-In Domain Canonicalizers, Composite Rules & CDC Tombstones
+
+### Composite (`AND`) Match Rules (`COMPOSITE_EXACT`)
+Combine weak identifiers (e.g., `FIRST_NAME + LAST_NAME + DOB`) into a single deterministic rule without hand-writing per-source `CONCAT(...)` expressions. Every component must be non-null, non-empty, non-sentinel, and pass `idr_meta.identifier_exclusion`. Assembled tokens are **length-prefixed** (preventing boundary collisions such as `ab`+`c` vs `a`+`bc`) and **SHA-256 hashed by default** (`hash_token: true`):
+
+```yaml
+rules:
+  - id: name_dob_composite
+    type: COMPOSITE_EXACT
+    components:
+      - { identifier_type: FIRST_NAME, canonicalize: ALPHANUMERIC_UPPER }
+      - { identifier_type: LAST_NAME, canonicalize: ALPHANUMERIC_UPPER }
+      - { identifier_type: DOB, canonicalize: EXACT }
+    max_group_size: 15
+    priority: 2
+    confidence_weight: 0.90   # Propagated onto identity_edges_current.edge_score
+```
+
+### Rule `confidence_weight` on Deterministic Edges
+Explicit `confidence_weight` values in `(0.0, 1.0]` propagate directly onto `idr_out.identity_edges_current.edge_score` for both `EXACT` and `COMPOSITE_EXACT` rules (defaulting to `1.0` when unset). Multi-Lens `min_edge_score` filters then apply uniformly across deterministic, composite, and external ML edges, while `EdgeInfo.is_external` accurately distinguishes external pair sources from weighted deterministic edges.
+
+### CDC / Soft-Delete Tombstones (`deleted_column` / `is_deleted_expr`)
+Configure either a boolean `deleted_column` (e.g., `_fivetran_deleted`) or a SQL predicate `is_deleted_expr` (e.g., `op = 'd'` or `deleted_at IS NOT NULL`) on any source. When combined with `deduplicate: true`, deduplication runs **before** evaluating the tombstone predicate so newer deletes supersede older inserts and later updates resurrect entities cleanly. In `INCR` mode, tombstones split affected clusters, purge dissolved clusters/profiles, emit `RETIRED_DELETED` / `SPLIT` rows in `identity_activation_delta`, and advance watermarks monotonically.
+
+---
+
+### Built-In Domain Canonicalizers & Custom SQL
 
 Each deterministic rule in `rules` specifies a `canonicalize` strategy (`idr_core/canonicalizers.py`). You can choose from **9 built-in cross-warehouse canonicalizers** or write **custom inline warehouse SQL**:
 

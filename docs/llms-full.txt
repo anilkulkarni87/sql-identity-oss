@@ -902,7 +902,33 @@ overrides:
 
 ---
 
-## 2. Built-In Domain Canonicalizers & Custom SQL
+## 2. Built-In Domain Canonicalizers, Composite Rules & CDC Tombstones
+
+### Composite (`AND`) Match Rules (`COMPOSITE_EXACT`)
+Combine weak identifiers (e.g., `FIRST_NAME + LAST_NAME + DOB`) into a single deterministic rule without hand-writing per-source `CONCAT(...)` expressions. Every component must be non-null, non-empty, non-sentinel, and pass `idr_meta.identifier_exclusion`. Assembled tokens are **length-prefixed** (preventing boundary collisions such as `ab`+`c` vs `a`+`bc`) and **SHA-256 hashed by default** (`hash_token: true`):
+
+```yaml
+rules:
+  - id: name_dob_composite
+    type: COMPOSITE_EXACT
+    components:
+      - { identifier_type: FIRST_NAME, canonicalize: ALPHANUMERIC_UPPER }
+      - { identifier_type: LAST_NAME, canonicalize: ALPHANUMERIC_UPPER }
+      - { identifier_type: DOB, canonicalize: EXACT }
+    max_group_size: 15
+    priority: 2
+    confidence_weight: 0.90   # Propagated onto identity_edges_current.edge_score
+```
+
+### Rule `confidence_weight` on Deterministic Edges
+Explicit `confidence_weight` values in `(0.0, 1.0]` propagate directly onto `idr_out.identity_edges_current.edge_score` for both `EXACT` and `COMPOSITE_EXACT` rules (defaulting to `1.0` when unset). Multi-Lens `min_edge_score` filters then apply uniformly across deterministic, composite, and external ML edges, while `EdgeInfo.is_external` accurately distinguishes external pair sources from weighted deterministic edges.
+
+### CDC / Soft-Delete Tombstones (`deleted_column` / `is_deleted_expr`)
+Configure either a boolean `deleted_column` (e.g., `_fivetran_deleted`) or a SQL predicate `is_deleted_expr` (e.g., `op = 'd'` or `deleted_at IS NOT NULL`) on any source. When combined with `deduplicate: true`, deduplication runs **before** evaluating the tombstone predicate so newer deletes supersede older inserts and later updates resurrect entities cleanly. In `INCR` mode, tombstones split affected clusters, purge dissolved clusters/profiles, emit `RETIRED_DELETED` / `SPLIT` rows in `identity_activation_delta`, and advance watermarks monotonically.
+
+---
+
+### Built-In Domain Canonicalizers & Custom SQL
 
 Each deterministic rule in `rules` specifies a `canonicalize` strategy (`idr_core/canonicalizers.py`). You can choose from **9 built-in cross-warehouse canonicalizers** or write **custom inline warehouse SQL**:
 
@@ -1738,7 +1764,7 @@ flowchart TD
     G1 --> M1
 ```
 
-1. **Deterministic Core First**: Exact identifier edges enter with `edge_score = 1.0`.
+1. **Deterministic Core First**: Exact and `COMPOSITE_EXACT` (`AND`) rules enter with `edge_score = COALESCE(rule.confidence_weight, 1.0)`. Composite rules assemble length-prefixed tokens only when every component is non-null, non-sentinel, and unexcluded, and SHA-256 hash them by default (`hash_token: true`).
 2. **Threshold & Hub Filtering**: Each active `external_edge_source` filters candidate pairs by `score_expr >= min_score`, optionally prefixes bare record keys via `left_source`/`right_source`, enforces matching `entity_kind`, and logs hub nodes exceeding `max_degree` to `idr_out.skipped_identifier_groups`.
 3. **Strict Mode Bypass**: Running with `--strict` skips all `external_edges` so production runs can fall back to 100% deterministic rules at any time.
 4. **Multi-Lens Score Slicing**: Lenses can include/exclude `edge_type` values and set `min_edge_score` to slice strict deterministic views alongside high-confidence ML views on the same warehouse state.
@@ -3278,7 +3304,7 @@ See [output previews and repeatable acceptance checks](output-previews-and-evalu
    ```sql
    DELETE FROM idr_meta.run_state WHERE table_id = '__idr_run_lock__';
    ```
-2. **When to Run `FULL` Mode**: After schema migrations, changing matching rules/canonicalizers, removing a source table, or hard-deleting rows from watermarked sources, run `--mode FULL` so `identity_resolved_membership_current`, `identity_edges_current`, and `identity_clusters_current` match source state exactly.
+2. **When to Run `FULL` Mode**: After schema migrations, changing matching rules/canonicalizers, or removing a source table, run `--mode FULL` so `identity_resolved_membership_current`, `identity_edges_current`, and `identity_clusters_current` match source state exactly. For soft-deleted or CDC tombstone rows on watermarked sources, configure `deleted_column` or `is_deleted_expr` so `INCR` mode splits affected clusters, retires profiles, and advances watermarks automatically without needing periodic `FULL` rebuilds.
 3. **RTBF Cluster Blast Radius**: `PrivacyManager.forget` purges the entire connected cluster containing the requested subject. Always preview with `dry_run=True` first so you can catch and split any over-merged hub cluster before executing a live deletion.
 
 ---

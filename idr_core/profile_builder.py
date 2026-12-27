@@ -392,9 +392,16 @@ class ProfileBuilder:
             recency_expr = (
                 f"CAST(src.{wm_col} AS {ts_type})" if wm_col else f"CAST(NULL AS {ts_type})"
             )
-            where_clause = ""
-            if is_incremental:
-                where_clause = "\n                WHERE m.resolved_id IN (SELECT resolved_id FROM idr_work.impacted_resolved_ids)"
+            raw_del = src.get("delete_expr")
+            del_pred = ""
+            if raw_del is not None and str(raw_del).strip().lower() not in ("", "none", "null"):
+                del_sql = validate_sql_expr(str(raw_del).strip(), "source_table.delete_expr")
+                del_pred = f" AND NOT COALESCE(({del_sql}), FALSE)"
+            where_clause = (
+                f"\n                WHERE m.resolved_id IN (SELECT resolved_id FROM idr_work.impacted_resolved_ids){del_pred}"
+                if is_incremental
+                else (f"\n                WHERE 1=1{del_pred}" if del_pred else "")
+            )
 
             relation = source_relation_sql(
                 fqn,

@@ -358,7 +358,9 @@ class OutputStage(BaseStage):
         self._partial_profile_backups = set()
         if self.config and self.config.run_mode == "INCR":
             deleted = ""
-            if self.adapter.table_exists("idr_work.deleted_no_wm_entities"):
+            if self.adapter.table_exists("idr_work.deleted_entities"):
+                deleted = " UNION ALL SELECT m.resolved_id FROM idr_out.identity_resolved_membership_current m JOIN idr_work.deleted_entities d ON d.entity_key=m.entity_key"
+            elif self.adapter.table_exists("idr_work.deleted_no_wm_entities"):
                 deleted = " UNION ALL SELECT m.resolved_id FROM idr_out.identity_resolved_membership_current m JOIN idr_work.deleted_no_wm_entities d ON d.entity_key=m.entity_key"
             self.adapter.execute(
                 "CREATE OR REPLACE TABLE idr_work.output_affected_profile_ids AS "
@@ -525,29 +527,14 @@ class OutputStage(BaseStage):
 
         try:
             # 1. Identify impacted clusters for confidence scoring
-            self.adapter.execute("""
-                CREATE OR REPLACE TABLE idr_work.impacted_resolved_ids AS
-                SELECT DISTINCT label AS resolved_id
-                FROM idr_work.lp_labels
-            """)
-
-            # 1b. Record resolved_id crosswalk for any clusters that merged or split
+            del_tbl = ("idr_work.deleted_entities" if self.adapter.table_exists("idr_work.deleted_entities") else "idr_work.deleted_no_wm_entities") if (self.config and self.config.run_mode == "INCR") else ""
+            has_del = bool(del_tbl and self.adapter.table_exists(del_tbl))
+            del_imp = f" UNION SELECT DISTINCT m.resolved_id FROM idr_out.identity_resolved_membership_current m JOIN {del_tbl} d ON d.entity_key = m.entity_key" if has_del else ""
+            self.adapter.execute(f"CREATE OR REPLACE TABLE idr_work.impacted_resolved_ids AS SELECT DISTINCT label AS resolved_id FROM idr_work.lp_labels{del_imp}")
             self._record_resolved_id_crosswalk()
-
-            # 2. Update membership table (and remove hard-deleted no-watermark entities in INCR mode)
-            if (
-                self.config
-                and self.config.run_mode == "INCR"
-                and self.adapter.table_exists("idr_work.deleted_no_wm_entities")
-            ):
-                self.adapter.execute("""
-                    DELETE FROM idr_work.lp_labels
-                    WHERE entity_key IN (SELECT entity_key FROM idr_work.deleted_no_wm_entities)
-                """)
-                self.adapter.execute("""
-                    DELETE FROM idr_out.identity_resolved_membership_current
-                    WHERE entity_key IN (SELECT entity_key FROM idr_work.deleted_no_wm_entities)
-                """)
+            if has_del:
+                self.adapter.execute(f"DELETE FROM idr_work.lp_labels WHERE entity_key IN (SELECT entity_key FROM {del_tbl})")
+                self.adapter.execute(f"DELETE FROM idr_out.identity_resolved_membership_current WHERE entity_key IN (SELECT entity_key FROM {del_tbl})")
 
             self.upsert(
                 target_table="idr_out.identity_resolved_membership_current",
@@ -848,16 +835,12 @@ class OutputStage(BaseStage):
                     or 0
                 )
 
-            # 5. Update watermarks monotonically (ignore NULLs and never regress backward)
+            wm_src = "SELECT table_id, watermark_value FROM idr_work.entities_delta WHERE watermark_value IS NOT NULL" + (" UNION ALL SELECT table_id, watermark_value FROM idr_work.tombstone_entities WHERE watermark_value IS NOT NULL" if self.adapter.table_exists("idr_work.tombstone_entities") else "")
             self.upsert(
                 target_table="idr_meta.run_state",
                 source_query=f"""
-                    SELECT
-                        d.table_id,
-                        CASE WHEN rs.last_watermark_value IS NOT NULL AND rs.last_watermark_value > d.max_wm THEN rs.last_watermark_value ELSE d.max_wm END AS last_watermark_value,
-                        '{self.run_id}' AS last_run_id,
-                        {current_ts} AS updated_at
-                    FROM (SELECT table_id, MAX(watermark_value) AS max_wm FROM idr_work.entities_delta WHERE watermark_value IS NOT NULL GROUP BY table_id) d
+                    SELECT d.table_id, CASE WHEN rs.last_watermark_value IS NOT NULL AND rs.last_watermark_value > d.max_wm THEN rs.last_watermark_value ELSE d.max_wm END AS last_watermark_value, '{self.run_id}' AS last_run_id, {current_ts} AS updated_at
+                    FROM (SELECT table_id, MAX(watermark_value) AS max_wm FROM ({wm_src}) w GROUP BY table_id) d
                     LEFT JOIN idr_meta.run_state rs ON rs.table_id = d.table_id
                 """,
                 key_cols=["table_id"],
@@ -957,8 +940,10 @@ class OutputStage(BaseStage):
 
         if self.config and self.config.run_mode == "FULL":
             self.adapter.execute(f"DELETE FROM idr_out.identity_lens_membership_current WHERE lens_id = '{safe_lens}' AND run_id != '{self.run_id}'")
-        elif self.adapter.table_exists("idr_work.deleted_no_wm_entities"):
-            self.adapter.execute(f"DELETE FROM idr_out.identity_lens_membership_current WHERE lens_id = '{safe_lens}' AND entity_key IN (SELECT entity_key FROM idr_work.deleted_no_wm_entities)")
+        else:
+            dt = "idr_work.deleted_entities" if self.adapter.table_exists("idr_work.deleted_entities") else ("idr_work.deleted_no_wm_entities" if self.adapter.table_exists("idr_work.deleted_no_wm_entities") else "")
+            if dt:
+                self.adapter.execute(f"DELETE FROM idr_out.identity_lens_membership_current WHERE lens_id = '{safe_lens}' AND entity_key IN (SELECT entity_key FROM {dt})")
 
         self.upsert(
             target_table="idr_out.identity_lens_clusters_current",

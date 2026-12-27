@@ -270,8 +270,7 @@ export default function Explorer() {
             }
 
             const isExternal =
-                (e.score !== undefined && e.score !== null && e.score < 1.0) ||
-                (e.identifier_type || '').toUpperCase().startsWith('EXT_')
+                e.is_external ?? (e.identifier_type || '').toUpperCase().startsWith('EXT_')
             edges.push({
                 id: `${srcId}__${tgtId}__${e.identifier_type}__${idx}`,
                 source: srcId,

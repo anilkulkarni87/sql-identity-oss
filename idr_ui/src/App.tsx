@@ -154,7 +154,7 @@ function AppShell() {
                                     SQL-IDR
                                 </div>
                                 <div className="text-[10px] font-mono text-ink-muted truncate">
-                                    v0.8.0
+                                    v0.9.0
                                 </div>
                             </div>
                         )}

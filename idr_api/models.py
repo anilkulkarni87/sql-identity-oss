@@ -106,6 +106,7 @@ class EdgeInfo(BaseModel):
     identifier_value: str
     rule_id: str
     score: Optional[float] = 1.0
+    is_external: bool = False
 
 
 class ClusterDetail(BaseModel):

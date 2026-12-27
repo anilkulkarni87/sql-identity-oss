@@ -92,5 +92,5 @@ See [output previews and repeatable acceptance checks](output-previews-and-evalu
    ```sql
    DELETE FROM idr_meta.run_state WHERE table_id = '__idr_run_lock__';
    ```
-2. **When to Run `FULL` Mode**: After schema migrations, changing matching rules/canonicalizers, removing a source table, or hard-deleting rows from watermarked sources, run `--mode FULL` so `identity_resolved_membership_current`, `identity_edges_current`, and `identity_clusters_current` match source state exactly.
+2. **When to Run `FULL` Mode**: After schema migrations, changing matching rules/canonicalizers, or removing a source table, run `--mode FULL` so `identity_resolved_membership_current`, `identity_edges_current`, and `identity_clusters_current` match source state exactly. For soft-deleted or CDC tombstone rows on watermarked sources, configure `deleted_column` or `is_deleted_expr` so `INCR` mode splits affected clusters, retires profiles, and advances watermarks automatically without needing periodic `FULL` rebuilds.
 3. **RTBF Cluster Blast Radius**: `PrivacyManager.forget` purges the entire connected cluster containing the requested subject. Always preview with `dry_run=True` first so you can catch and split any over-merged hub cluster before executing a live deletion.

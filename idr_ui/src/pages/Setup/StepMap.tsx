@@ -10,6 +10,7 @@ import {
 import { IDRConfig, SourceConfig, TableColumn, Identifier, Attribute } from '../../types';
 import { api } from '../../api/client';
 import { CustomSelect } from '../../components/CustomSelect';
+import SoftDeleteConfig from '../../components/SoftDeleteConfig';
 import { AiProgressStepper, AiProgressEvent } from '../../components/AiProgressStepper';
 
 interface StepMapProps {
@@ -232,6 +233,8 @@ export default function StepMap({
                     ...(s.key_columns && s.key_columns.length > 0 ? { key_columns: s.key_columns } : {}),
                     ...(s.deduplicate !== undefined ? { deduplicate: s.deduplicate } : {}),
                     ...(s.dedup_order_by ? { dedup_order_by: s.dedup_order_by } : {}),
+                    ...(s.deleted_column ? { deleted_column: s.deleted_column } : {}),
+                    ...(s.is_deleted_expr ? { is_deleted_expr: s.is_deleted_expr } : {}),
                     watermark_column: s.watermark_column,
                     watermark_lookback_minutes: s.watermark_lookback_minutes || 0,
                     identifiers: (s.identifiers || []).map(i => ({
@@ -1116,19 +1119,10 @@ export default function StepMap({
                                         Deduplicate duplicate entity_key rows in batch
                                     </label>
                                     {activeConfig.deduplicate && (
-                                        <CustomSelect
-                                            value={activeConfig.dedup_order_by || ''}
-                                            onChange={(val) => updateSourceField(activeTable, 'dedup_order_by', val)}
-                                            options={[
-                                                { value: '', label: 'Default order (watermark DESC)' },
-                                                ...activeCols.map(c => ({ value: `${c.name} DESC`, label: `${c.name} DESC` })),
-                                            ]}
-                                            className="w-full"
-                                            buttonClassName="text-xs py-1.5"
-                                            menuClassName="left-0 right-0"
-                                        />
+                                        <CustomSelect value={activeConfig.dedup_order_by || ''} onChange={(val) => updateSourceField(activeTable, 'dedup_order_by', val)} options={[{ value: '', label: 'Default order (watermark DESC)' }, ...activeCols.map(c => ({ value: `${c.name} DESC`, label: `${c.name} DESC` }))]} className="w-full" buttonClassName="text-xs py-1.5" menuClassName="left-0 right-0" />
                                     )}
                                 </div>
+                                <SoftDeleteConfig deletedColumn={activeConfig.deleted_column} isDeletedExpr={activeConfig.is_deleted_expr} columns={activeCols} onChange={(patch) => commitUpdate({ ...config, [activeTable]: { ...config[activeTable], ...patch } })} />
                             </div>
 
                             {/* Column Role Classification Table */}

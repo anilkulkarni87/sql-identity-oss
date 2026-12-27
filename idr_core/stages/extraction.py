@@ -34,7 +34,7 @@ class ExtractionStage(BaseStage):
                     st.entity_key_expr, st.watermark_column,
                     COALESCE(st.watermark_lookback_minutes, 0) as lookback,
                     COALESCE(st.deduplicate, FALSE) as deduplicate,
-                    st.dedup_order_by,
+                    st.dedup_order_by, st.delete_expr,
                     rs.last_watermark_value
                 FROM idr_meta.source_table st
                 LEFT JOIN idr_meta.run_state rs ON st.table_id = rs.table_id
@@ -44,7 +44,7 @@ class ExtractionStage(BaseStage):
             try:
                 sources = self.adapter.query("""
                     SELECT
-                        st.table_id, st.table_fqn, st.entity_type,
+                        st.table_id, st.table_fqn, st.entity_type, st.entity_kind,
                         st.entity_key_expr, st.watermark_column,
                         COALESCE(st.watermark_lookback_minutes, 0) as lookback,
                         COALESCE(st.deduplicate, FALSE) as deduplicate,
@@ -101,8 +101,10 @@ class ExtractionStage(BaseStage):
 
         # Build UNION query for all sources
         union_parts = []
+        tombstone_parts = []
         self._no_watermark_table_ids = []
         self._source_dedup_meta = {}
+        self._source_delete_exprs = {}
         for src in sources:
             # Validate DB-sourced metadata before SQL interpolation
             table_id = self._validate_metadata_value(
@@ -184,6 +186,15 @@ class ExtractionStage(BaseStage):
                 watermark_col=watermark_col,
             )
 
+            raw_del = src.get("delete_expr")
+            delete_expr = (
+                self._validate_metadata_value(str(raw_del).strip(), "expr", "source_table.delete_expr")
+                if raw_del is not None and str(raw_del).strip().lower() not in ("", "none", "null")
+                else None
+            )
+            self._source_delete_exprs[table_id] = delete_expr
+            live_pred = f" AND NOT COALESCE(({delete_expr}), FALSE)" if delete_expr else ""
+
             union_parts.append(f"""
                 SELECT
                     '{self.run_id}' AS run_id,
@@ -191,8 +202,17 @@ class ExtractionStage(BaseStage):
                     CONCAT('{table_id}', ':', CAST(({entity_key_expr}) AS {self._dialect["string_type"]})) AS entity_key,
                     {watermark_expr} AS watermark_value
                 FROM {source_rel} _idr_src
-                WHERE ({where_clause}) AND ({entity_key_expr}) IS NOT NULL
+                WHERE ({where_clause}) AND ({entity_key_expr}) IS NOT NULL{live_pred}
             """)
+            if run_mode == "INCR" and delete_expr:
+                tombstone_parts.append(f"""
+                    SELECT
+                        '{table_id}' AS table_id,
+                        CONCAT('{table_id}', ':', CAST(({entity_key_expr}) AS {self._dialect["string_type"]})) AS entity_key,
+                        {watermark_expr} AS watermark_value
+                    FROM {source_rel} _idr_src
+                    WHERE ({where_clause}) AND ({entity_key_expr}) IS NOT NULL AND COALESCE(({delete_expr}), FALSE)
+                """)
 
         union_sql = " UNION ALL ".join(union_parts)
 
@@ -201,6 +221,16 @@ class ExtractionStage(BaseStage):
             CREATE OR REPLACE TABLE idr_work.entities_delta AS
             {union_sql}
         """)
+        str_type = self._dialect["string_type"]
+        ts_type = self._dialect["timestamp_type"]
+        if tombstone_parts:
+            self.adapter.execute(
+                f"CREATE OR REPLACE TABLE idr_work.tombstone_entities AS {' UNION ALL '.join(tombstone_parts)}"
+            )
+        else:
+            self.adapter.execute(
+                f"CREATE OR REPLACE TABLE idr_work.tombstone_entities (table_id {str_type}, entity_key {str_type}, watermark_value {ts_type})"
+            )
 
         # Enforce GDPR/CCPA persistent suppression across FULL and INCR reruns
         if self.adapter.table_exists("idr_meta.privacy_suppression"):
@@ -216,24 +246,40 @@ class ExtractionStage(BaseStage):
 
         self._has_retroactive_governance_changes = False
         self._has_no_wm_deletes = False
-        if run_mode == "INCR" and has_membership:
-            self._apply_retroactive_governance_in_incr()
-            no_wm_tables = [f"'{tid}'" for tid in getattr(self, "_no_watermark_table_ids", [])]
-            if no_wm_tables:
-                no_wm_in = ", ".join(no_wm_tables)
-                split_mem_expr = self._dialect["split_part"]("m.entity_key", ":", 1)
-                self.adapter.execute(f"""
-                    CREATE OR REPLACE TABLE idr_work.deleted_no_wm_entities AS
-                    SELECT DISTINCT m.entity_key
-                    FROM idr_out.identity_resolved_membership_current m
-                    WHERE {split_mem_expr} IN ({no_wm_in})
-                      AND NOT EXISTS (
-                          SELECT 1 FROM idr_work.entities_delta e
-                          WHERE e.entity_key = m.entity_key
-                      )
+        self._has_tombstones = False
+        self._has_deletes = False
+        if run_mode == "INCR":
+            tomb_cnt = int(self.adapter.query_one("SELECT COUNT(*) FROM idr_work.tombstone_entities") or 0)
+            self._has_tombstones = tomb_cnt > 0
+            if has_membership:
+                self._apply_retroactive_governance_in_incr()
+                no_wm_tables = [f"'{tid}'" for tid in getattr(self, "_no_watermark_table_ids", [])]
+                if no_wm_tables:
+                    no_wm_in = ", ".join(no_wm_tables)
+                    split_mem_expr = self._dialect["split_part"]("m.entity_key", ":", 1)
+                    self.adapter.execute(f"""
+                        CREATE OR REPLACE TABLE idr_work.deleted_no_wm_entities AS
+                        SELECT DISTINCT m.entity_key
+                        FROM idr_out.identity_resolved_membership_current m
+                        WHERE {split_mem_expr} IN ({no_wm_in})
+                          AND NOT EXISTS (SELECT 1 FROM idr_work.entities_delta e WHERE e.entity_key = m.entity_key)
+                    """)
+                    del_cnt = self.adapter.query_one("SELECT COUNT(*) FROM idr_work.deleted_no_wm_entities") or 0
+                    self._has_no_wm_deletes = del_cnt > 0
+                else:
+                    self.adapter.execute(f"CREATE OR REPLACE TABLE idr_work.deleted_no_wm_entities (entity_key {str_type})")
+                self.adapter.execute("""
+                    CREATE OR REPLACE TABLE idr_work.deleted_entities AS
+                    SELECT DISTINCT entity_key FROM idr_work.deleted_no_wm_entities
+                    UNION DISTINCT
+                    SELECT DISTINCT t.entity_key FROM idr_work.tombstone_entities t
+                    JOIN idr_out.identity_resolved_membership_current m ON m.entity_key = t.entity_key
                 """)
-                del_cnt = self.adapter.query_one("SELECT COUNT(*) FROM idr_work.deleted_no_wm_entities") or 0
-                self._has_no_wm_deletes = del_cnt > 0
+                all_del_cnt = int(self.adapter.query_one("SELECT COUNT(*) FROM idr_work.deleted_entities") or 0)
+                self._has_deletes = all_del_cnt > 0 or self._has_tombstones
+            else:
+                self.adapter.execute(f"CREATE OR REPLACE TABLE idr_work.deleted_entities (entity_key {str_type})")
+                self._has_deletes = self._has_tombstones
 
         count = self.adapter.query_one("SELECT COUNT(*) FROM idr_work.entities_delta")
         return count or 0
@@ -443,19 +489,20 @@ class ExtractionStage(BaseStage):
                 SELECT
                     im.table_id, im.identifier_type, im.identifier_value_expr,
                     im.is_hashed, im.source_is_hashed, im.issuer_expr,
-                    r.canonicalize, r.max_group_size,
+                    r.canonicalize, r.max_group_size, r.confidence_weight, r.rule_type,
                     st.table_fqn, st.entity_key_expr
                 FROM idr_meta.identifier_mapping im
                 JOIN idr_meta.rule r ON im.identifier_type = r.identifier_type
                 LEFT JOIN idr_meta.source_table st ON im.table_id = st.table_id
                 WHERE r.is_active = TRUE
+                  AND UPPER(COALESCE(r.rule_type, 'EXACT')) = 'EXACT'
             """)
         except Exception:
             mappings = self.adapter.query("""
                 SELECT
                     im.table_id, im.identifier_type, im.identifier_value_expr,
                     im.is_hashed, im.source_is_hashed,
-                    r.canonicalize, r.max_group_size,
+                    r.canonicalize, r.max_group_size, r.confidence_weight,
                     st.table_fqn, st.entity_key_expr
                 FROM idr_meta.identifier_mapping im
                 JOIN idr_meta.rule r ON im.identifier_type = r.identifier_type
@@ -464,17 +511,53 @@ class ExtractionStage(BaseStage):
             """)
 
         str_type = self._dialect["string_type"]
+        float_type = self._dialect.get("float_type", "DOUBLE")
+        composite_branches = []
+        try:
+            comp_rules = self.adapter.query("""
+                SELECT rule_id, identifier_type, max_group_size, confidence_weight, composite_components_json
+                FROM idr_meta.rule
+                WHERE is_active = TRUE AND UPPER(COALESCE(rule_type, 'EXACT')) = 'COMPOSITE_EXACT'
+            """)
+            if comp_rules:
+                from ..composite_rules import build_composite_extraction_sql
 
-        if not mappings:
+                all_maps = self.adapter.query("""
+                    SELECT im.table_id, im.identifier_type, im.identifier_value_expr,
+                           im.is_hashed, im.source_is_hashed, im.issuer_expr,
+                           st.table_fqn, st.entity_key_expr
+                    FROM idr_meta.identifier_mapping im
+                    JOIN idr_meta.source_table st ON im.table_id = st.table_id
+                    WHERE st.is_active = TRUE
+                """)
+                maps_by_tbl = {}
+                src_meta = {}
+                for row in all_maps or []:
+                    tid = str(row["table_id"])
+                    maps_by_tbl.setdefault(tid, {})[str(row["identifier_type"]).upper()] = row
+                    if tid not in src_meta:
+                        dmeta = getattr(self, "_source_dedup_meta", {}).get(tid)
+                        srel = self._source_relation_sql(*dmeta) if dmeta else self._validate_metadata_value(row["table_fqn"], "fqn", "source_table.table_fqn")
+                        kexpr = self._validate_metadata_value(row["entity_key_expr"], "expr", "source_table.entity_key_expr")
+                        src_meta[tid] = (srel, kexpr, getattr(self, "_source_delete_exprs", {}).get(tid))
+                has_excl = bool(self.adapter.table_exists("idr_meta.identifier_exclusion"))
+                composite_branches = build_composite_extraction_sql(
+                    composite_rules=comp_rules, mappings_by_table=maps_by_tbl, source_meta=src_meta,
+                    dialect=self.adapter.dialect, dialect_cfg=self._dialect, has_exclusions=has_excl,
+                )
+        except Exception as e:
+            self.logger.warning(f"Composite rule extraction skipped: {e}")
+
+        if not mappings and not composite_branches:
             self._warnings.append("No identifier mappings found")
-            # Create empty table to ensure downstream steps don't fail
             self.adapter.execute(f"""
                 CREATE OR REPLACE TABLE idr_work.identifiers_all (
                     entity_key {str_type},
                     identifier_type {str_type},
                     identifier_value_norm {str_type},
                     is_hashed BOOLEAN,
-                    max_group_size {self._dialect["int_type"]}
+                    max_group_size {self._dialect["int_type"]},
+                    edge_score {float_type}
                 )
             """)
             return 0
@@ -571,20 +654,26 @@ class ExtractionStage(BaseStage):
             else:
                 key_expr = self.get_entity_key_expr(table_id)
 
+            raw_cw = m.get("confidence_weight")
+            edge_score = float(raw_cw) if raw_cw is not None else 1.0
+            del_expr = getattr(self, "_source_delete_exprs", {}).get(table_id)
+            del_where = f" AND NOT COALESCE(({del_expr}), FALSE)" if del_expr else ""
             union_parts.append(f"""
                 SELECT
                     e.entity_key,
                     '{identifier_type}' AS identifier_type,
                     {norm_expr} AS identifier_value_norm,
                     {is_hashed_literal} AS is_hashed,
-                    {max_group_size} AS max_group_size
+                    {max_group_size} AS max_group_size,
+                    CAST({edge_score} AS {float_type}) AS edge_score
                 FROM idr_work.entities_delta e
                 JOIN {source_rel} src
                     ON e.table_id = '{table_id}'
                    AND e.entity_key = CONCAT('{table_id}', ':', CAST(({key_expr}) AS {str_type}))
-                WHERE {where_condition}
+                WHERE {where_condition}{del_where}
             """)
 
+        union_parts.extend(composite_branches)
         union_sql = " UNION ALL ".join(union_parts)
 
         # Stage 1: Store extracted delta identifiers
@@ -708,15 +797,23 @@ class ExtractionStage(BaseStage):
         if run_mode == "INCR" and self.adapter.table_exists("idr_out.identity_identifiers_current"):
             try:
                 # Snapshot entities directly re-extracted in this delta BEFORE cluster expansion
-                # (including any hard-deleted no-watermark entities so their stale edges are pruned)
+                # (including deleted/tombstoned entities so stale edges are pruned and co-members split)
+                if self.adapter.table_exists("idr_work.deleted_entities"):
+                    self.adapter.execute("""
+                        CREATE OR REPLACE TABLE idr_work.deleted_entities AS
+                        SELECT DISTINCT entity_key FROM idr_work.deleted_no_wm_entities
+                        UNION DISTINCT
+                        SELECT DISTINCT t.entity_key FROM idr_work.tombstone_entities t
+                        JOIN idr_out.identity_resolved_membership_current m ON m.entity_key = t.entity_key
+                    """) if (no_wm_tables and self.adapter.table_exists("idr_work.deleted_no_wm_entities") and self.adapter.table_exists("idr_work.tombstone_entities") and self.adapter.table_exists("idr_out.identity_resolved_membership_current")) else None
                 del_union = (
-                    """
-                    UNION DISTINCT
-                    SELECT DISTINCT entity_key FROM idr_work.deleted_no_wm_entities
-                    """
-                    if getattr(self, "_has_no_wm_deletes", False)
-                    and self.adapter.table_exists("idr_work.deleted_no_wm_entities")
-                    else ""
+                    "\n                    UNION DISTINCT\n                    SELECT DISTINCT entity_key FROM idr_work.deleted_entities"
+                    if self.adapter.table_exists("idr_work.deleted_entities")
+                    else (
+                        "\n                    UNION DISTINCT\n                    SELECT DISTINCT entity_key FROM idr_work.deleted_no_wm_entities"
+                        if getattr(self, "_has_no_wm_deletes", False) and self.adapter.table_exists("idr_work.deleted_no_wm_entities")
+                        else ""
+                    )
                 )
                 self.adapter.execute(f"""
                     CREATE OR REPLACE TABLE idr_work.reextracted_entities AS
@@ -756,7 +853,8 @@ class ExtractionStage(BaseStage):
                     """)
 
                 # Step 2c: Add expanded historical entities to entities_delta for label propagation
-                # (watermark_value is NULL to prevent artificially advancing source table watermarks)
+                # (deleted/tombstoned entities stay as edgeless singletons so they claim their old
+                # anchor ID during stabilization before Stage 6 purges them).
                 split_expr = self._dialect["split_part"]("e.entity_key", ":", 1)
                 self.adapter.execute(f"""
                     INSERT INTO idr_work.entities_delta (run_id, table_id, entity_key, watermark_value)
@@ -772,35 +870,28 @@ class ExtractionStage(BaseStage):
                 """)
 
                 # Step 2d: Combine delta identifiers with historical cluster identifiers.
-                # For re-extracted entities, prefer fresh identifiers_delta over stale historical ones,
-                # and filter out any values matched by active exclusions.
                 excl_filter_sql = ""
                 if self.adapter.table_exists("idr_meta.identifier_exclusion"):
                     excl_hist = self._exclusion_match_predicate(
-                        "h.identifier_type",
-                        "h.identifier_value_norm",
-                        dialect=self.adapter.dialect,
+                        "h.identifier_type", "h.identifier_value_norm", dialect=self.adapter.dialect
                     )
                     excl_filter_sql = f"AND NOT {excl_hist}"
                 self.adapter.execute(f"""
                     CREATE OR REPLACE TABLE idr_work.identifiers_all AS
-                    SELECT entity_key, identifier_type, identifier_value_norm, is_hashed, max_group_size
+                    SELECT entity_key, identifier_type, identifier_value_norm, is_hashed, max_group_size, edge_score
                     FROM idr_work.identifiers_delta
                     UNION DISTINCT
                     SELECT h.entity_key, h.identifier_type, h.identifier_value_norm, h.is_hashed,
-                           COALESCE(r.max_group_size, 10000) AS max_group_size
+                           COALESCE(r.max_group_size, 10000) AS max_group_size,
+                           COALESCE(r.edge_score, CAST(1.0 AS {float_type})) AS edge_score
                     FROM idr_work.expanded_cluster_entities exp
-                    JOIN idr_out.identity_identifiers_current h
-                      ON exp.entity_key = h.entity_key
+                    JOIN idr_out.identity_identifiers_current h ON exp.entity_key = h.entity_key
                     LEFT JOIN (
-                        SELECT identifier_type, MIN(max_group_size) AS max_group_size
-                        FROM idr_meta.rule
-                        WHERE is_active = TRUE
-                        GROUP BY identifier_type
+                        SELECT identifier_type, MIN(max_group_size) AS max_group_size,
+                               MAX(COALESCE(CAST(confidence_weight AS {float_type}), CAST(1.0 AS {float_type}))) AS edge_score
+                        FROM idr_meta.rule WHERE is_active = TRUE GROUP BY identifier_type
                     ) r ON UPPER(r.identifier_type) = UPPER(h.identifier_type)
-                    WHERE h.entity_key NOT IN (
-                        SELECT entity_key FROM idr_work.reextracted_entities
-                    )
+                    WHERE h.entity_key NOT IN (SELECT entity_key FROM idr_work.reextracted_entities)
                     {excl_filter_sql}
                 """)
             except Exception as e:

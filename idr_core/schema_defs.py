@@ -93,6 +93,7 @@ SYSTEM_TABLES: List[TableDef] = [
                 ColumnType.STRING,
                 description="ORDER BY expression used to pick the winning row when deduplicate=TRUE",
             ),
+            ColumnDef("delete_expr", ColumnType.STRING, description="Optional SQL boolean predicate marking soft-deleted/tombstone rows"),
             ColumnDef(
                 "is_active",
                 ColumnType.BOOL,
@@ -144,6 +145,8 @@ SYSTEM_TABLES: List[TableDef] = [
                 ColumnType.INT,
                 description="Optional subject fanout threshold before over-merge damping applies (default 4)",
             ),
+            ColumnDef("rule_type", ColumnType.STRING, default="'EXACT'", description="Rule type: EXACT or COMPOSITE_EXACT"),
+            ColumnDef("composite_components_json", ColumnType.STRING, description="JSON array of component specs for COMPOSITE_EXACT rules"),
         ],
     ),
     TableDef(

@@ -214,6 +214,7 @@ export const api = {
             identifier_value: string
             rule_id: string
             score?: number | null
+            is_external?: boolean
         }>
         golden_profile?: Record<string, unknown> | null
         golden_profile_provenance?: Record<string, {
@@ -800,6 +801,7 @@ export const api = {
             identifier_value: string
             rule_id: string
             score?: number | null
+            is_external?: boolean
         }>
         golden_profile?: Record<string, unknown> | null
         golden_profile_provenance?: Record<string, {

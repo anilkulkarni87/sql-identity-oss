@@ -286,7 +286,11 @@ class IDRRunner:
             entities = extraction.extract_entities(config.run_mode)
             self._end_stage("entity_extraction", entities)
 
-            if entities == 0 and not getattr(extraction, "_has_no_wm_deletes", False):
+            if (
+                entities == 0
+                and not getattr(extraction, "_has_deletes", False)
+                and not getattr(extraction, "_has_no_wm_deletes", False)
+            ):
                 return self._complete_run(
                     start_time, config, entities=0, edges=0, clusters=0, status="SUCCESS_NO_CHANGES"
                 )
@@ -306,6 +310,7 @@ class IDRRunner:
             if (
                 config.run_mode == "INCR"
                 and not getattr(extraction, "_has_retroactive_governance_changes", False)
+                and not getattr(extraction, "_has_deletes", False)
                 and not getattr(extraction, "_has_no_wm_deletes", False)
             ):
                 entities = (

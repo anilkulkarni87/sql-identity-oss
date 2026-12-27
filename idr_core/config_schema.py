@@ -70,8 +70,21 @@ class SourceSpec(BaseModel):
     )
     deduplicate: bool = Field(default=False, description="Deduplicate duplicate entity_key rows before extraction.")
     dedup_order_by: Optional[str] = Field(default=None, description="ORDER BY expression when deduplicate=True.")
+    deleted_column: Optional[str] = Field(default=None, description="Boolean soft-delete tombstone column (e.g., _fivetran_deleted).")
+    is_deleted_expr: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("is_deleted_expr", "delete_expr"),
+        description="SQL boolean predicate marking tombstone/deleted rows (e.g., op = 'd' or deleted_at IS NOT NULL).",
+    )
     identifiers: List[IdentifierMappingSpec] = Field(default_factory=list)
     attributes: List[AttributeMappingSpec] = Field(default_factory=list)
+
+
+class CompositeComponentSpec(BaseModel):
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    identifier_type: str = Field(..., validation_alias=AliasChoices("identifier_type", "type", "key"))
+    canonicalize: str = Field(default="LOWERCASE")
 
 
 class ExactRuleSpec(BaseModel):
@@ -82,17 +95,25 @@ class ExactRuleSpec(BaseModel):
         validation_alias=AliasChoices("id", "rule_id"),
         description="Unique deterministic rule ID (e.g., exact_email).",
     )
-    type: str = Field(default="EXACT", description="Rule type, typically EXACT.")
+    type: str = Field(default="EXACT", description="Rule type: EXACT or COMPOSITE_EXACT.")
+    identifier_type: Optional[str] = Field(default=None, description="Optional explicit synthetic identifier_type for composite rules.")
     match_keys: List[str] = Field(
         default_factory=list,
         description="List containing the semantic identifier type(s) matched by this rule.",
     )
+    components: List[CompositeComponentSpec] = Field(
+        default_factory=list,
+        description="Component specs for COMPOSITE_EXACT multi-column AND rules.",
+    )
+    hash_token: Optional[bool] = Field(default=None, description="Hash assembled composite token with SHA-256 (default True).")
     canonicalize: str = Field(
         default="LOWERCASE",
         description="Registered canonicalizer preset (e.g., EMAIL_STANDARD, EMAIL_STRIP_PLUS, PHONE_US_10, PHONE_DIGITS, ALPHANUMERIC_UPPER, LOWERCASE, UPPERCASE, EXACT).",
     )
     priority: int = Field(default=1, ge=1, le=1000, description="Lower number runs first (stronger match).")
     max_group_size: int = Field(default=500, ge=2, le=100000, description="Max entities sharing one identifier value before hub skipping.")
+    confidence_weight: Optional[float] = Field(default=None, gt=0.0, le=1.0)
+    fanout_threshold: Optional[int] = Field(default=None, ge=2)
 
     @field_validator("priority", mode="before")
     @classmethod
@@ -259,16 +280,29 @@ class IDRConfigSpec(BaseModel):
                 src_dict["deduplicate"] = True
                 if s.dedup_order_by:
                     src_dict["dedup_order_by"] = s.dedup_order_by
+            if s.deleted_column:
+                src_dict["deleted_column"] = s.deleted_column
+            elif s.is_deleted_expr:
+                src_dict["is_deleted_expr"] = s.is_deleted_expr
             sources_out.append(src_dict)
 
         rules_out: List[Dict[str, Any]] = [
             {
                 "id": r.id,
                 "type": r.type,
+                **({"identifier_type": r.identifier_type} if r.identifier_type else {}),
                 "match_keys": r.match_keys,
+                **(
+                    {"components": [c.model_dump() for c in r.components]}
+                    if r.components
+                    else {}
+                ),
+                **({"hash_token": r.hash_token} if r.hash_token is not None else {}),
                 "canonicalize": r.canonicalize,
                 "priority": r.priority,
                 "max_group_size": r.max_group_size,
+                **({"confidence_weight": r.confidence_weight} if r.confidence_weight is not None else {}),
+                **({"fanout_threshold": r.fanout_threshold} if r.fanout_threshold is not None else {}),
             }
             for r in self.rules
         ]

@@ -330,7 +330,7 @@ flowchart TD
     G1 --> M1
 ```
 
-1. **Deterministic Core First**: Exact identifier edges enter with `edge_score = 1.0`.
+1. **Deterministic Core First**: Exact and `COMPOSITE_EXACT` (`AND`) rules enter with `edge_score = COALESCE(rule.confidence_weight, 1.0)`. Composite rules assemble length-prefixed tokens only when every component is non-null, non-sentinel, and unexcluded, and SHA-256 hash them by default (`hash_token: true`).
 2. **Threshold & Hub Filtering**: Each active `external_edge_source` filters candidate pairs by `score_expr >= min_score`, optionally prefixes bare record keys via `left_source`/`right_source`, enforces matching `entity_kind`, and logs hub nodes exceeding `max_degree` to `idr_out.skipped_identifier_groups`.
 3. **Strict Mode Bypass**: Running with `--strict` skips all `external_edges` so production runs can fall back to 100% deterministic rules at any time.
 4. **Multi-Lens Score Slicing**: Lenses can include/exclude `edge_type` values and set `min_edge_score` to slice strict deterministic views alongside high-confidence ML views on the same warehouse state.
