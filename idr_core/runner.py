@@ -1026,6 +1026,9 @@ class IDRRunner:
                 except Exception:
                     pass
 
+        if not config.dry_run and status == "SUCCESS":
+            from .realtime.sync import maybe_sync_realtime_after_run
+            maybe_sync_realtime_after_run(self.adapter, self.run_id)
         return RunResult(
             run_id=self.run_id,
             status=status,

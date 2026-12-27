@@ -8,6 +8,7 @@ executed inside the standard O(N) star-graph pipeline.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -285,3 +286,40 @@ def build_composite_extraction_sql(
             )
 
     return branches
+
+
+def build_composite_token_py(
+    components: Sequence[Mapping[str, str]],
+    component_values: Mapping[str, Any],
+    *,
+    hash_token: bool = True,
+) -> Optional[str]:
+    """
+    Python-side composite token builder mirroring `build_composite_extraction_sql()` 1:1.
+
+    Returns a length-prefixed token (`len:val|len:val...`), SHA-256 hashed (lowercase hex)
+    when `hash_token=True` or `IDR_HASH_PII=true`. Returns `None` if any required component
+    is missing or empty.
+    """
+    if len(components) < 2:
+        return None
+
+    upper_lookup = {str(k).upper(): v for k, v in component_values.items()}
+    token_parts: List[str] = []
+    for comp in components:
+        ctype = str(comp.get("identifier_type") or "").strip().upper()
+        if not ctype:
+            return None
+        val = upper_lookup.get(ctype)
+        if val is None:
+            return None
+        val_str = str(val)
+        if not val_str.strip():
+            return None
+        token_parts.append(f"{len(val_str)}:{val_str}")
+
+    assembled = "|".join(token_parts)
+    env_hash = os.environ.get("IDR_HASH_PII", "").lower() in ("1", "true", "yes")
+    if hash_token or env_hash:
+        return hashlib.sha256(assembled.encode("utf-8")).hexdigest()
+    return assembled

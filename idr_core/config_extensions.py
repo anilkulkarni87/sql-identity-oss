@@ -8,6 +8,7 @@ EXTENSION_KEYS = (
     "activation_delta",
     "generate_evidence",
     "golden_profile_options",
+    "realtime",
 )
 
 
