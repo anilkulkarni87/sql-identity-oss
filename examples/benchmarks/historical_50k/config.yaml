@@ -1,0 +1,119 @@
+# ==============================================================================
+# Splink historical_50k Benchmark: Large Skewed Multi-Duplicate Deduplication
+# ==============================================================================
+# Demonstrates first-class COMPOSITE_EXACT (AND) rules + confidence_weight +
+# Splink EM external_edges + max_degree tuning + Golden Layer v2 + Multi-Lens.
+# ==============================================================================
+
+sources:
+  - id: historical_50k
+    table: raw.historical_50k
+    entity_type: PRIMARY
+    entity_kind: person
+    entity_key: unique_id
+    watermark_column: updated_at
+    identifiers:
+      - type: FIRST_NAME
+        expr: "NULLIF(TRIM(first_name), '')"
+      - type: SURNAME
+        expr: "NULLIF(TRIM(surname), '')"
+      - type: DOB
+        expr: "NULLIF(TRIM(dob), '')"
+      - type: POSTCODE
+        expr: "NULLIF(TRIM(postcode_fake), '')"
+      - type: BIRTH_PLACE
+        expr: "NULLIF(TRIM(birth_place), '')"
+    attributes:
+      - name: full_name
+        expr: full_name
+      - name: first_name
+        expr: first_name
+      - name: surname
+        expr: surname
+      - name: dob
+        expr: dob
+      - name: birth_place
+        expr: birth_place
+      - name: postcode_fake
+        expr: postcode_fake
+      - name: occupation
+        expr: occupation
+
+rules:
+  - id: R_NAME_DOB
+    type: COMPOSITE_EXACT
+    match_keys: [FIRST_NAME, SURNAME, DOB]
+    canonicalize: LOWERCASE
+    priority: 1
+    confidence_weight: 0.95
+    max_group_size: 100
+
+  - id: R_NAME_POSTCODE
+    type: COMPOSITE_EXACT
+    match_keys: [FIRST_NAME, SURNAME, POSTCODE]
+    canonicalize: LOWERCASE
+    priority: 2
+    confidence_weight: 0.90
+    max_group_size: 100
+
+  - id: R_SURNAME_DOB_PLACE
+    type: COMPOSITE_EXACT
+    match_keys: [SURNAME, DOB, BIRTH_PLACE]
+    canonicalize: LOWERCASE
+    priority: 3
+    confidence_weight: 0.85
+    max_group_size: 100
+
+external_edges:
+  - id: splink_historical_50k_pairs
+    table: ml_out.splink_candidate_pairs
+    edge_type: SPLINK_PROB
+    left_entity_key: unique_id_l
+    right_entity_key: unique_id_r
+    left_source: source_dataset_l
+    right_source: source_dataset_r
+    score_expr: match_probability
+    min_score: 0.85
+    max_degree: 50
+    match_reason_expr: match_key
+    is_active: true
+
+lenses:
+  - id: strict_deterministic
+    include_types: [COMP_R_NAME_DOB, COMP_R_NAME_POSTCODE, COMP_R_SURNAME_DOB_PLACE]
+    is_active: true
+
+  - id: hybrid_splink
+    include_types: [COMP_R_NAME_DOB, COMP_R_NAME_POSTCODE, COMP_R_SURNAME_DOB_PLACE, SPLINK_PROB]
+    min_edge_score: 0.85
+    is_active: true
+
+survivorship:
+  - attribute: full_name
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: first_name
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: surname
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: dob
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: birth_place
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: postcode_fake
+    strategy: RECENCY
+    recency_field: updated_at
+  - attribute: occupation
+    strategy: RECENCY
+    recency_field: updated_at
+
+golden_profile_options:
+  emit_provenance: true
+  emit_quality: true
+  lenses: [strict_deterministic, hybrid_splink]
+
+use_default_exclusions: true

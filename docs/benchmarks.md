@@ -1,10 +1,11 @@
 # Benchmarks: Accuracy & Multi-Warehouse Performance
 
-`sql-identity-resolution` publishes **four complementary benchmark suites**:
+`sql-identity-resolution` publishes **five complementary benchmark suites**:
 1. **Official FEBRL3 & FEBRL4 Hybrid Accuracy Suite** — comparing Deterministic SQL, Probabilistic Linkage (`external_edges`), **Splink native clustering parity**, and Hybrid reconciliation across 1:1 linkage (with & without SSN), multi-duplicate deduplication (cluster sizes up to 6), threshold sweeps (`0.70`–`0.95`), and exact zero-PII FP/FN error anatomy.
 2. **Magellan `Abt-Buy` Product Catalog Benchmark** — non-person entity resolution (`entity_kind: product`, `issuer: brand` SKU scoping) using unsupervised `scikit-learn` TF-IDF cosine similarity via `external_edges`.
 3. **1.33M North Carolina Voter Registration (NCVR) Temporal Benchmark** — real-world longitudinal linkage across 6 years of snapshots (`444.5B` candidate pairs) evaluating accuracy, threshold sensitivity, and SQL scalability with Splink `5.0.0`.
-4. **6.3M-Entity Multi-Warehouse Runtime Benchmark** — measuring end-to-end scale across DuckDB, Snowflake, Databricks SQL Warehouse, and Google BigQuery.
+4. **Splink `historical_50k` Skewed Multi-Duplicate Benchmark** — 50,578 Wikidata-derived records (`5,156` true entities, max true cluster size `21`, zero unique IDs) testing first-class `COMPOSITE_EXACT` rules, Splink `5.0.0` EM parity, `max_degree` tail-cluster ablation, and 50k real-time SQLite WAL `ServingStore` latency.
+5. **6.3M-Entity Multi-Warehouse Runtime Benchmark** — measuring end-to-end scale across DuckDB, Snowflake, Databricks SQL Warehouse, and Google BigQuery.
 
 ---
 
@@ -195,6 +196,52 @@ uv run --with splink --with duckdb --with pyyaml --with pydantic \
 - **Stage-by-stage `hybrid_final` breakdown (`48.71s`, `981,312` edges, `910,852` clusters, `7.29M` provenance rows, both lenses):** `preflight` `0.047s` · `entity_extraction` `0.148s` · `identifier_extraction` `2.942s` · `edge_building` `1.122s` · `label_propagation` `4.702s` · `lens_resolution` `5.825s` · `output_generation` `33.916s`.
 - **`idr_context` verified at 1.33M scale:** All 5 identifier columns (`birth_year`, `first_name`, `last_name`, `res_street_address`, `zip_code`) auto-shielded; `county` k-anonymized metrics returned `2` buckets (`min_k_anonymity=25`, `policy_valid=true`).
 - **Real scalability bugs caught & fixed in core:** Running this 1.33M benchmark uncovered two $O(N^2)$ SQL predicates that we replaced with 4-dialect equi-hash joins: (1) correlated `EXISTS (... OR ...)` hub-skipping in `idr_core/external_edges.py` (**>240s → `0.45s`** on 451K external edges) and (2) non-equi `LEFT JOIN ... ON w.winning_resolved_id IS NULL AND ...` + correlated collision checks in `idr_core/stages/graph.py` (**103.1s → `0.26s`**, cutting `label_propagation` from `162.8s → 4.7s`). Offline CI test: [tests/test_ncvr_scale_example.py](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/tests/test_ncvr_scale_example.py).
+
+---
+
+### 1.7 Splink `historical_50k` Skewed Multi-Duplicate Benchmark (50,578 Records, Zero Unique IDs)
+
+Evaluates single-source deduplication on Splink's canonical **`historical_50k`** dataset (**`50,578` Wikidata-derived records** across **`5,156` true entities**, max true cluster size **`21`**, heavy typos and missing fields, zero unique IDs) using first-class **`COMPOSITE_EXACT` (`AND`)** rules (`R_NAME_DOB`, `R_NAME_POSTCODE`, `R_SURNAME_DOB_PLACE`) + Splink `5.0.0` EM `external_edges`.
+
+- **Environment:** Splink `5.0.0` EM (`162,865` scored pairs $\ge 0.50$ in `2.151s`), DuckDB `1.5.6`, Python `3.11.0`, default operating point `min_score=0.85`, `max_degree=50`.
+- **Reproduce:**
+  ```bash
+  uv run --with splink --with pyarrow --with pandas --with duckdb --with pyyaml --with pydantic \
+    python examples/benchmarks/historical_50k/run_benchmark.py \
+    --matcher splink --sweep --max-degree-sweep --bench-realtime --json
+  ```
+
+| Mode | Precision | Recall | F1 | TP | FP | FN | Predicted Clusters | Max Cluster | LP Iters | Engine (s) | Total (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Deterministic SQL (`COMPOSITE_EXACT`)** | 0.9966 | 0.2988 | 0.4597 | 90,816 | 311 | 213,145 | 26,363 | 22 | 6 | 1.045s | 1.045s |
+| **Probabilistic (`external_edges` only)** | 0.9602 | 0.7522 | **0.8436** | 228,650 | 9,474 | 75,311 | 11,883 | 56 | 8 | 3.092s | 5.243s |
+| **Splink Native Clustering (parity check)** | 0.9602 | 0.7522 | **0.8436** | 228,650 | 9,474 | 75,311 | 11,883 | 56 | — | — | 2.151s |
+| **Hybrid (`COMPOSITE_EXACT` + Splink)** | 0.9597 | 0.7523 | **0.8435** | 228,670 | 9,594 | 75,291 | 11,880 | 56 | 8 | 1.949s | 4.100s |
+
+#### Threshold Sweep (`min_score` 0.75 → 0.99)
+
+| `min_score` | Probabilistic Only P / R / F1 (FP / Max) | Hybrid P / R / F1 (FP / Max) | Splink Native P / R / F1 (FP / Max) |
+|---:|---|---|---|
+| **0.75** | 0.9348 / 0.7584 / **0.8374** (16,090 / 94) | 0.9343 / 0.7584 / 0.8372 (16,210 / 94) | 0.9053 / 0.7584 / 0.8253 (24,121 / 161) |
+| **0.85** | 0.9602 / 0.7522 / 0.8436 (9,474 / 56) | 0.9597 / 0.7523 / 0.8435 (9,594 / 56) | 0.9602 / 0.7522 / 0.8436 (9,474 / 56) |
+| **0.90** | 0.9725 / 0.7466 / **0.8447** (6,429 / 51) | 0.9720 / 0.7467 / 0.8446 (6,549 / 51) | 0.9725 / 0.7466 / **0.8447** (6,429 / 51) |
+| **0.95** | 0.9802 / 0.7373 / 0.8416 (4,519 / 36) | 0.9797 / 0.7373 / 0.8414 (4,639 / 36) | 0.9802 / 0.7373 / 0.8416 (4,519 / 36) |
+| **0.99** | 0.9916 / 0.7093 / 0.8270 (1,816 / 34) | 0.9897 / 0.7104 / 0.8271 (2,256 / 34) | 0.9916 / 0.7093 / 0.8270 (1,816 / 34) |
+
+#### `max_degree` Ablation (Hybrid, `min_score=0.85`)
+
+| `max_degree` | Precision | Recall | F1 | TP | FP | FN | Predicted Clusters | Max Cluster | Engine (s) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **10** | 0.9836 | 0.5732 | 0.7243 | 174,232 | 2,904 | 129,729 | 14,557 | 28 | 4.190s |
+| **25** | 0.9597 | 0.7523 | **0.8435** | 228,670 | 9,594 | 75,291 | 11,880 | 56 | 1.564s |
+| **50** | 0.9597 | 0.7523 | **0.8435** | 228,670 | 9,594 | 75,291 | 11,880 | 56 | 1.491s |
+| **Unlimited (`NULL`)** | 0.9597 | 0.7523 | **0.8435** | 228,670 | 9,594 | 75,291 | 11,880 | 56 | 1.495s |
+
+- **Exact Splink native parity & runaway-chain protection:** SQL Label Propagation matches Splink native clustering **exactly** at `0.85`, `0.90`, `0.95`, and `0.99` (`0` pair differences). At the looser `0.75` threshold, `max_degree=50` cuts FPs by **33.3%** (`24,121 → 16,090` FP, max cluster size `161 → 94`), lifting F1 **`+1.21 pts`** (`0.8253 → 0.8374`) with only `3` fewer TPs.
+- **Sizing `max_degree` for skewed clusters:** Setting `max_degree=10` (too tight when true clusters reach `21` records) drops Recall by **`-17.91 pts`** (`-54,438` TPs) and F1 by **`-11.92 pts`** (`0.8435 → 0.7243`). Setting `max_degree >= 25` avoids fragmenting valid clusters completely (`degree_capped_fn = 0`).
+- **Zero-PII error anatomy (`min_score=0.85`, Hybrid):** `9,594` FP = `39` `deterministic_exact_fp` + `519` `splink_direct_fp` + **`9,036` `transitive_chain_fp`** (`94.2%` of FPs originate from just `98` overmerged clusters); `75,291` FN = `1,347` `below_threshold_fn` + `0` `degree_capped_fn` + `73,944` `unblocked_or_below_0_50_fn`.
+- **Golden Layer v2 & `idr_context`:** `11,880` `golden_profiles`, `65,475` `golden_profile_provenance` rows, `11,880` `golden_profile_quality` rows, both lenses materialized; all 6 identifier/name columns auto-shielded (`policy_valid=true`, `50` `occupation` buckets returned, `277` sparse buckets k-anonymity suppressed at `min_k_anonymity=10`, `6,207` entities reported).
+- **50k Real-Time SQLite WAL `ServingStore`:** Full chunked keyset bootstrap (`50,578` entities, `11,880` clusters, `104,530` identifier rows, `11,880` profiles, `sync_batch_size=10000`) completed in **`1.07s`** (`1,070.72 ms`); `500` read-only live lookups + golden profile fetch ran at **`9,907.2 rps`** (`p50: 0.096 ms`, `p95: 0.132 ms`, `p99: 0.176 ms`, **`0` Hot-vs-Cold parity mismatches**). Offline CI test: [tests/test_historical_50k_example.py](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/tests/test_historical_50k_example.py).
 
 ---
 
