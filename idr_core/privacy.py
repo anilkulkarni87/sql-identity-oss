@@ -497,8 +497,10 @@ class PrivacyManager:
             """)
 
         if not dry_run and status == "COMPLETED":
+            from idr_core.realtime.sync import maybe_evict_realtime_rtbf
             from idr_core.webhooks import emit_webhook_event
 
+            maybe_evict_realtime_rtbf(self.adapter, entity_keys, all_resolved_ids)
             emit_webhook_event(
                 "privacy.erasure_completed",
                 {

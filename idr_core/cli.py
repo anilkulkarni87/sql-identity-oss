@@ -586,6 +586,42 @@ Examples:
     triage_parser.add_argument("--inspect-prompt", action="store_true", help="Print assembled Tier-1 prompt JSON without invoking LLM")
     triage_parser.add_argument("--json", action="store_true", dest="json_output", help="Emit JSON output")
 
+    # === idr realtime ===
+    realtime_parser = subparsers.add_parser(
+        "realtime", help="Opt-in scalable real-time resolution & Hot/Cold parity benchmark"
+    )
+    realtime_subparsers = realtime_parser.add_subparsers(dest="realtime_cmd")
+    rt_sync = realtime_subparsers.add_parser("sync", help="Sync warehouse state into ServingStore")
+    rt_sync.add_argument("--full", action="store_true", help="Full keyset-paginated bootstrap sync")
+    _add_connection_args(rt_sync, include_dataset=True)
+
+    rt_status = realtime_subparsers.add_parser("status", help="Show real-time store status")
+    _add_connection_args(rt_status, include_dataset=True)
+
+    rt_flush = realtime_subparsers.add_parser(
+        "flush", help="Flush provisional overlay events to configured write_back_table"
+    )
+    _add_connection_args(rt_flush, include_dataset=True)
+
+    rt_resolve = realtime_subparsers.add_parser("resolve", help="Resolve an entity in real time")
+    rt_resolve.add_argument("--entity-key", required=True, help="Entity key (e.g. web:checkout_99)")
+    rt_resolve.add_argument(
+        "--id", dest="identifiers", action="append", required=True, help="TYPE=VALUE (repeatable)"
+    )
+    rt_resolve.add_argument("--entity-kind", help="Optional entity_kind override")
+    rt_resolve.add_argument(
+        "--issuer", dest="issuers", action="append", default=[], help="TYPE=ISSUER (repeatable)"
+    )
+    rt_resolve.add_argument("--read-only", action="store_true", help="Do not update overlay index")
+    _add_connection_args(rt_resolve, include_dataset=True)
+
+    rt_bench = realtime_subparsers.add_parser(
+        "benchmark", help="Run disk-backed latency benchmark & optional Hot/Cold parity proof"
+    )
+    rt_bench.add_argument("--events", type=int, default=1000, help="Simulated lookups (default: 1000)")
+    rt_bench.add_argument("--verify-parity", action="store_true", help="Verify Hot vs Cold parity")
+    _add_connection_args(rt_bench, include_dataset=True)
+
     # === idr lenses ===
     lenses_parser = subparsers.add_parser("lenses", help="Multi-lens identity graph utilities")
     lenses_subparsers = lenses_parser.add_subparsers(dest="lenses_cmd")
@@ -716,6 +752,14 @@ Examples:
 
     if parsed_args.command == "triage":
         return handle_triage(parsed_args)
+
+    if parsed_args.command == "realtime":
+        if not getattr(parsed_args, "realtime_cmd", None):
+            realtime_parser.print_help()
+            return 0
+        from idr_core.realtime.cli_handlers import handle_realtime
+
+        return handle_realtime(parsed_args, get_adapter)
 
     if parsed_args.command == "lenses":
         if not getattr(parsed_args, "lenses_cmd", None):

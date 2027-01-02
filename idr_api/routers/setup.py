@@ -424,6 +424,8 @@ def save_config(
     try:
         res = _execute_save_config(adapter, request.config)
         _invalidate_setup_cache(user_key)
+        from .realtime import invalidate_realtime_engine
+        invalidate_realtime_engine(user_key)
         return res
     except Exception as e:
         import traceback
@@ -774,6 +776,9 @@ async def run_pipeline(
                 _on_progress, request.ground_truth)
         runner = IDRRunner(adapter, progress_callback=_on_progress)
         result = await asyncio.to_thread(runner.run, config)
+        if not config.dry_run and "SUCCESS" in str(getattr(result, "status", "")):
+            from .realtime import invalidate_realtime_engine
+            invalidate_realtime_engine(user_key)
         res_dict = asdict(result)
 
         # Record Prometheus pipeline metrics

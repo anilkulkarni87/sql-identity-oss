@@ -18,14 +18,19 @@ Supports:
 """
 
 import logging
+import re
 from importlib.metadata import entry_points
-from typing import Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 from .config import validate_sql_expr
 
 logger = logging.getLogger(__name__)
 CanonicalizerFn = Callable[[str, str], str]
 _CANON_PLUGINS_LOADED = False
+
+SENTINEL_VALUES: frozenset[str] = frozenset(
+    {"null", "none", "n/a", "undefined", "nan", "unknown", "redacted", "0", "default", ""}
+)
 
 
 def _regexp_replace_all(expr: str, pattern: str, replacement: str, dialect: str) -> str:
@@ -187,4 +192,69 @@ def build_canonicalize_expr(raw_expr: str, canonicalize_spec: str, dialect: str 
         return _CANONICALIZER_REGISTRY[upper](raw_expr, dialect)
     # Custom inline SQL template with {val} or {col}
     return spec.replace("{val}", f"({raw_expr})").replace("{col}", f"({raw_expr})")
+
+
+def canonicalize_value_py(
+    raw_value: Any,
+    canonicalize_spec: Optional[str] = "NONE",
+    *,
+    issuer: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Python-side canonicalizer mirroring `build_canonicalize_expr()` 1:1.
+
+    Filters NULLs, blanks, and `SENTINEL_VALUES` (including `'redacted'`), enforces
+    minimum 7-digit lengths on phone presets, and optionally prefixes issuer scoping
+    as `UPPER(TRIM(issuer))|norm`.
+    """
+    if raw_value is None:
+        return None
+    raw_str = str(raw_value).strip()
+    if not raw_str or raw_str.lower() in SENTINEL_VALUES:
+        return None
+
+    spec = (canonicalize_spec or "NONE").strip()
+    upper = spec.upper()
+
+    if upper in ("", "NONE", "EXACT"):
+        norm: Optional[str] = raw_str
+    elif upper == "LOWERCASE":
+        norm = raw_str.lower()
+    elif upper == "UPPERCASE":
+        norm = raw_str.upper()
+    elif upper == "EMAIL_STANDARD":
+        norm = raw_str.lower()
+    elif upper == "EMAIL_STRIP_PLUS":
+        norm = re.sub(r"[+][^@]*@", "@", raw_str.lower())
+    elif upper == "PHONE_DIGITS":
+        digits = re.sub(r"[^0-9]", "", raw_str)
+        norm = None if len(digits) < 7 else digits
+    elif upper == "PHONE_US_10":
+        digits = re.sub(r"[^0-9]", "", raw_str)
+        if len(digits) < 7:
+            norm = None
+        elif len(digits) == 11 and digits.startswith("1"):
+            norm = digits[1:]
+        else:
+            norm = digits
+    elif upper == "ALPHANUMERIC_UPPER":
+        cleaned = re.sub(r"[^a-zA-Z0-9]", "", raw_str).upper()
+        norm = cleaned or None
+    else:
+        logger.debug("Falling back to lowercase canonicalization for spec '%s'", spec)
+        norm = raw_str.lower()
+
+    if norm is None:
+        return None
+    norm = norm.strip()
+    if not norm or norm.lower() in SENTINEL_VALUES:
+        return None
+
+    if issuer is not None:
+        clean_issuer = str(issuer).strip()
+        if not clean_issuer or clean_issuer.lower() in SENTINEL_VALUES:
+            return None
+        return f"{clean_issuer.upper()}|{norm}"
+
+    return norm
 

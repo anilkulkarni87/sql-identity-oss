@@ -900,6 +900,9 @@ def resolve_entity_360(identifier_value: str, identifier_type: str = None) -> Di
     identity, golden profile attributes, linked source records, and cross-system identifier graph.
     """
     adapter = get_adapter()
+    from idr_core.realtime.mcp_helper import try_realtime_entity_360
+    if (fast := try_realtime_entity_360(adapter, identifier_value, identifier_type, mask_value, should_mask_pii)) is not None:
+        return fast
 
     try:
         # 1. Search for matching cluster

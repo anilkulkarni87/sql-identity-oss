@@ -54,6 +54,7 @@ from idr_api.routers import (
     dashboard,
     explorer,
     lenses,
+    realtime,
     runs,
     schema,
     semantic,
@@ -290,6 +291,7 @@ app.include_router(lenses.router)
 app.include_router(runs.router)
 app.include_router(schema.router)
 app.include_router(ai.router)
+app.include_router(realtime.router)
 app.include_router(semantic.router)
 
 # Mount Remote MCP (Streamable HTTP) only when explicitly opted in via IDR_ENABLE_REMOTE_MCP=true

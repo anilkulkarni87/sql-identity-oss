@@ -197,4 +197,10 @@ def validate_config(config: Dict[str, Any]) -> bool:
         from ..profile_provenance import validate_golden_profile_options
 
         validate_golden_profile_options(config["golden_profile_options"], config)
+    if config.get("realtime") is not None:
+        from ..realtime.config import RealtimeConfig
+
+        rt_cfg = RealtimeConfig.model_validate(config["realtime"])
+        if rt_cfg.write_back_table:
+            validate_fqn(rt_cfg.write_back_table, "realtime.write_back_table")
     return True

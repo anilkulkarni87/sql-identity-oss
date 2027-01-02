@@ -188,7 +188,7 @@ Detailed stage-by-stage breakdown: [Warehouses, Schema & Benchmarks](docs/wareho
 
 - **[Try on Your Own Data](docs/try-on-your-own-data.md)** — Local CSV/Parquet + isolated cloud warehouse POC + sanity-check SQL
 - **[Interactive Docs Site](https://anilkulkarni87.github.io/sql-identity-oss/)** — Scale estimator, schema browser, and full guides
-- **[Getting Started](docs/getting-started.md)** · **[Concepts & Pipeline](docs/concepts-and-architecture.md)** · **[Config & Lenses](docs/configuration-and-governance.md)** · **[Semantic & Segments](docs/semantic-and-segments.md)** · **[Domain Context](docs/domain-context.md)** · **[MCP Guide](idr_mcp/README.md)** · **[`llms.txt`](docs/llms.txt)**
+- **[Getting Started](docs/getting-started.md)** · **[Concepts & Pipeline](docs/concepts-and-architecture.md)** · **[Config & Lenses](docs/configuration-and-governance.md)** · **[Real-Time Resolution](docs/realtime-resolution.md)** · **[Semantic & Segments](docs/semantic-and-segments.md)** · **[Domain Context](docs/domain-context.md)** · **[MCP Guide](idr_mcp/README.md)** · **[`llms.txt`](docs/llms.txt)**
 
 ## 🤝 Contributing
 
