@@ -52,7 +52,9 @@ from idr_api.routers import (
     ai,
     connection,
     dashboard,
+    diagnostics,
     explorer,
+    ingest_export,
     lenses,
     realtime,
     runs,
@@ -286,11 +288,13 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(setup.router)
 app.include_router(connection.router)
 app.include_router(dashboard.router)
+app.include_router(diagnostics.router)
 app.include_router(explorer.router)
 app.include_router(lenses.router)
 app.include_router(runs.router)
 app.include_router(schema.router)
 app.include_router(ai.router)
+app.include_router(ingest_export.router)
 app.include_router(realtime.router)
 app.include_router(semantic.router)
 

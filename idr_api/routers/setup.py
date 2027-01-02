@@ -135,6 +135,10 @@ def connect_database(request: ConnectRequest, current_user: Dict[str, Any] = Dep
             path = params.get("path", "retail.duckdb")
             adapter = DuckDBAdapter(path)
 
+        elif request.platform == "postgres":
+            from idr_core.adapters.postgres import PostgresAdapter, build_postgres_dsn
+            adapter = PostgresAdapter(build_postgres_dsn(params))
+
         elif request.platform == "snowflake":
             try:
                 import snowflake.connector

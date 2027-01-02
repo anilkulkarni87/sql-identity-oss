@@ -2,6 +2,7 @@ import AIConfigPolicy from '../../components/AIConfigPolicy'
 import AIProposalReview from '../../components/AIProposalReview'
 import ExternalEdgesEditor from '../../components/ExternalEdgesEditor'
 import CompositeRulesEditor from '../../components/CompositeRulesEditor'
+import ProbabilisticSliderPanel from './ProbabilisticSliderPanel'
 import { defaultAIContext, localGoalObjectives } from '../../types'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -1096,6 +1097,8 @@ export default function StepRules({ config, onChange, onNext, onBack }: StepRule
                     )}
                 </div>
             )}
+
+            <ProbabilisticSliderPanel />
 
             <div className="flex justify-between pt-3 border-t border-line">
                 {onBack ? (

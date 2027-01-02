@@ -3,14 +3,20 @@ Run history router — list recent IDR runs.
 """
 
 import json
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
-from ..dependencies import get_adapter
+from ..dependencies import get_adapter, require_write_access
 from ..models import RunDetail, RunSummary, StageMetricInfo
 
 router = APIRouter(tags=["runs"])
+
+
+class RollbackRequest(BaseModel):
+    dry_run: bool = True
+    restore_config: bool = False
 
 
 def _optional_metric(adapter, table, column, fallback="NULL"):
@@ -78,6 +84,51 @@ def get_runs(limit: int = Query(20, le=100), adapter=Depends(get_adapter)):
     except Exception as e:
         print(f"Error fetching runs: {e}")
         return []
+
+
+@router.get("/api/runs/commits")
+def get_graph_commits(limit: int = Query(20, le=100), adapter=Depends(get_adapter)):
+    """List saved Git-for-Identity-Graph membership snapshots."""
+    from idr_core.graph_history import list_graph_commits
+
+    return {"commits": list_graph_commits(adapter, limit=limit)}
+
+
+@router.get("/api/runs/diff")
+def get_graph_diff(
+    run_a: Optional[str] = Query(None),
+    run_b: Optional[str] = Query(None),
+    limit: int = Query(50, le=500),
+    adapter=Depends(get_adapter),
+):
+    """Compare two saved identity graph snapshots (`run_id`, `'previous'`, or `'current'`)."""
+    from idr_core.graph_history import diff_graph_runs
+
+    try:
+        return diff_graph_runs(adapter, run_a=run_a, run_b=run_b, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/api/runs/{run_id}/rollback")
+def post_rollback_run(
+    run_id: str,
+    req: RollbackRequest,
+    _user: dict = Depends(require_write_access),
+    adapter=Depends(get_adapter),
+):
+    """Preview or execute rollback of identity membership & clusters to a saved snapshot."""
+    from idr_core.graph_history import rollback_graph_to_run
+
+    try:
+        return rollback_graph_to_run(
+            adapter,
+            run_id,
+            dry_run=req.dry_run,
+            restore_config=req.restore_config,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/api/runs/{run_id}", response_model=RunDetail)

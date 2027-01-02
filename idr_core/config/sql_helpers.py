@@ -80,10 +80,15 @@ def build_single_upsert(
     cols = list(data.keys())
     vals = [format_upsert_val(dialect, table, c, v, bq_type_map) for c, v in data.items()]
 
-    if dialect == "duckdb":
+    if dialect in ("duckdb", "postgres"):
         conflict_target = ",".join(keys)
         updates = [f"{c} = EXCLUDED.{c}" for c in cols if c not in keys]
         if not updates:
+            if dialect == "postgres":
+                return (
+                    f"INSERT INTO {table} ({','.join(cols)}) VALUES ({','.join(vals)}) "
+                    f"ON CONFLICT ({conflict_target}) DO NOTHING"
+                )
             return f"INSERT OR IGNORE INTO {table} ({','.join(cols)}) VALUES ({','.join(vals)})"
 
         return f"""
@@ -127,7 +132,7 @@ def build_batched_upsert(
         return build_single_upsert(dialect, table, keys, rows[0], bq_type_map)
 
     cols = list(rows[0].keys())
-    if dialect == "duckdb":
+    if dialect in ("duckdb", "postgres"):
         conflict_target = ",".join(keys)
         updates = [f"{c} = EXCLUDED.{c}" for c in cols if c not in keys]
         values_rows = [
@@ -136,6 +141,12 @@ def build_batched_upsert(
         ]
         values_block = ",\n    ".join(values_rows)
         if not updates:
+            if dialect == "postgres":
+                return (
+                    f"INSERT INTO {table} ({','.join(cols)}) "
+                    f"VALUES\n    {values_block}\n"
+                    f"ON CONFLICT ({conflict_target}) DO NOTHING"
+                )
             return (
                 f"INSERT OR IGNORE INTO {table} ({','.join(cols)}) "
                 f"VALUES\n    {values_block}"

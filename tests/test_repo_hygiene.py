@@ -280,12 +280,14 @@ def test_mcp_tool_counts_synced_across_docs():
     """Ensure documented MCP tool counts match live @mcp.tool() registrations."""
     server_src = (REPO_ROOT / "idr_mcp/server.py").read_text(encoding="utf-8")
     semantic_src = (REPO_ROOT / "idr_mcp/semantic_tools.py").read_text(encoding="utf-8")
+    diagnostics_src = (REPO_ROOT / "idr_mcp/diagnostics_tools.py").read_text(encoding="utf-8")
     context_src = (REPO_ROOT / "idr_context/mcp_server.py").read_text(encoding="utf-8")
 
     server_count = len(re.findall(r"@mcp\.tool\(", server_src))
     semantic_count = len(re.findall(r"@mcp\.tool\(", semantic_src))
+    diagnostics_count = len(re.findall(r"@mcp\.tool\(", diagnostics_src))
     context_count = len(re.findall(r"@mcp\.tool\(", context_src))
-    base_count = server_count + semantic_count
+    base_count = server_count + semantic_count + diagnostics_count
     total_count = base_count + context_count
 
     expected_by_file = {

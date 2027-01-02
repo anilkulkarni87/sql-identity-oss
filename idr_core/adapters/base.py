@@ -263,6 +263,22 @@ DIALECT_CONFIG = {
         "sha256": lambda x: f"SHA2(CAST({x} AS STRING), 256)",
         "split_part": lambda col, delim, idx: f"SPLIT_PART({col}, '{delim}', {idx})",
     },
+    "postgres": {
+        "current_timestamp": "CURRENT_TIMESTAMP",
+        "string_type": "TEXT",
+        "timestamp_type": "TIMESTAMP",
+        "int_type": "BIGINT",
+        "float_type": "DOUBLE PRECISION",
+        "bool_true": "TRUE",
+        "bool_false": "FALSE",
+        "transient_table": "",
+        "concat": lambda a, b: f"CONCAT({a}, {b})",
+        "coalesce": "COALESCE",
+        "ilike": "ILIKE",
+        "md5": lambda x: f"MD5(CAST({x} AS TEXT))",
+        "sha256": lambda x: f"ENCODE(SHA256(CONVERT_TO(CAST({x} AS TEXT), 'UTF8')), 'hex')",
+        "split_part": lambda col, delim, idx: f"SPLIT_PART({col}, '{delim}', {idx})",
+    },
 }
 
 

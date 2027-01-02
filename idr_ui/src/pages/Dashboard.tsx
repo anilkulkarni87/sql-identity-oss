@@ -6,8 +6,9 @@ import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
     PieChart, Pie, Cell, AreaChart, Area
 } from 'recharts'
-import { AlertTriangle, Play, Network, ArrowRight, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Play, Network, ArrowRight, RefreshCw, Download } from 'lucide-react'
 import { api } from '../api/client'
+import { downloadGoldenExport } from '../api/ingestExport'
 import { ENTITY_PALETTE, formatSourceName } from '../utils/colors'
 import { useTheme } from '../utils/theme'
 import { useRunDrawer } from '../components/RunPipelineDrawer'
@@ -151,6 +152,16 @@ export default function Dashboard() {
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                    {isConfigured && (
+                        <button
+                            type="button"
+                            onClick={() => downloadGoldenExport({ format: 'csv', table: 'golden_profiles' })}
+                            className="btn-secondary"
+                        >
+                            <Download className="w-3.5 h-3.5 text-ink-muted" />
+                            Export Golden CSV
+                        </button>
+                    )}
                     <button
                         type="button"
                         onClick={() => navigate('/explorer')}

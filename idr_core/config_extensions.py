@@ -9,6 +9,8 @@ EXTENSION_KEYS = (
     "generate_evidence",
     "golden_profile_options",
     "realtime",
+    "probabilistic_rules",
+    "circuit_breakers",
 )
 
 

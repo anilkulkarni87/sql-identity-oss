@@ -5,7 +5,9 @@ import {
     Bot,
     Check,
     Copy,
+    Download,
     GitBranch,
+    GitMerge,
     Loader2,
     RefreshCw,
     Search,
@@ -13,6 +15,7 @@ import {
     X,
 } from 'lucide-react'
 import { api } from '../api/client'
+import { downloadGoldenExport } from '../api/ingestExport'
 import IdentityGraph, {
     GraphEdgeData,
     GraphLayoutName,
@@ -28,6 +31,7 @@ import ExplorerClusterLists from './Explorer/ExplorerClusterLists'
 import LensDiffModal from './Explorer/LensDiffModal'
 import { RtbfPreviewBanner, RtbfReceiptBanner } from './Explorer/RtbfPurgeBanners'
 import TriageQueuePanel from './Explorer/TriageQueuePanel'
+import WhyNotDrawer from './Explorer/WhyNotDrawer'
 import { InspectorTab, PrivacyForgetResponse } from './Explorer/types'
 
 const GROUP_THRESHOLD = 12
@@ -41,6 +45,7 @@ export default function Explorer() {
     const [searchQuery, setSearchQuery] = useState('')
     const debouncedSearchQuery = useDebounce(searchQuery, 250)
     const [triageOpen, setTriageOpen] = useState(false)
+    const [whyNotOpen, setWhyNotOpen] = useState(false)
 
     const selectedCluster = searchParams.get('cluster')
     const [resultsCollapsed, setResultsCollapsed] = useState<boolean>(Boolean(selectedCluster))
@@ -456,6 +461,29 @@ export default function Explorer() {
 
                     <button
                         type="button"
+                        onClick={() => downloadGoldenExport({
+                            format: 'csv',
+                            table: 'golden_profiles',
+                            lensId: selectedLens || undefined,
+                        })}
+                        className="btn-secondary text-xs"
+                    >
+                        <Download className="w-3.5 h-3.5 text-ink-muted" />
+                        Export CSV
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => setWhyNotOpen(true)}
+                        className="btn-secondary text-xs"
+                        title="Deterministically inspect why two entity keys merged or did not merge"
+                    >
+                        <GitMerge className="w-3.5 h-3.5 text-accent" />
+                        Why / Why Not?
+                    </button>
+
+                    <button
+                        type="button"
                         onClick={() => setTriageOpen((prev) => !prev)}
                         className={`btn-secondary text-xs ${triageOpen ? 'border-accent text-accent bg-accent-soft' : ''}`}
                         title="3-Tier AI Triage Queue (SQL Tier 0 -> LLM Tier 1 -> optional Tier 2 escalation)"
@@ -726,6 +754,14 @@ export default function Explorer() {
                 initialLensA={diffLensA}
                 initialLensB={diffLensB}
                 onClose={() => setDiffModalOpen(false)}
+            />
+            <WhyNotDrawer
+                open={whyNotOpen}
+                onClose={() => setWhyNotOpen(false)}
+                defaultKeyA={selectedNode?.id || ''}
+                onOverrideCreated={() => {
+                    void queryClient.invalidateQueries({ queryKey: ['cluster'] })
+                }}
             />
         </div>
     )

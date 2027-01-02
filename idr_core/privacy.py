@@ -446,7 +446,7 @@ class PrivacyManager:
                     new_hashes = [h for h in hashes if h not in existing_hashes]
                     for i in range(0, len(new_hashes), 100):
                         chunk = new_hashes[i : i + 100]
-                        if self.adapter.dialect == "duckdb":
+                        if self.adapter.dialect in ("duckdb", "postgres"):
                             vals_sql = ", ".join(
                                 f"('{h}', '{request_id}', {current_ts})" for h in chunk
                             )

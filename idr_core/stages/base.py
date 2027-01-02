@@ -106,6 +106,8 @@ class BaseStage:
         norm_dialect = str(dialect or "duckdb").lower()
         if norm_dialect == "duckdb":
             regex_pred = f"REGEXP_MATCHES(LOWER({value_expr}), LOWER(ex.identifier_value_pattern))"
+        elif norm_dialect == "postgres":
+            regex_pred = f"LOWER({value_expr}) ~ LOWER(ex.identifier_value_pattern)"
         elif norm_dialect == "bigquery":
             regex_pred = f"REGEXP_CONTAINS(LOWER({value_expr}), LOWER(ex.identifier_value_pattern))"
         else:

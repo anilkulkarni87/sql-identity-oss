@@ -61,6 +61,12 @@ def connect(request: ConnectionRequest, current_user: dict = Depends(get_current
 
             _manager.set_adapter_for_user(user_key, DuckDBAdapter(conn), request.model_dump())
 
+        elif request.platform == "postgres":
+            from idr_core.adapters.postgres import PostgresAdapter, build_postgres_dsn
+
+            dsn = build_postgres_dsn(request.model_dump())
+            _manager.set_adapter_for_user(user_key, PostgresAdapter(dsn), request.model_dump())
+
         elif request.platform == "bigquery":
             import json
 

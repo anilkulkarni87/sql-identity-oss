@@ -4,7 +4,7 @@ title: Getting Started & Installation
 
 # Getting Started & Installation
 
-`sql-identity-resolution` runs entirely inside your existing SQL data warehouse. Python (`idr_core`) compiles your declarative rules into dialect-native SQL statements executed directly by **DuckDB**, **Snowflake**, **BigQuery**, or **Databricks**.
+`sql-identity-resolution` runs entirely inside your existing SQL data warehouse or database. Python (`idr_core`) compiles your declarative rules into dialect-native SQL statements executed directly by **DuckDB**, **PostgreSQL / Supabase / Neon**, **Snowflake**, **BigQuery**, or **Databricks**.
 
 > **Tip — Already have your own tables or CSVs?** Jump straight to [Try on Your Own Data](try-on-your-own-data.md) for the 2-minute local CSV/Parquet workflow and zero-risk `IDR_SCHEMA_PREFIX=idr_poc_` warehouse POC guide.
 
@@ -54,14 +54,29 @@ Core dependencies installed automatically: `pyyaml`, `pydantic`.
 | Extra | Installed Packages | Purpose |
 | :--- | :--- | :--- |
 | `duckdb` | `duckdb`, `pytz`, `pandas` | Local embedded analytics and zero-setup testing |
+| `postgres` | `psycopg[binary]` | PostgreSQL / Supabase / Neon adapter (zero extensions required) |
 | `snowflake` | `snowflake-snowpark-python`, `snowflake-connector-python` | Snowflake cloud data warehouse adapter |
 | `bigquery` | `google-cloud-bigquery`, `pandas`, `db-dtypes` | Google Cloud BigQuery adapter |
 | `databricks` | `databricks-sql-connector` | Databricks SQL Warehouse / Unity Catalog adapter |
-| `api` | `fastapi`, `uvicorn`, `PyJWT[crypto]`, `httpx`, `prometheus-client` | FastAPI backend, OIDC auth, and React Web UI server (`idr ui`) |
-| `mcp` | `mcp[fastmcp]` | Model Context Protocol server (`idr mcp`, 38 base tools) |
+| `splink` / `probabilistic` | `splink>=4.0.0`, `duckdb`, `pandas` | Optional real Splink 4/5 EM scoring for `probabilistic_rules` on DuckDB |
+| `api` | `fastapi`, `uvicorn`, `python-multipart`, `PyJWT[crypto]`, `httpx`, `prometheus-client` | FastAPI backend, CSV/Parquet upload, OIDC auth, and React Web UI server (`idr ui`) |
+| `mcp` | `mcp[fastmcp]` | Model Context Protocol server (`idr mcp`, 41 base tools) |
 | `context` | `mcp[fastmcp]` | Governed Domain Context CLI & MCP server (`idr-context`, 9 context tools) |
 | `enterprise` | `redis` | Distributed Redis session lease store for multi-replica API deployments |
 | `all` | All warehouse, `api`, `mcp`, `context`, and `enterprise` packages | Full installation across all engines and interfaces |
+
+### 60-Second Local CSV/Parquet & PostgreSQL Quickstart
+
+```bash
+# 1. Zero-cloud local CSV/Parquet -> auto-bootstrap -> resolve -> export
+idr ingest crm.csv orders.csv --db my_data.duckdb --bootstrap --run
+idr export --db my_data.duckdb --out golden.csv
+
+# 2. PostgreSQL / Supabase / Neon
+idr init -p postgres --dsn "$DATABASE_URL"
+idr bootstrap -p postgres --dsn "$DATABASE_URL" -o idr_config.yaml --apply
+idr run -p postgres --dsn "$DATABASE_URL" --mode FULL
+```
 
 ---
 

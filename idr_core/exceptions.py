@@ -11,3 +11,7 @@ class GraphNotConverged(EngineSafeguardError):
 
 class FullRebuildRequired(EngineSafeguardError):
     code = "FULL_REBUILD_REQUIRED"
+
+
+class CircuitBreakerTripped(EngineSafeguardError):
+    code = "CIRCUIT_BREAKER_TRIPPED"

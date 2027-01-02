@@ -5,9 +5,11 @@ import {
     Server, KeyRound, ArrowLeft
 } from "lucide-react";
 import { api } from '../../api/client';
+import CsvDropzonePanel from './CsvDropzonePanel';
 
 const PLATFORMS = [
-    { id: 'duckdb', name: 'DuckDB', subtitle: 'Local / Embedded', description: 'Fast local embedded database.' },
+    { id: 'duckdb', name: 'DuckDB', subtitle: 'Local / CSVs', description: 'Local DB or drag-and-drop CSV/Parquet.' },
+    { id: 'postgres', name: 'PostgreSQL', subtitle: 'Supabase / Neon', description: 'Operational or cloud Postgres.' },
     { id: 'snowflake', name: 'Snowflake', subtitle: 'Cloud DW', description: 'Cloud data warehouse.' },
     { id: 'bigquery', name: 'BigQuery', subtitle: 'Google Cloud', description: 'Serverless data warehouse.' },
     { id: 'databricks', name: 'Databricks', subtitle: 'Lakehouse SQL', description: 'Unified data platform.' },
@@ -260,7 +262,7 @@ export default function StepConnect({ onNext, isConnected = false, onCancel }: S
                     {/* Platform Selector Tiles */}
                     <div>
                         <label className={labelClass}>Target Warehouse Platform</label>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
                             {PLATFORMS.map(p => {
                                 const isDiscovered = discoveredConnections.some(c => c.platform === p.id);
                                 const selected = platform === p.id;
@@ -293,23 +295,82 @@ export default function StepConnect({ onNext, isConnected = false, onCancel }: S
 
                     {/* Platform-Specific Structured Sections */}
                     {platform === 'duckdb' && (
+                        <div className="space-y-4">
+                            <CsvDropzonePanel
+                                onReady={() => onNext({ status: 'connected', platform: 'duckdb', params })}
+                            />
+                            <div className={subCardClass}>
+                                <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+                                    <Database className="w-3.5 h-3.5 text-accent" />
+                                    Or Connect an Existing DuckDB File
+                                </div>
+                                <div>
+                                    <label className={labelClass}>Database File Path</label>
+                                    <input
+                                        type="text"
+                                        value={params.path || ''}
+                                        placeholder="data/identity_graph.duckdb or /tmp/live.duckdb"
+                                        className={`${inputClass} font-mono`}
+                                        onChange={e => updateParam('path', e.target.value)}
+                                    />
+                                    <p className="text-[11px] text-ink-muted mt-1.5">
+                                        Relative paths (e.g. <code className="font-mono">data/idr.duckdb</code>) resolve from the server working directory; use an absolute path like <code className="font-mono">/tmp/live2.duckdb</code> for system temp files, or leave blank for <code className="font-mono">:memory:</code>.
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {platform === 'postgres' && (
                         <div className={subCardClass}>
                             <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-                                <Database className="w-3.5 h-3.5 text-accent" />
-                                Local DuckDB Engine
+                                <Server className="w-3.5 h-3.5 text-accent" />
+                                PostgreSQL / Supabase / Neon Connection
                             </div>
                             <div>
-                                <label className={labelClass}>Database File Path</label>
+                                <label className={labelClass}>Connection DSN (recommended)</label>
                                 <input
-                                    type="text"
-                                    value={params.path || ''}
-                                    placeholder="data/identity_graph.duckdb or /tmp/live.duckdb"
+                                    type="password"
+                                    value={params.dsn || ''}
+                                    placeholder="postgresql://user:pass@host:5432/postgres?sslmode=require"
                                     className={`${inputClass} font-mono`}
-                                    onChange={e => updateParam('path', e.target.value)}
+                                    onChange={e => updateParam('dsn', e.target.value)}
                                 />
                                 <p className="text-[11px] text-ink-muted mt-1.5">
-                                    Relative paths (e.g. <code className="font-mono">data/idr.duckdb</code>) resolve from the server working directory; use an absolute path like <code className="font-mono">/tmp/live2.duckdb</code> for system temp files, or leave blank for <code className="font-mono">:memory:</code>.
+                                    Leave blank to use <code className="font-mono">IDR_POSTGRES_DSN</code> or <code className="font-mono">DATABASE_URL</code> from the server environment.
                                 </p>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                                <div>
+                                    <label className={labelClass}>Host (optional)</label>
+                                    <input
+                                        type="text"
+                                        value={params.host || ''}
+                                        placeholder="db.example.com"
+                                        className={inputClass}
+                                        onChange={e => updateParam('host', e.target.value)}
+                                    />
+                                </div>
+                                <div>
+                                    <label className={labelClass}>Database</label>
+                                    <input
+                                        type="text"
+                                        value={params.database || ''}
+                                        placeholder="postgres"
+                                        className={inputClass}
+                                        onChange={e => updateParam('database', e.target.value)}
+                                    />
+                                </div>
+                                <div>
+                                    <label className={labelClass}>SSL Mode</label>
+                                    <input
+                                        type="text"
+                                        value={params.sslmode || ''}
+                                        placeholder="require"
+                                        className={inputClass}
+                                        onChange={e => updateParam('sslmode', e.target.value)}
+                                    />
+                                </div>
                             </div>
                         </div>
                     )}

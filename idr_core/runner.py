@@ -329,7 +329,11 @@ class IDRRunner:
                         status="SUCCESS_NO_CHANGES",
                     )
 
-            # 4. Edge building (deterministic + optional external scored edges)
+            # 4. Edge building (deterministic + optional probabilistic/external scored edges)
+            if not config.strict:
+                from .probabilistic import maybe_materialize_probabilistic_edges
+
+                maybe_materialize_probabilistic_edges(self.adapter, self.run_id)
             self._start_stage("edge_building")
             self.logger.info(
                 "Building identity edges...",

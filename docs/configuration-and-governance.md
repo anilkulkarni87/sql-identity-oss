@@ -161,6 +161,47 @@ rules:
 ### Rule `confidence_weight` on Deterministic Edges
 Explicit `confidence_weight` values in `(0.0, 1.0]` propagate directly onto `idr_out.identity_edges_current.edge_score` for both `EXACT` and `COMPOSITE_EXACT` rules (defaulting to `1.0` when unset). Multi-Lens `min_edge_score` filters then apply uniformly across deterministic, composite, and external ML edges, while `EdgeInfo.is_external` accurately distinguishes external pair sources from weighted deterministic edges.
 
+### Zero-Code Declarative Probabilistic Hybrid (`probabilistic_rules:`)
+Add fuzzy matching directly in YAML without writing external scoring scripts. Before Stage 4 (`edge_building`), non-strict runs materialize scored candidate pairs into `idr_work.idr_prob_pairs_<id>` and register them in `idr_meta.external_edge_source` so degree capping (`max_degree`), `min_score`, and `entity_kind` isolation apply automatically:
+
+```yaml
+probabilistic_rules:
+  - id: person_fuzzy
+    columns:
+      - { name: first_name, match: fuzzy }
+      - { name: last_name, match: fuzzy }
+      - { name: dob, match: exact }
+    blocking_rules: auto
+    prior_prob: 0.05
+    score_floor: 0.50
+    min_score: 0.85
+    max_degree: 25
+    engine: auto        # auto | splink | sql
+```
+
+| Warehouse / Dialect | `engine: auto` Behavior | `engine: splink` Behavior |
+| :--- | :--- | :--- |
+| **DuckDB** (`[splink]` installed) | Runs real **Splink 4/5 EM** (`DuckDBAPI`, `estimate_u_using_random_sampling` + `estimate_parameters_using_expectation_maximisation`) | Runs real **Splink 4/5 EM**; raises error on missing install or runtime failure |
+| **DuckDB** (no `splink` extra) | Falls back to pure-SQL Fellegi–Sunter (`jaro_winkler_similarity`) | Raises actionable `ImportError` (`pip install 'sql-identity-resolution[splink]'`) |
+| **Snowflake** | Pure-SQL Fellegi–Sunter using native `JAROWINKLER_SIMILARITY(a, b) / 100.0` | Raises `ValueError` (Splink has no native Snowflake SQL backend) |
+| **Databricks / BigQuery / PostgreSQL** | Pure-SQL Fellegi–Sunter using portable exact/prefix similarity | Raises `ValueError` (use `external_edges:` for Splink `SparkAPI` / external EM output) |
+
+> **Tip — Running Splink at scale on Databricks or Snowflake:** Run Splink EM externally (e.g., `SparkAPI` in a Databricks notebook or DuckDB on an extract) and write scored pairs to a warehouse table registered under `external_edges:`. Use the **Probabilistic Threshold Simulator** slider inside `idr ui` (`Identity Studio → Matching Rules`) to preview `net_merges`, `max_cluster_size`, and `chain_risk` before applying a threshold.
+
+### YAML-Native Pre-Commit Circuit Breakers (`circuit_breakers:`)
+Persist blast-radius guardrails directly in `idr_meta.config_extension` so every scheduled or UI run vetoes catastrophic merges *before* mutating `idr_out.*_current`:
+
+```yaml
+circuit_breakers:
+  enabled: true
+  max_moved_entities_pct: 15.0
+  max_cluster_delta_pct: 20.0
+  max_cluster_size: 250
+  max_singleton_rate_delta_pct: 10.0
+```
+
+CLI flags (`--max-moved-pct`, `--max-cluster-delta-pct`) override persisted YAML values when provided. Tripped breakers raise `CircuitBreakerTripped` (`code = "CIRCUIT_BREAKER_TRIPPED"`).
+
 ### CDC / Soft-Delete Tombstones (`deleted_column` / `is_deleted_expr`)
 Configure either a boolean `deleted_column` (e.g., `_fivetran_deleted`) or a SQL predicate `is_deleted_expr` (e.g., `op = 'd'` or `deleted_at IS NOT NULL`) on any source. When combined with `deduplicate: true`, deduplication runs **before** evaluating the tombstone predicate so newer deletes supersede older inserts and later updates resurrect entities cleanly. In `INCR` mode, tombstones split affected clusters, purge dissolved clusters/profiles, emit `RETIRED_DELETED` / `SPLIT` rows in `identity_activation_delta`, and advance watermarks monotonically.
 

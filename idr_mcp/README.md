@@ -6,7 +6,7 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that g
 
 - **Cross-Platform**: Supports DuckDB, Snowflake, BigQuery, and Databricks.
 - **PII-Safe**: All PII is masked by default — explicit opt-in for full access.
-- **Tools Included (38 Base Agentic Tools + 9 `idr_context` Tools = 47 Total; Semantic Resource `idr://semantic/golden-catalog`)**:
+- **Tools Included (41 Base Agentic Tools + 9 `idr_context` Tools = 50 Total; Semantic Resource `idr://semantic/golden-catalog`)**:
   - `resolve_entity_360` (alias `resolve_customer_360`) — **(Agentic)** Single-call Entity 360 context grounding across any domain (`person`, `patient`, `organization`, `supplier`).
   - `get_semantic_catalog` / `export_semantic_spec` — **(Semantic Layer)** Inspect Zero-PII Golden Layer v2 metadata and export Snowflake Semantic View YAML, Databricks Metric View YAML, or JSON manifest.
   - `suggest_segments` / `preview_segment` / `materialize_segment` — **(Governed Segments)** Zero-PII AI segment discovery with live dry-run quality-gate counts and materialization to `idr_out.segment_<segment_id>`.

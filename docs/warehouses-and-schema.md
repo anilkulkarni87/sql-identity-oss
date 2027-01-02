@@ -87,7 +87,19 @@ idr run --platform databricks --mode INCR
 
 ![Databricks Full IDR Run](assets/recordings/idr-databricks-run.gif)
 
-> **Note — Custom Schema & Dataset Prefixing:** By default IDR uses `idr_meta`, `idr_work`, and `idr_out`. Set `IDR_SCHEMA_PREFIX` (e.g. `idr_poc_`) or individual overrides (`IDR_META_SCHEMA`, `IDR_WORK_SCHEMA`, `IDR_OUT_SCHEMA`) across DuckDB, Snowflake, BigQuery, and Databricks to isolate POCs or multiple environments in the same catalog/database.
+> **Note — Custom Schema & Dataset Prefixing:** By default IDR uses `idr_meta`, `idr_work`, and `idr_out`. Set `IDR_SCHEMA_PREFIX` (e.g. `idr_poc_`) or individual overrides (`IDR_META_SCHEMA`, `IDR_WORK_SCHEMA`, `IDR_OUT_SCHEMA`) across DuckDB, PostgreSQL, Snowflake, BigQuery, and Databricks to isolate POCs or multiple environments in the same catalog/database.
+
+### PostgreSQL / Supabase / Neon
+
+```bash
+pip install "sql-identity-resolution[postgres] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
+idr init -p postgres --dsn "$DATABASE_URL"
+idr bootstrap -p postgres --dsn "$DATABASE_URL" -o idr_config.yaml --apply
+idr run -p postgres --dsn "$DATABASE_URL" --mode FULL
+```
+
+- **Zero Extensions Required**: Uses native PostgreSQL `ENCODE(SHA256(CONVERT_TO(..., 'UTF8')), 'hex')` (no `pgcrypto` needed), `to_regclass()` table introspection, and `statement_timeout` query budgets.
+- **Adapter**: `idr_core/adapters/postgres.py` (`PostgresAdapter`).
 
 ---
 
@@ -128,6 +140,7 @@ idr run --platform databricks --mode INCR
 | Table | Purpose | Key Columns |
 | :--- | :--- | :--- |
 | `idr_out.identity_resolved_membership_current` | Canonical mapping of every `entity_key` to its persistent `resolved_id`. | `entity_key`, `resolved_id`, `run_id`, `updated_at` |
+| `idr_out.identity_membership_history` | Versioned per-run membership snapshots powering `idr diff` and `idr rollback` (retained per `IDR_GRAPH_HISTORY_MAX_RUNS`, default `10`). | `run_id`, `entity_key`, `resolved_id`, `recorded_at` |
 | `idr_out.identity_identifiers_current` | Current normalized identifiers per `entity_key` (powers candidate expansion & no-watermark state-diffing). | `entity_key`, `identifier_type`, `identifier_value_norm`, `is_hashed`, `updated_at` |
 | `idr_out.identity_clusters_current` | Cluster-level quality and confidence metrics. | `resolved_id`, `cluster_size`, `confidence_score`, `edge_diversity`, `edge_count`, `max_fanout`, `match_density`, `primary_reason`, `updated_at` |
 | `idr_out.edge_evidence` | Granular match evidence trail for every edge ("why did A match B"). | `run_id`, `entity_key_a`, `entity_key_b`, `rule_id`, `identifier_type`, `match_value`, `score` |

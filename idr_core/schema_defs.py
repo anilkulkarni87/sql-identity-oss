@@ -784,3 +784,14 @@ SYSTEM_TABLES.append(TableDef(
         ColumnDef("updated_at", ColumnType.TIMESTAMP, description="Last updated UTC timestamp"),
     ],
 ))
+SYSTEM_TABLES.append(TableDef(
+    schema="idr_out", name="identity_membership_history",
+    description="Per-run identity membership snapshots for diff and rollback.",
+    cluster_by=["run_id", "entity_key"],
+    columns=[
+        ColumnDef("run_id", ColumnType.STRING, is_pk=True),
+        ColumnDef("entity_key", ColumnType.STRING, is_pk=True),
+        ColumnDef("resolved_id", ColumnType.STRING),
+        ColumnDef("recorded_at", ColumnType.TIMESTAMP),
+    ],
+))

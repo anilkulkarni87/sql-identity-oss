@@ -13,6 +13,11 @@ title: Interfaces, Web UI, API & MCP
 | Command | Description | Example |
 | :--- | :--- | :--- |
 | `idr quickstart` | Generate synthetic retail data and run a complete local DuckDB resolution pipeline. | `idr quickstart --rows 10000 --output demo.duckdb` |
+| `idr ingest` | Load local CSV/Parquet/JSON files into DuckDB (optional `--bootstrap --run`). | `idr ingest crm.csv orders.csv --db demo.duckdb --bootstrap --run` |
+| `idr export` | Export `golden_profiles`, `membership`, or `clusters` to CSV or Parquet. | `idr export --db demo.duckdb --out golden.csv` |
+| `idr why-not` / `idr why` | Deterministically explain why two entity keys merged (bridge path) or did not merge (gate checklist, PII masked by default). | `idr why-not crm:1 orders:2 --db demo.duckdb --json` |
+| `idr diff` | Compare two saved graph membership snapshots (`run_id`, `previous`/`HEAD~1`, `current`). | `idr diff previous current --db demo.duckdb --json` |
+| `idr rollback` | Preview or restore membership & clusters to a prior snapshot (`--dry-run`, `--restore-config`). | `idr rollback previous --dry-run --db demo.duckdb` |
 | `idr bootstrap` | Auto-profile warehouse tables and synthesize production YAML configuration (`--apply` loads to warehouse). | `idr bootstrap --platform bigquery --schema ecommerce_synth --output idr_config.yaml --apply` |
 | `idr doctor` | Run production readiness diagnostics (connectivity, permissions, schemas, watermarks, guardrails). | `idr doctor --platform bigquery --project my-project` |
 | `idr evaluate` | Compute Pairwise Precision/Recall/F1 against ground truth or build stratified audit samples (`idr_out.evaluation_sample`). | `idr evaluate --platform bigquery --project my-project` |
@@ -53,6 +58,10 @@ IDR_DATABASE=demo.duckdb idr ui --port 8000
 ### Design System & Global Workbench Controls
 - **Crisp Daylight & Dark Engineering Themes**: Defaults to **Crisp Daylight Engineering** (`IBM Plex Sans` + `JetBrains Mono` with `tabular-nums` and 1px structural borders) with a persistent **Daylight / Dark appearance toggle** in the sidebar footer.
 - **Top-Bar `Run Pipeline` Slide-Over Drawer**: On configured workspaces, clicking **`Run Pipeline`** in the top header opens a focused slide-over execution drawer (`INCR` vs `FULL`, `Dry Run`, guardrails, and live stage telemetry) without routing back through the setup wizard.
+- **Essentials / Advanced Navigation Toggle**: Defaults to a streamlined SMB sidebar (`Dashboard`, `Explorer`, `Run History`, `Real-Time`, `Identity Studio`) and toggles cleanly to reveal enterprise views (`Semantic & Segments`, `Data Model`, `Settings`).
+- **Drag-and-Drop CSV/Parquet Studio & Golden CSV Export**: Drop CSV/Parquet/JSON files directly into Identity Studio (`POST /api/ingest/upload`) and export Golden Profiles in one click from Dashboard or Explorer (`GET /api/export/golden`).
+- **Probabilistic Threshold Simulator & `Why / Why Not?` Debugger**: Tune `min_score` / `max_degree` with live Union-Find chain-risk curves in `Identity Studio → Matching Rules`, and inspect exact merge bridges or blocking rules in Explorer's `Why / Why Not?` slide-over drawer.
+- **Graph History Diff/Rollback & Real-Time Playground**: Compare/restore snapshots directly inside **Run History (`/runs`)** and test live `ServingStore` lookups in **Real-Time (`/realtime`)**.
 - **Global `AI Copilot (⌘K)` Drawer**: Accessible from the top bar or via `⌘K` / `Ctrl+K` on any screen for natural-language graph Q&A, largest-cluster forensics, anomaly triage (`+ Exclude Hub`), and performance trend diagnostics.
 
 ### Authentication Modes
@@ -120,6 +129,14 @@ For the complete proposal, privacy, policy, preview and comparison workflow, see
 | `GET /api/semantic/export` | Export Snowflake Semantic View YAML, Databricks Metric View YAML, or JSON manifest. |
 | `POST /api/semantic/publish` | Dry-run or apply warehouse `COMMENT` / `SET OPTIONS` DDL (`require_write_access`). |
 | `GET` / `POST` / `DELETE /api/segments*` | List, create/validate, preview Zero-PII gate counts, materialize (`idr_out.segment_<id>`), AI-suggest, and delete segments. |
+| `POST /api/ingest/upload` | Upload CSV/Parquet/JSON into local DuckDB with auto-detected identifier hints. |
+| `GET /api/export/golden` | Stream `golden_profiles`, `membership`, or `clusters` as downloadable CSV/Parquet. |
+| `GET /api/probabilistic/sources` | List active declarative `probabilistic_rules` and external scored edge sources. |
+| `POST /api/probabilistic/simulate` | Compute counterfactual Union-Find merge counts, chain risk, and threshold curve. |
+| `POST /api/probabilistic/apply` | Persist updated `min_score` / `max_degree` (`require_write_access`). |
+| `GET /api/explorer/diagnose-pair` | Deterministically explain why two entity keys are `MERGED` or `NOT_MERGED` (PII masked). |
+| `GET /api/runs/commits` / `GET /api/runs/diff` | List saved membership snapshots and diff any two runs (`previous`, `HEAD~1`, `current`). |
+| `POST /api/runs/{run_id}/rollback` | Preview (`dry_run: true`) or execute reversible graph rollback (`require_write_access`). |
 | `GET /metrics` | Prometheus metrics endpoint (`idr_entities_processed_total`, `idr_clusters_impacted_total`, `idr_last_run_duration_seconds`). |
 
 ---
@@ -246,8 +263,10 @@ Add to `.vscode/settings.json`:
 - **Standalone HTTP**: Run `IDR_MCP_TRANSPORT=streamable-http idr-mcp` to expose Streamable HTTP directly (prefer `stdio` via `idr mcp` or `idr-context mcp` for local desktop clients).
 - **Self-Documenting Specs**: Exposes MCP Resources (`idr://spec/config-schema`, `idr://spec/cli-commands`, `idr://spec/canonicalizers`), the `model_config_from_tables` prompt, [`llms.txt`](llms.txt), and [`skills/sql-identity-resolution/SKILL.md`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/skills/sql-identity-resolution/SKILL.md).
 
-### Exposed MCP Tools (38 Base Tools + 9 Context Tools = 47 Total)
-The base `idr_mcp` server exposes **38 tools** (`33` in `idr_mcp/server.py` + `5` in `idr_mcp/semantic_tools.py`). The standalone `idr_context` wrapper adds **9 governed KB/policy/analytics tools**—see [Domain Context & Governed Agent MCP](domain-context.md) for the full context tool reference.
+### Exposed MCP Tools (41 Base Tools + 9 Context Tools = 50 Total)
+The base `idr_mcp` server exposes **41 tools** (`33` in `idr_mcp/server.py` + `5` in `idr_mcp/semantic_tools.py` + `3` in `idr_mcp/diagnostics_tools.py`). The standalone `idr_context` wrapper adds **9 governed KB/policy/analytics tools**—see [Domain Context & Governed Agent MCP](domain-context.md) for the full context tool reference.
+- `diagnose_entity_pair(entity_key_a, entity_key_b)` — Deterministically explain `MERGED` bridge paths or `NOT_MERGED` blocking gates (PII masked by default).
+- `diff_graph_runs(run_a, run_b, limit)` & `rollback_identity_graph(target_run_id, dry_run, confirmation_token, restore_config)` — Zero-PII graph diffing and 2-step confirmation-gated rollback.
 - `resolve_entity_360(identifier_value, identifier_type)` (legacy alias `resolve_customer_360`) — Single-call Entity 360 context grounding across domains (canonical identity, golden profile, linked records & identifiers).
 - `get_semantic_catalog(lens_id, max_categorical_values)` — Retrieve the strictly Zero-PII Golden Layer v2 semantic catalog across `entity_kind`s, survivorship rules, and quality metrics.
 - `export_semantic_spec(format, lens_id, ...)` — Export `manifest`, `snowflake`, or `databricks` semantic specifications.

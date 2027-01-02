@@ -114,7 +114,7 @@ class SchemaManager:
     def resolve_sql_type(dialect_name: str, dialect_config: dict, col_type: ColumnType) -> str:
         """Resolve database-specific SQL type for a ColumnType without requiring an adapter."""
         if col_type == ColumnType.DOUBLE:
-            return "FLOAT64" if dialect_name == "bigquery" else "DOUBLE"
+            return dialect_config.get("float_type", "DOUBLE")
         elif col_type == ColumnType.BOOL:
             return "BOOL" if dialect_name == "bigquery" else "BOOLEAN"
         elif col_type == ColumnType.INT:

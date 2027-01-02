@@ -86,6 +86,24 @@ See [output previews and repeatable acceptance checks](output-previews-and-evalu
 
 ---
 
+## YAML-Native Pre-Commit Circuit Breakers
+
+Configure blast-radius safety thresholds under `circuit_breakers:` in YAML (stored in `idr_meta.config_extension`) or via CLI flags (`--max-moved-pct`, `--max-cluster-delta-pct`):
+
+- `max_moved_entities_pct`: maximum share of previously resolved entities allowed to change cluster IDs.
+- `max_cluster_delta_pct`: maximum absolute cluster count delta vs the prior baseline.
+- `max_cluster_size`: absolute ceiling on the largest proposed cluster (protects against snowball merges even on an initial `FULL` run).
+- `max_singleton_rate_delta_pct`: maximum percentage-point shift in singleton cluster share.
+
+Thresholds are evaluated against `idr_work.lp_labels` and the pre-Stage-8 backup *before* any `idr_out.*_current` table is modified. Violations fail fast with `CircuitBreakerTripped` (`error_code: "CIRCUIT_BREAKER_TRIPPED"`).
+
+## Git-for-Identity-Graph (`idr diff` & `idr rollback`)
+
+Every successful run records a compact `(run_id, entity_key, resolved_id, recorded_at)` snapshot in `idr_out.identity_membership_history` (retention controlled by `IDR_GRAPH_HISTORY_MAX_RUNS`, default `10`; set `0` to disable):
+
+- **`idr diff [run_a] [run_b]`** (`GET /api/runs/diff`, MCP `diff_graph_runs`): compares any two snapshots (`run_id`, prefix, `previous`/`HEAD~1`, or `current`) and reports entities added/removed/moved, `cluster_delta`, `merges_count`, `splits_count`, and zero-PII sample transitions.
+- **`idr rollback <run_id> [--dry-run] [--restore-config]`** (`POST /api/runs/{run_id}/rollback`, MCP `rollback_identity_graph`): previews or restores `idr_out.identity_resolved_membership_current` and `idr_out.identity_clusters_current`, logs a `ROLLBACK` audit row in `idr_out.run_history`, and snapshots itself so even rollbacks are reversible.
+
 ## Operational Caveats & Recovery
 
 1. **Stuck Advisory Run Lock**: If a pipeline process terminates abruptly before releasing `__idr_run_lock__`, subsequent runs wait until `lock_ttl_seconds` expires (default `3600`s). To recover immediately once you have confirmed no run is active, pass `force_unlock=True` (`RunConfig(force_unlock=True)`) or run:

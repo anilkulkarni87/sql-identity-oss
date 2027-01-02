@@ -23,21 +23,37 @@ def main(args: Optional[list] = None) -> int:
     # print(f"DEBUG: CLI main entered with args: {args or sys.argv}", file=sys.stderr)
     parser = argparse.ArgumentParser(
         prog="idr",
-        description="SQL Identity Resolution - Unified CLI",
+        description=(
+            "SQL Identity Resolution — Deterministic Entity Resolution & Golden Profiles\n\n"
+            "Core Workflow (Start Here):\n"
+            "  ui         Launch the visual Studio & Explorer (supports drag-and-drop CSV/Parquet)\n"
+            "  ingest     Load CSV/Parquet/JSON files into local DuckDB (optional --bootstrap --run)\n"
+            "  bootstrap  Auto-profile source tables and generate idr_config.yaml\n"
+            "  run        Execute identity resolution (FULL or INCR, --dry-run)\n"
+            "  why-not    Deterministically explain why two entity keys merged or did not merge\n"
+            "  diff       Compare two saved identity graph snapshots (run_id or previous vs current)\n"
+            "  rollback   Safely roll back current membership & clusters to a prior snapshot\n"
+            "  export     Export golden_profiles, membership, or clusters to CSV/Parquet\n"
+            "  doctor     Check database connectivity, schemas, and permissions\n\n"
+            "Enterprise & Power Tools:\n"
+            "  init, config, discover, clusters, profiles, overrides, exclusions, lenses,\n"
+            "  external-edges, realtime, semantic, segments, privacy, evaluate, ai, explain,\n"
+            "  triage, mcp, serve, plugins, capabilities, demo, quickstart"
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-    # Run with DuckDB
-    idr run --platform=duckdb --db=my_database.duckdb --mode=FULL
+    # 60-second local CSV/Parquet workflow (zero cloud setup)
+    idr ingest crm.csv orders.csv --db my_data.duckdb --bootstrap --run
+    idr export --db my_data.duckdb --out golden.csv
 
-    # Dry run with BigQuery
-    idr run --platform=bigquery --project=my-project --mode=INCR --dry-run
+    # PostgreSQL / Supabase / Neon
+    idr init -p postgres --dsn "$DATABASE_URL"
+    idr bootstrap -p postgres --dsn "$DATABASE_URL" -o idr_config.yaml --apply
+    idr run -p postgres --dsn "$DATABASE_URL" --mode FULL
 
-    # Validate configuration
-    idr config validate --file=config.yaml
-
-    # Generate SQL from YAML config
-    idr config generate --file=config.yaml
+    # Cloud Warehouses (Snowflake, BigQuery, Databricks)
+    idr run -p bigquery --project my-project --mode INCR --dry-run
 """,
     )
 
@@ -51,7 +67,7 @@ Examples:
     run_parser.add_argument(
         "--platform",
         "-p",
-        choices=["duckdb", "bigquery", "snowflake", "databricks"],
+        choices=["duckdb", "postgres", "bigquery", "snowflake", "databricks"],
         required=False,
         help="Target platform (auto-detected if omitted)",
     )
@@ -171,7 +187,7 @@ Examples:
     generate_parser.add_argument(
         "--dialect",
         default="duckdb",
-        choices=["duckdb", "bigquery", "snowflake", "databricks"],
+        choices=["duckdb", "postgres", "bigquery", "snowflake", "databricks"],
         help="Target SQL dialect",
     )
 
@@ -180,7 +196,7 @@ Examples:
     init_parser.add_argument(
         "--platform",
         "-p",
-        choices=["duckdb", "bigquery", "snowflake", "databricks"],
+        choices=["duckdb", "postgres", "bigquery", "snowflake", "databricks"],
         required=False,
         help="Target platform (auto-detected if omitted)",
     )
@@ -224,7 +240,7 @@ Examples:
     forget_parser.add_argument(
         "--platform",
         "-p",
-        choices=["duckdb", "bigquery", "snowflake", "databricks"],
+        choices=["duckdb", "postgres", "bigquery", "snowflake", "databricks"],
         required=False,
         help="Target platform (auto-detected if omitted)",
     )
@@ -239,11 +255,12 @@ Examples:
         sub_p.add_argument(
             "--platform",
             "-p",
-            choices=["duckdb", "bigquery", "snowflake", "databricks"],
+            choices=["duckdb", "postgres", "bigquery", "snowflake", "databricks"],
             required=False,
             help="Target platform (auto-detected if omitted)",
         )
         sub_p.add_argument("--db", help="DuckDB database path")
+        sub_p.add_argument("--dsn", help="PostgreSQL DSN (or set IDR_POSTGRES_DSN / DATABASE_URL)")
         sub_p.add_argument("--project", help="GCP project ID (BigQuery)")
         sub_p.add_argument("--location", default="US", help="BigQuery location")
         if include_dataset:
@@ -364,7 +381,7 @@ Examples:
     bootstrap_parser.add_argument(
         "--platform",
         "-p",
-        choices=["duckdb", "bigquery", "snowflake", "databricks"],
+        choices=["duckdb", "postgres", "bigquery", "snowflake", "databricks"],
         required=False,
         help="Target platform (auto-detected if omitted)",
     )
@@ -393,7 +410,7 @@ Examples:
     doctor_parser.add_argument(
         "--platform",
         "-p",
-        choices=["duckdb", "bigquery", "snowflake", "databricks"],
+        choices=["duckdb", "postgres", "bigquery", "snowflake", "databricks"],
         required=False,
         help="Target platform (auto-detected if omitted)",
     )
@@ -412,7 +429,7 @@ Examples:
     eval_parser.add_argument(
         "--platform",
         "-p",
-        choices=["duckdb", "bigquery", "snowflake", "databricks"],
+        choices=["duckdb", "postgres", "bigquery", "snowflake", "databricks"],
         required=False,
         help="Target platform (auto-detected if omitted)",
     )
@@ -496,7 +513,7 @@ Examples:
                 p.add_argument("--lens", default="default")
         elif sub_name == "ask":
             p.add_argument("question", help="Natural-language question")
-            p.add_argument("--platform", "-p", choices=["duckdb", "bigquery", "snowflake", "databricks"])
+            p.add_argument("--platform", "-p", choices=["duckdb", "postgres", "bigquery", "snowflake", "databricks"])
             p.add_argument("--db", help="DuckDB database path")
             p.add_argument("--project", help="GCP project ID (BigQuery)")
         elif sub_name == "generate-config":
@@ -560,7 +577,7 @@ Examples:
     # === idr explain ===
     explain_parser = subparsers.add_parser("explain", help="Explain why an identity cluster merged using AI")
     explain_parser.add_argument("resolved_id", help="Resolved cluster ID to explain")
-    explain_parser.add_argument("--platform", "-p", choices=["duckdb", "bigquery", "snowflake", "databricks"])
+    explain_parser.add_argument("--platform", "-p", choices=["duckdb", "postgres", "bigquery", "snowflake", "databricks"])
     explain_parser.add_argument("--db", help="DuckDB database path")
     explain_parser.add_argument("--project", help="GCP project ID (BigQuery)")
     explain_parser.add_argument("--provider", help="LLM provider (default: IDR_LLM_PROVIDER or ollama)")
@@ -571,7 +588,7 @@ Examples:
 
     # === idr triage ===
     triage_parser = subparsers.add_parser("triage", help="3-Tier AI-assisted triage of borderline clusters")
-    triage_parser.add_argument("--platform", "-p", choices=["duckdb", "bigquery", "snowflake", "databricks"])
+    triage_parser.add_argument("--platform", "-p", choices=["duckdb", "postgres", "bigquery", "snowflake", "databricks"])
     triage_parser.add_argument("--db", help="DuckDB database path")
     triage_parser.add_argument("--project", help="GCP project ID (BigQuery)")
     triage_parser.add_argument("--max-confidence", type=float, default=0.75, help="Tier-0 SQL max confidence threshold (default: 0.75)")
@@ -585,6 +602,31 @@ Examples:
     triage_parser.add_argument("--escalation-threshold", type=float, default=0.80, help="Escalate Tier-1 verdicts below this confidence (default: 0.80)")
     triage_parser.add_argument("--inspect-prompt", action="store_true", help="Print assembled Tier-1 prompt JSON without invoking LLM")
     triage_parser.add_argument("--json", action="store_true", dest="json_output", help="Emit JSON output")
+
+    # === idr ingest ===
+    ingest_parser = subparsers.add_parser(
+        "ingest", help="Load local CSV/TSV/Parquet/JSON files into DuckDB (optional --bootstrap --run)"
+    )
+    ingest_parser.add_argument("files", nargs="+", help="One or more CSV, TSV, Parquet, or JSON files")
+    ingest_parser.add_argument("--schema", default="raw", help="Target schema (default: raw)")
+    ingest_parser.add_argument("--table", default=None, help="Target table name (single-file only)")
+    ingest_parser.add_argument("--bootstrap", action="store_true", help="Auto-generate & apply config")
+    ingest_parser.add_argument("--run", action="store_true", help="Run FULL resolution after ingest")
+    ingest_parser.add_argument("--json", action="store_true", dest="json_output", help="Emit JSON output")
+    _add_connection_args(ingest_parser, include_dataset=False)
+
+    # === idr export ===
+    export_parser = subparsers.add_parser(
+        "export", help="Export golden_profiles, membership, or clusters to CSV or Parquet"
+    )
+    export_parser.add_argument("--out", "-o", required=True, help="Output file path (.csv or .parquet)")
+    export_parser.add_argument("--table", default="golden_profiles", help="Table or alias (golden_profiles|membership|clusters)")
+    export_parser.add_argument("--lens", default=None, help="Optional lens ID for golden_profiles_<lens>")
+    export_parser.add_argument("--format", choices=["csv", "parquet"], default=None, help="Output format")
+    export_parser.add_argument("--conflicts-only", action="store_true", help="Export only conflicting profiles")
+    export_parser.add_argument("--limit", type=int, default=None, help="Optional row limit")
+    export_parser.add_argument("--json", action="store_true", dest="json_output", help="Emit JSON output")
+    _add_connection_args(export_parser, include_dataset=True)
 
     # === idr realtime ===
     realtime_parser = subparsers.add_parser(
@@ -621,6 +663,37 @@ Examples:
     rt_bench.add_argument("--events", type=int, default=1000, help="Simulated lookups (default: 1000)")
     rt_bench.add_argument("--verify-parity", action="store_true", help="Verify Hot vs Cold parity")
     _add_connection_args(rt_bench, include_dataset=True)
+
+    # === idr why-not / idr why ===
+    for why_name in ("why-not", "why"):
+        why_p = subparsers.add_parser(
+            why_name,
+            help="Deterministically explain why two entity keys merged or did not merge",
+        )
+        why_p.add_argument("entity_key_a", help="First entity key (<table_id>:<source_pk>)")
+        why_p.add_argument("entity_key_b", help="Second entity key (<table_id>:<source_pk>)")
+        why_p.add_argument("--json", action="store_true", help="Emit JSON output")
+        why_p.add_argument("--show-pii", action="store_true", help="Disable default PII masking")
+        _add_connection_args(why_p, include_dataset=True)
+
+    # === idr diff / idr rollback ===
+    diff_p = subparsers.add_parser(
+        "diff", help="Compare two saved identity graph snapshots"
+    )
+    diff_p.add_argument("run_a", nargs="?", default=None, help="Base run_id, 'previous', or 'HEAD~1'")
+    diff_p.add_argument("run_b", nargs="?", default=None, help="Target run_id or 'current'")
+    diff_p.add_argument("--limit", type=int, default=50, help="Max sample changes to display")
+    diff_p.add_argument("--json", action="store_true", help="Emit JSON output")
+    _add_connection_args(diff_p, include_dataset=True)
+
+    rb_p = subparsers.add_parser(
+        "rollback", help="Roll back current identity graph to a saved snapshot run_id"
+    )
+    rb_p.add_argument("run_id", help="Target snapshot run_id, 'previous', or 'HEAD~1'")
+    rb_p.add_argument("--dry-run", action="store_true", help="Preview rollback diff without mutating tables")
+    rb_p.add_argument("--restore-config", action="store_true", help="Also restore config_snapshot from target run")
+    rb_p.add_argument("--json", action="store_true", help="Emit JSON output")
+    _add_connection_args(rb_p, include_dataset=True)
 
     # === idr lenses ===
     lenses_parser = subparsers.add_parser("lenses", help="Multi-lens identity graph utilities")
@@ -753,6 +826,16 @@ Examples:
     if parsed_args.command == "triage":
         return handle_triage(parsed_args)
 
+    if parsed_args.command == "ingest":
+        from idr_core.io_handlers import handle_ingest
+
+        return handle_ingest(parsed_args, get_adapter)
+
+    if parsed_args.command == "export":
+        from idr_core.io_handlers import handle_export
+
+        return handle_export(parsed_args, get_adapter)
+
     if parsed_args.command == "realtime":
         if not getattr(parsed_args, "realtime_cmd", None):
             realtime_parser.print_help()
@@ -760,6 +843,21 @@ Examples:
         from idr_core.realtime.cli_handlers import handle_realtime
 
         return handle_realtime(parsed_args, get_adapter)
+
+    if parsed_args.command in ("why-not", "why"):
+        from idr_core.why_not import handle_why
+
+        return handle_why(parsed_args, get_adapter)
+
+    if parsed_args.command == "diff":
+        from idr_core.graph_history import handle_diff
+
+        return handle_diff(parsed_args, get_adapter)
+
+    if parsed_args.command == "rollback":
+        from idr_core.graph_history import handle_rollback
+
+        return handle_rollback(parsed_args, get_adapter)
 
     if parsed_args.command == "lenses":
         if not getattr(parsed_args, "lenses_cmd", None):
@@ -855,6 +953,8 @@ def _resolve_platform(args) -> str:
 
     if getattr(args, "db", None):
         return "duckdb"
+    if getattr(args, "dsn", None):
+        return "postgres"
     if getattr(args, "project", None):
         return "bigquery"
 
@@ -864,6 +964,8 @@ def _resolve_platform(args) -> str:
 
     if os.environ.get("IDR_DATABASE") or os.environ.get("IDR_DB_PATH"):
         return "duckdb"
+    if os.environ.get("IDR_POSTGRES_DSN") or os.environ.get("DATABASE_URL"):
+        return "postgres"
 
     try:
         from idr_core.credential_discovery import discover_all
@@ -892,6 +994,12 @@ def get_adapter(args):
         from idr_core.adapters.duckdb import DuckDBAdapter
 
         return DuckDBAdapter(db_path)
+
+    elif platform == "postgres":
+        from idr_core.adapters.postgres import PostgresAdapter, build_postgres_dsn
+
+        dsn = build_postgres_dsn({"dsn": getattr(args, "dsn", None)})
+        return PostgresAdapter(dsn)
 
     elif args.platform == "bigquery":
         project = (

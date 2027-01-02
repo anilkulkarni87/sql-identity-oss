@@ -8,62 +8,73 @@
 [![Snowflake](https://img.shields.io/badge/Snowflake-✓-29B5E8?logo=snowflake&logoColor=white)](https://www.snowflake.com/)
 [![BigQuery](https://img.shields.io/badge/BigQuery-✓-4285F4?logo=google-cloud&logoColor=white)](https://cloud.google.com/bigquery)
 [![Databricks](https://img.shields.io/badge/Databricks-✓-FF3621?logo=databricks&logoColor=white)](https://databricks.com/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL_/_Supabase-✓-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![DuckDB](https://img.shields.io/badge/DuckDB-✓-FFF000?logo=duckdb&logoColor=black)](https://duckdb.org/)
 
-**Resolve duplicate entities and publish governed golden profiles inside your own SQL warehouse — zero data movement, zero black-box ML, 100% SQL-auditable.**
+**Deduplicate customers and build governed golden profiles inside your own database — zero data movement, zero black-box ML, 100% SQL-auditable.**
 
-Run deterministically (plus optional Splink/ML `external_edges`) across **DuckDB, Snowflake, BigQuery, and Databricks** via CLI (`--json`), Python, FastAPI, Web UI, or MCP (`47` agent tools with `idr_context`).
+Runs natively across **DuckDB, PostgreSQL / Supabase / Neon, Snowflake, BigQuery, and Databricks** — with a drag-and-drop CSV/Parquet Studio, CLI, REST API, and optional real-time serving.
 
 ---
 
-## 🧪 Test on Your Own Data in 3 Minutes
+## ⚡ 60-Second Quickstart
 
-Install the pre-built **`v0.9.0` wheel** from GitHub Releases (swap `duckdb` for `snowflake`, `bigquery`, `databricks`, or `all`):
-
-```bash
-pip install "sql-identity-resolution[duckdb,api,mcp,context] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
-```
-
-### Track A — Local CSV / Parquet Files (Zero Cloud Access Needed)
+Install the pre-built **`v0.9.0` wheel** from GitHub Releases *(swap `duckdb` for `postgres`, `snowflake`, `bigquery`, `databricks`, or `all`)*:
 
 ```bash
-# 1. Load 2+ of your own extracts into a local DuckDB database (no extra CLI required)
-python -c "import duckdb; con = duckdb.connect('my_data.duckdb'); con.execute(\"CREATE TABLE crm AS SELECT * FROM 'crm.csv'; CREATE TABLE orders AS SELECT * FROM 'orders.csv'\")"
-
-# 2. Auto-profile your schema, resolve, and open the populated Explorer UI
-idr init --db my_data.duckdb
-idr bootstrap --db my_data.duckdb -o idr_config.yaml --apply
-idr run --db my_data.duckdb --mode FULL --emit-profile-provenance --emit-profile-quality
-IDR_DATABASE=my_data.duckdb idr ui
+pip install "sql-identity-resolution[duckdb,api] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
 ```
 
-### Track B — Isolated Warehouse POC (Snowflake · BigQuery · Databricks)
+### 1. Drag & Drop CSV / Parquet (Zero Cloud Setup)
 
-Uses your existing local credentials (`~/.snowflake/connections.toml`, `gcloud` ADC, or `~/.databrickscfg`). `IDR_SCHEMA_PREFIX=idr_poc_` isolates every metadata/work/out schema so **production is never touched**.
+**Browser Studio:** Launch `idr ui`, drop 2+ extracts (`crm.csv`, `orders.csv`), click through the wizard, and download your clean **Golden CSV**.
+
+**Or 2-command CLI:**
+```bash
+idr ingest crm.csv orders.csv --db my_data.duckdb --bootstrap --run
+idr export --db my_data.duckdb --out golden_profiles.csv
+```
+
+### 2. PostgreSQL / Supabase / Neon
+
+```bash
+pip install "sql-identity-resolution[postgres] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
+idr init -p postgres --dsn "$DATABASE_URL"
+idr bootstrap -p postgres --dsn "$DATABASE_URL" -o idr_config.yaml --apply
+idr run -p postgres --dsn "$DATABASE_URL" --mode FULL --emit-profile-provenance --emit-profile-quality
+```
+
+### 3. Cloud Warehouses (Snowflake · BigQuery · Databricks)
+
+Set `IDR_SCHEMA_PREFIX=idr_poc_` so every metadata/work/out schema is isolated and **production is never touched**:
 
 ```bash
 export IDR_SCHEMA_PREFIX=idr_poc_
-idr init -p snowflake
-idr doctor -p snowflake
+idr init -p snowflake && idr doctor -p snowflake
 idr bootstrap -p snowflake --schema YOUR_RAW_SCHEMA -o idr_config.yaml
 idr run -p snowflake --config idr_config.yaml --mode FULL --dry-run
 ```
 
-*(Replace `snowflake` with `bigquery --project <your-project>` or `databricks`. Full guide + 60-second sanity-check SQL: [Try on Your Own Data](docs/try-on-your-own-data.md).)*
+*(Replace `snowflake` with `bigquery --project <your-project>` or `databricks`. Full guide + sanity-check SQL: [Try on Your Own Data](docs/try-on-your-own-data.md).)*
 
-### Track C — Let Your AI Coding Agent Run It (Claude Code · Cursor · Codex · Antigravity)
+### No Data Handy? 30-Second Synthetic Demo
+
+```bash
+IDR_DATABASE=quickstart_demo.duckdb idr demo --rows 10000
+```
+
+---
+
+<details>
+<summary><b>🤖 AI Coding Agents, MCP & Enterprise Platform Details (Click to Expand)</b></summary>
+
+### Let Your AI Coding Agent Run the POC
 
 Attach [`SKILL.md`](skills/sql-identity-resolution/SKILL.md) (or start the MCP server with `idr mcp`), then paste this prompt:
 
 > *"Using the `sql-identity-resolution` skill (or `idr` CLI with `--json`), run an isolated POC on schema `YOUR_RAW_SCHEMA` with `IDR_SCHEMA_PREFIX=idr_poc_`. Discover tables & columns, generate and validate `idr_config.yaml`, run `--dry-run` first, and summarize cluster sizes, skipped groups, and over-merge risks before running live."*
 
-### Track D — No Data Handy? 30-Second Synthetic Demo
-
-```bash
-IDR_DATABASE=quickstart_demo.duckdb idr demo --rows 10000   # Generates 10K synthetic records, resolves, and opens Explorer UI
-# Or headless CLI only:
-# idr quickstart --rows 10000 --output demo.duckdb
-```
+</details>
 
 ---
 

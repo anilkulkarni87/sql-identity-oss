@@ -202,7 +202,7 @@ Ready to go deeper? Continue to [Getting Started & Installation](getting-started
 
 # Getting Started & Installation
 
-`sql-identity-resolution` runs entirely inside your existing SQL data warehouse. Python (`idr_core`) compiles your declarative rules into dialect-native SQL statements executed directly by **DuckDB**, **Snowflake**, **BigQuery**, or **Databricks**.
+`sql-identity-resolution` runs entirely inside your existing SQL data warehouse or database. Python (`idr_core`) compiles your declarative rules into dialect-native SQL statements executed directly by **DuckDB**, **PostgreSQL / Supabase / Neon**, **Snowflake**, **BigQuery**, or **Databricks**.
 
 > **Tip — Already have your own tables or CSVs?** Jump straight to [Try on Your Own Data](try-on-your-own-data.md) for the 2-minute local CSV/Parquet workflow and zero-risk `IDR_SCHEMA_PREFIX=idr_poc_` warehouse POC guide.
 
@@ -252,14 +252,29 @@ Core dependencies installed automatically: `pyyaml`, `pydantic`.
 | Extra | Installed Packages | Purpose |
 | :--- | :--- | :--- |
 | `duckdb` | `duckdb`, `pytz`, `pandas` | Local embedded analytics and zero-setup testing |
+| `postgres` | `psycopg[binary]` | PostgreSQL / Supabase / Neon adapter (zero extensions required) |
 | `snowflake` | `snowflake-snowpark-python`, `snowflake-connector-python` | Snowflake cloud data warehouse adapter |
 | `bigquery` | `google-cloud-bigquery`, `pandas`, `db-dtypes` | Google Cloud BigQuery adapter |
 | `databricks` | `databricks-sql-connector` | Databricks SQL Warehouse / Unity Catalog adapter |
-| `api` | `fastapi`, `uvicorn`, `PyJWT[crypto]`, `httpx`, `prometheus-client` | FastAPI backend, OIDC auth, and React Web UI server (`idr ui`) |
-| `mcp` | `mcp[fastmcp]` | Model Context Protocol server (`idr mcp`, 38 base tools) |
+| `splink` / `probabilistic` | `splink>=4.0.0`, `duckdb`, `pandas` | Optional real Splink 4/5 EM scoring for `probabilistic_rules` on DuckDB |
+| `api` | `fastapi`, `uvicorn`, `python-multipart`, `PyJWT[crypto]`, `httpx`, `prometheus-client` | FastAPI backend, CSV/Parquet upload, OIDC auth, and React Web UI server (`idr ui`) |
+| `mcp` | `mcp[fastmcp]` | Model Context Protocol server (`idr mcp`, 41 base tools) |
 | `context` | `mcp[fastmcp]` | Governed Domain Context CLI & MCP server (`idr-context`, 9 context tools) |
 | `enterprise` | `redis` | Distributed Redis session lease store for multi-replica API deployments |
 | `all` | All warehouse, `api`, `mcp`, `context`, and `enterprise` packages | Full installation across all engines and interfaces |
+
+### 60-Second Local CSV/Parquet & PostgreSQL Quickstart
+
+```bash
+# 1. Zero-cloud local CSV/Parquet -> auto-bootstrap -> resolve -> export
+idr ingest crm.csv orders.csv --db my_data.duckdb --bootstrap --run
+idr export --db my_data.duckdb --out golden.csv
+
+# 2. PostgreSQL / Supabase / Neon
+idr init -p postgres --dsn "$DATABASE_URL"
+idr bootstrap -p postgres --dsn "$DATABASE_URL" -o idr_config.yaml --apply
+idr run -p postgres --dsn "$DATABASE_URL" --mode FULL
+```
 
 ---
 
@@ -924,6 +939,47 @@ rules:
 ### Rule `confidence_weight` on Deterministic Edges
 Explicit `confidence_weight` values in `(0.0, 1.0]` propagate directly onto `idr_out.identity_edges_current.edge_score` for both `EXACT` and `COMPOSITE_EXACT` rules (defaulting to `1.0` when unset). Multi-Lens `min_edge_score` filters then apply uniformly across deterministic, composite, and external ML edges, while `EdgeInfo.is_external` accurately distinguishes external pair sources from weighted deterministic edges.
 
+### Zero-Code Declarative Probabilistic Hybrid (`probabilistic_rules:`)
+Add fuzzy matching directly in YAML without writing external scoring scripts. Before Stage 4 (`edge_building`), non-strict runs materialize scored candidate pairs into `idr_work.idr_prob_pairs_<id>` and register them in `idr_meta.external_edge_source` so degree capping (`max_degree`), `min_score`, and `entity_kind` isolation apply automatically:
+
+```yaml
+probabilistic_rules:
+  - id: person_fuzzy
+    columns:
+      - { name: first_name, match: fuzzy }
+      - { name: last_name, match: fuzzy }
+      - { name: dob, match: exact }
+    blocking_rules: auto
+    prior_prob: 0.05
+    score_floor: 0.50
+    min_score: 0.85
+    max_degree: 25
+    engine: auto        # auto | splink | sql
+```
+
+| Warehouse / Dialect | `engine: auto` Behavior | `engine: splink` Behavior |
+| :--- | :--- | :--- |
+| **DuckDB** (`[splink]` installed) | Runs real **Splink 4/5 EM** (`DuckDBAPI`, `estimate_u_using_random_sampling` + `estimate_parameters_using_expectation_maximisation`) | Runs real **Splink 4/5 EM**; raises error on missing install or runtime failure |
+| **DuckDB** (no `splink` extra) | Falls back to pure-SQL Fellegi–Sunter (`jaro_winkler_similarity`) | Raises actionable `ImportError` (`pip install 'sql-identity-resolution[splink]'`) |
+| **Snowflake** | Pure-SQL Fellegi–Sunter using native `JAROWINKLER_SIMILARITY(a, b) / 100.0` | Raises `ValueError` (Splink has no native Snowflake SQL backend) |
+| **Databricks / BigQuery / PostgreSQL** | Pure-SQL Fellegi–Sunter using portable exact/prefix similarity | Raises `ValueError` (use `external_edges:` for Splink `SparkAPI` / external EM output) |
+
+> **Tip — Running Splink at scale on Databricks or Snowflake:** Run Splink EM externally (e.g., `SparkAPI` in a Databricks notebook or DuckDB on an extract) and write scored pairs to a warehouse table registered under `external_edges:`. Use the **Probabilistic Threshold Simulator** slider inside `idr ui` (`Identity Studio → Matching Rules`) to preview `net_merges`, `max_cluster_size`, and `chain_risk` before applying a threshold.
+
+### YAML-Native Pre-Commit Circuit Breakers (`circuit_breakers:`)
+Persist blast-radius guardrails directly in `idr_meta.config_extension` so every scheduled or UI run vetoes catastrophic merges *before* mutating `idr_out.*_current`:
+
+```yaml
+circuit_breakers:
+  enabled: true
+  max_moved_entities_pct: 15.0
+  max_cluster_delta_pct: 20.0
+  max_cluster_size: 250
+  max_singleton_rate_delta_pct: 10.0
+```
+
+CLI flags (`--max-moved-pct`, `--max-cluster-delta-pct`) override persisted YAML values when provided. Tripped breakers raise `CircuitBreakerTripped` (`code = "CIRCUIT_BREAKER_TRIPPED"`).
+
 ### CDC / Soft-Delete Tombstones (`deleted_column` / `is_deleted_expr`)
 Configure either a boolean `deleted_column` (e.g., `_fivetran_deleted`) or a SQL predicate `is_deleted_expr` (e.g., `op = 'd'` or `deleted_at IS NOT NULL`) on any source. When combined with `deduplicate: true`, deduplication runs **before** evaluating the tombstone predicate so newer deletes supersede older inserts and later updates resurrect entities cleanly. In `INCR` mode, tombstones split affected clusters, purge dissolved clusters/profiles, emit `RETIRED_DELETED` / `SPLIT` rows in `identity_activation_delta`, and advance watermarks monotonically.
 
@@ -1232,7 +1288,19 @@ idr run --platform databricks --mode INCR
 
 ![Databricks Full IDR Run](assets/recordings/idr-databricks-run.gif)
 
-> **Note — Custom Schema & Dataset Prefixing:** By default IDR uses `idr_meta`, `idr_work`, and `idr_out`. Set `IDR_SCHEMA_PREFIX` (e.g. `idr_poc_`) or individual overrides (`IDR_META_SCHEMA`, `IDR_WORK_SCHEMA`, `IDR_OUT_SCHEMA`) across DuckDB, Snowflake, BigQuery, and Databricks to isolate POCs or multiple environments in the same catalog/database.
+> **Note — Custom Schema & Dataset Prefixing:** By default IDR uses `idr_meta`, `idr_work`, and `idr_out`. Set `IDR_SCHEMA_PREFIX` (e.g. `idr_poc_`) or individual overrides (`IDR_META_SCHEMA`, `IDR_WORK_SCHEMA`, `IDR_OUT_SCHEMA`) across DuckDB, PostgreSQL, Snowflake, BigQuery, and Databricks to isolate POCs or multiple environments in the same catalog/database.
+
+### PostgreSQL / Supabase / Neon
+
+```bash
+pip install "sql-identity-resolution[postgres] @ https://github.com/anilkulkarni87/sql-identity-oss/releases/download/v0.9.0/sql_identity_resolution-0.9.0-py3-none-any.whl"
+idr init -p postgres --dsn "$DATABASE_URL"
+idr bootstrap -p postgres --dsn "$DATABASE_URL" -o idr_config.yaml --apply
+idr run -p postgres --dsn "$DATABASE_URL" --mode FULL
+```
+
+- **Zero Extensions Required**: Uses native PostgreSQL `ENCODE(SHA256(CONVERT_TO(..., 'UTF8')), 'hex')` (no `pgcrypto` needed), `to_regclass()` table introspection, and `statement_timeout` query budgets.
+- **Adapter**: `idr_core/adapters/postgres.py` (`PostgresAdapter`).
 
 ---
 
@@ -1273,6 +1341,7 @@ idr run --platform databricks --mode INCR
 | Table | Purpose | Key Columns |
 | :--- | :--- | :--- |
 | `idr_out.identity_resolved_membership_current` | Canonical mapping of every `entity_key` to its persistent `resolved_id`. | `entity_key`, `resolved_id`, `run_id`, `updated_at` |
+| `idr_out.identity_membership_history` | Versioned per-run membership snapshots powering `idr diff` and `idr rollback` (retained per `IDR_GRAPH_HISTORY_MAX_RUNS`, default `10`). | `run_id`, `entity_key`, `resolved_id`, `recorded_at` |
 | `idr_out.identity_identifiers_current` | Current normalized identifiers per `entity_key` (powers candidate expansion & no-watermark state-diffing). | `entity_key`, `identifier_type`, `identifier_value_norm`, `is_hashed`, `updated_at` |
 | `idr_out.identity_clusters_current` | Cluster-level quality and confidence metrics. | `resolved_id`, `cluster_size`, `confidence_score`, `edge_diversity`, `edge_count`, `max_fanout`, `match_density`, `primary_reason`, `updated_at` |
 | `idr_out.edge_evidence` | Granular match evidence trail for every edge ("why did A match B"). | `run_id`, `entity_key_a`, `entity_key_b`, `rule_id`, `identifier_type`, `match_value`, `score` |
@@ -2044,6 +2113,13 @@ engine.close()
 
 When real-time resolution is enabled and hydrated, the MCP tool `resolve_entity_360` automatically serves lookups from the `ServingStore` (`served_via: "realtime:<backend>"`) and falls back transparently to warehouse SQL otherwise.
 
+### Real-Time ServingStore Playground UI (`/realtime`)
+
+Launch `idr ui` and open **Real-Time** (`/realtime`) in the sidebar to:
+- View live `ServingStore` status (backend, indexed entities, identifier keys, provisional count) or follow the inline setup snippet when disabled.
+- Trigger **Incremental Sync**, **Full Sync**, or **Flush Provisional** actions in one click.
+- Test single-entity lookups interactively with `update_index` / `include_profile` toggles, sub-ms latency badges, clickable links to `/explorer?cluster=...`, Golden Profile JSON preview, and a rolling lookup history.
+
 ---
 
 ## Hot-vs-Cold Parity & Privacy Guarantees
@@ -2130,7 +2206,7 @@ All commands support `--json` for agent and script consumption and auto-detect `
 
 ## 4. Exposed MCP Surface (9 Context Tools · 3 Resources · 3 Prompts)
 
-Together with the **38 base MCP tools** in `idr_mcp` (documented in [Interfaces, API & MCP](interfaces-and-dbt.md)), the project ships **47 MCP tools total**.
+Together with the **41 base MCP tools** in `idr_mcp` (documented in [Interfaces, API & MCP](interfaces-and-dbt.md)), the project ships **50 MCP tools total**.
 
 ### 9 `idr_context` Tools
 
@@ -2568,6 +2644,11 @@ See [output previews and repeatable acceptance checks](output-previews-and-evalu
 | Command | Description | Example |
 | :--- | :--- | :--- |
 | `idr quickstart` | Generate synthetic retail data and run a complete local DuckDB resolution pipeline. | `idr quickstart --rows 10000 --output demo.duckdb` |
+| `idr ingest` | Load local CSV/Parquet/JSON files into DuckDB (optional `--bootstrap --run`). | `idr ingest crm.csv orders.csv --db demo.duckdb --bootstrap --run` |
+| `idr export` | Export `golden_profiles`, `membership`, or `clusters` to CSV or Parquet. | `idr export --db demo.duckdb --out golden.csv` |
+| `idr why-not` / `idr why` | Deterministically explain why two entity keys merged (bridge path) or did not merge (gate checklist, PII masked by default). | `idr why-not crm:1 orders:2 --db demo.duckdb --json` |
+| `idr diff` | Compare two saved graph membership snapshots (`run_id`, `previous`/`HEAD~1`, `current`). | `idr diff previous current --db demo.duckdb --json` |
+| `idr rollback` | Preview or restore membership & clusters to a prior snapshot (`--dry-run`, `--restore-config`). | `idr rollback previous --dry-run --db demo.duckdb` |
 | `idr bootstrap` | Auto-profile warehouse tables and synthesize production YAML configuration (`--apply` loads to warehouse). | `idr bootstrap --platform bigquery --schema ecommerce_synth --output idr_config.yaml --apply` |
 | `idr doctor` | Run production readiness diagnostics (connectivity, permissions, schemas, watermarks, guardrails). | `idr doctor --platform bigquery --project my-project` |
 | `idr evaluate` | Compute Pairwise Precision/Recall/F1 against ground truth or build stratified audit samples (`idr_out.evaluation_sample`). | `idr evaluate --platform bigquery --project my-project` |
@@ -2608,6 +2689,10 @@ IDR_DATABASE=demo.duckdb idr ui --port 8000
 ### Design System & Global Workbench Controls
 - **Crisp Daylight & Dark Engineering Themes**: Defaults to **Crisp Daylight Engineering** (`IBM Plex Sans` + `JetBrains Mono` with `tabular-nums` and 1px structural borders) with a persistent **Daylight / Dark appearance toggle** in the sidebar footer.
 - **Top-Bar `Run Pipeline` Slide-Over Drawer**: On configured workspaces, clicking **`Run Pipeline`** in the top header opens a focused slide-over execution drawer (`INCR` vs `FULL`, `Dry Run`, guardrails, and live stage telemetry) without routing back through the setup wizard.
+- **Essentials / Advanced Navigation Toggle**: Defaults to a streamlined SMB sidebar (`Dashboard`, `Explorer`, `Run History`, `Real-Time`, `Identity Studio`) and toggles cleanly to reveal enterprise views (`Semantic & Segments`, `Data Model`, `Settings`).
+- **Drag-and-Drop CSV/Parquet Studio & Golden CSV Export**: Drop CSV/Parquet/JSON files directly into Identity Studio (`POST /api/ingest/upload`) and export Golden Profiles in one click from Dashboard or Explorer (`GET /api/export/golden`).
+- **Probabilistic Threshold Simulator & `Why / Why Not?` Debugger**: Tune `min_score` / `max_degree` with live Union-Find chain-risk curves in `Identity Studio → Matching Rules`, and inspect exact merge bridges or blocking rules in Explorer's `Why / Why Not?` slide-over drawer.
+- **Graph History Diff/Rollback & Real-Time Playground**: Compare/restore snapshots directly inside **Run History (`/runs`)** and test live `ServingStore` lookups in **Real-Time (`/realtime`)**.
 - **Global `AI Copilot (⌘K)` Drawer**: Accessible from the top bar or via `⌘K` / `Ctrl+K` on any screen for natural-language graph Q&A, largest-cluster forensics, anomaly triage (`+ Exclude Hub`), and performance trend diagnostics.
 
 ### Authentication Modes
@@ -2675,6 +2760,14 @@ For the complete proposal, privacy, policy, preview and comparison workflow, see
 | `GET /api/semantic/export` | Export Snowflake Semantic View YAML, Databricks Metric View YAML, or JSON manifest. |
 | `POST /api/semantic/publish` | Dry-run or apply warehouse `COMMENT` / `SET OPTIONS` DDL (`require_write_access`). |
 | `GET` / `POST` / `DELETE /api/segments*` | List, create/validate, preview Zero-PII gate counts, materialize (`idr_out.segment_<id>`), AI-suggest, and delete segments. |
+| `POST /api/ingest/upload` | Upload CSV/Parquet/JSON into local DuckDB with auto-detected identifier hints. |
+| `GET /api/export/golden` | Stream `golden_profiles`, `membership`, or `clusters` as downloadable CSV/Parquet. |
+| `GET /api/probabilistic/sources` | List active declarative `probabilistic_rules` and external scored edge sources. |
+| `POST /api/probabilistic/simulate` | Compute counterfactual Union-Find merge counts, chain risk, and threshold curve. |
+| `POST /api/probabilistic/apply` | Persist updated `min_score` / `max_degree` (`require_write_access`). |
+| `GET /api/explorer/diagnose-pair` | Deterministically explain why two entity keys are `MERGED` or `NOT_MERGED` (PII masked). |
+| `GET /api/runs/commits` / `GET /api/runs/diff` | List saved membership snapshots and diff any two runs (`previous`, `HEAD~1`, `current`). |
+| `POST /api/runs/{run_id}/rollback` | Preview (`dry_run: true`) or execute reversible graph rollback (`require_write_access`). |
 | `GET /metrics` | Prometheus metrics endpoint (`idr_entities_processed_total`, `idr_clusters_impacted_total`, `idr_last_run_duration_seconds`). |
 
 ---
@@ -2801,8 +2894,10 @@ Add to `.vscode/settings.json`:
 - **Standalone HTTP**: Run `IDR_MCP_TRANSPORT=streamable-http idr-mcp` to expose Streamable HTTP directly (prefer `stdio` via `idr mcp` or `idr-context mcp` for local desktop clients).
 - **Self-Documenting Specs**: Exposes MCP Resources (`idr://spec/config-schema`, `idr://spec/cli-commands`, `idr://spec/canonicalizers`), the `model_config_from_tables` prompt, [`llms.txt`](llms.txt), and [`skills/sql-identity-resolution/SKILL.md`](https://github.com/anilkulkarni87/sql-identity-oss/blob/main/skills/sql-identity-resolution/SKILL.md).
 
-### Exposed MCP Tools (38 Base Tools + 9 Context Tools = 47 Total)
-The base `idr_mcp` server exposes **38 tools** (`33` in `idr_mcp/server.py` + `5` in `idr_mcp/semantic_tools.py`). The standalone `idr_context` wrapper adds **9 governed KB/policy/analytics tools**—see [Domain Context & Governed Agent MCP](domain-context.md) for the full context tool reference.
+### Exposed MCP Tools (41 Base Tools + 9 Context Tools = 50 Total)
+The base `idr_mcp` server exposes **41 tools** (`33` in `idr_mcp/server.py` + `5` in `idr_mcp/semantic_tools.py` + `3` in `idr_mcp/diagnostics_tools.py`). The standalone `idr_context` wrapper adds **9 governed KB/policy/analytics tools**—see [Domain Context & Governed Agent MCP](domain-context.md) for the full context tool reference.
+- `diagnose_entity_pair(entity_key_a, entity_key_b)` — Deterministically explain `MERGED` bridge paths or `NOT_MERGED` blocking gates (PII masked by default).
+- `diff_graph_runs(run_a, run_b, limit)` & `rollback_identity_graph(target_run_id, dry_run, confirmation_token, restore_config)` — Zero-PII graph diffing and 2-step confirmation-gated rollback.
 - `resolve_entity_360(identifier_value, identifier_type)` (legacy alias `resolve_customer_360`) — Single-call Entity 360 context grounding across domains (canonical identity, golden profile, linked records & identifiers).
 - `get_semantic_catalog(lens_id, max_categorical_values)` — Retrieve the strictly Zero-PII Golden Layer v2 semantic catalog across `entity_kind`s, survivorship rules, and quality metrics.
 - `export_semantic_spec(format, lens_id, ...)` — Export `manifest`, `snowflake`, or `databricks` semantic specifications.
@@ -3572,6 +3667,24 @@ source counts, precise durations and changed-cluster counts are not reconstructe
 See [output previews and repeatable acceptance checks](output-previews-and-evaluation.md) for source deduplication in profile aggregation, explicit data-preview budgets, grouped state output semantics and configurable label acceptance.
 
 ---
+
+## YAML-Native Pre-Commit Circuit Breakers
+
+Configure blast-radius safety thresholds under `circuit_breakers:` in YAML (stored in `idr_meta.config_extension`) or via CLI flags (`--max-moved-pct`, `--max-cluster-delta-pct`):
+
+- `max_moved_entities_pct`: maximum share of previously resolved entities allowed to change cluster IDs.
+- `max_cluster_delta_pct`: maximum absolute cluster count delta vs the prior baseline.
+- `max_cluster_size`: absolute ceiling on the largest proposed cluster (protects against snowball merges even on an initial `FULL` run).
+- `max_singleton_rate_delta_pct`: maximum percentage-point shift in singleton cluster share.
+
+Thresholds are evaluated against `idr_work.lp_labels` and the pre-Stage-8 backup *before* any `idr_out.*_current` table is modified. Violations fail fast with `CircuitBreakerTripped` (`error_code: "CIRCUIT_BREAKER_TRIPPED"`).
+
+## Git-for-Identity-Graph (`idr diff` & `idr rollback`)
+
+Every successful run records a compact `(run_id, entity_key, resolved_id, recorded_at)` snapshot in `idr_out.identity_membership_history` (retention controlled by `IDR_GRAPH_HISTORY_MAX_RUNS`, default `10`; set `0` to disable):
+
+- **`idr diff [run_a] [run_b]`** (`GET /api/runs/diff`, MCP `diff_graph_runs`): compares any two snapshots (`run_id`, prefix, `previous`/`HEAD~1`, or `current`) and reports entities added/removed/moved, `cluster_delta`, `merges_count`, `splits_count`, and zero-PII sample transitions.
+- **`idr rollback <run_id> [--dry-run] [--restore-config]`** (`POST /api/runs/{run_id}/rollback`, MCP `rollback_identity_graph`): previews or restores `idr_out.identity_resolved_membership_current` and `idr_out.identity_clusters_current`, logs a `ROLLBACK` audit row in `idr_out.run_history`, and snapshots itself so even rollbacks are reversible.
 
 ## Operational Caveats & Recovery
 

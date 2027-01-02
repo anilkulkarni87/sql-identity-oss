@@ -203,4 +203,12 @@ def validate_config(config: Dict[str, Any]) -> bool:
         rt_cfg = RealtimeConfig.model_validate(config["realtime"])
         if rt_cfg.write_back_table:
             validate_fqn(rt_cfg.write_back_table, "realtime.write_back_table")
+    if config.get("probabilistic_rules") is not None:
+        from ..probabilistic import validate_probabilistic_rules
+
+        validate_probabilistic_rules(config["probabilistic_rules"])
+    if config.get("circuit_breakers") is not None:
+        from ..circuit_breakers import validate_circuit_breakers
+
+        validate_circuit_breakers(config["circuit_breakers"])
     return True

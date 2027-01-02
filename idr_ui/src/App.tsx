@@ -3,10 +3,14 @@ import { Routes, Route, Link, useLocation } from 'react-router-dom'
 import {
     LayoutDashboard, Network, History, Settings as SettingsIcon,
     Database, SlidersHorizontal, PanelLeftClose, PanelLeftOpen,
-    Menu, X, Sun, Moon, Play, Bot, Loader2, Layers
+    Menu, X, Sun, Moon, Play, Bot, Loader2, Layers, Zap
 } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, setTokenGetter } from './api/client'
+import { setIngestTokenGetter } from './api/ingestExport'
+import { setDiagnosticsTokenGetter } from './api/diagnostics'
+import { setGraphHistoryTokenGetter } from './api/graphHistory'
+import { setRealtimeTokenGetter } from './api/realtime'
 import { useIDRAuth } from './auth/IDRAuthProvider'
 import { ToastProvider } from './components/Toast'
 import { ThemeProvider, useTheme } from './utils/theme'
@@ -20,15 +24,17 @@ const Settings = lazy(() => import('./pages/Settings'))
 const SetupWizard = lazy(() => import('./pages/Setup/SetupWizard'))
 const DataModel = lazy(() => import('./pages/DataModel'))
 const SemanticPage = lazy(() => import('./pages/Semantic'))
+const RealtimePlayground = lazy(() => import('./pages/RealtimePlayground'))
 
 const NAV_ITEMS = [
-    { to: '/', label: 'Dashboard', icon: LayoutDashboard, section: 'Observe' },
-    { to: '/explorer', label: 'Explorer', icon: Network, section: 'Observe' },
-    { to: '/semantic', label: 'Semantic & Segments', icon: Layers, section: 'Observe' },
-    { to: '/runs', label: 'Run History', icon: History, section: 'Observe' },
-    { to: '/model', label: 'Data Model', icon: Database, section: 'Configure' },
-    { to: '/setup', label: 'Identity Studio', icon: SlidersHorizontal, section: 'Configure' },
-    { to: '/settings', label: 'Settings', icon: SettingsIcon, section: 'Configure' },
+    { to: '/', label: 'Dashboard', icon: LayoutDashboard, section: 'Observe', advanced: false },
+    { to: '/explorer', label: 'Explorer', icon: Network, section: 'Observe', advanced: false },
+    { to: '/runs', label: 'Run History', icon: History, section: 'Observe', advanced: false },
+    { to: '/realtime', label: 'Real-Time', icon: Zap, section: 'Observe', advanced: false },
+    { to: '/setup', label: 'Identity Studio', icon: SlidersHorizontal, section: 'Configure', advanced: false },
+    { to: '/semantic', label: 'Semantic & Segments', icon: Layers, section: 'Observe', advanced: true },
+    { to: '/model', label: 'Data Model', icon: Database, section: 'Configure', advanced: true },
+    { to: '/settings', label: 'Settings', icon: SettingsIcon, section: 'Configure', advanced: true },
 ] as const
 
 function RouteFallback() {
@@ -55,6 +61,24 @@ function AppShell() {
     const [collapsed, setCollapsed] = useState(false)
     const [mobileOpen, setMobileOpen] = useState(false)
     const [copilotOpen, setCopilotOpen] = useState(false)
+    const [showAdvancedNav, setShowAdvancedNav] = useState(() => {
+        try {
+            return localStorage.getItem('idr_ui_nav_mode') === 'advanced'
+        } catch {
+            return false
+        }
+    })
+    const toggleAdvancedNav = () => {
+        setShowAdvancedNav((prev) => {
+            const next = !prev
+            try {
+                localStorage.setItem('idr_ui_nav_mode', next ? 'advanced' : 'essentials')
+            } catch {
+                // ignore storage errors
+            }
+            return next
+        })
+    }
 
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
@@ -70,8 +94,16 @@ function AppShell() {
     useEffect(() => {
         if (auth.isAuthenticated && auth.user?.access_token) {
             setTokenGetter(() => auth.user?.access_token)
+            setIngestTokenGetter(() => auth.user?.access_token)
+            setDiagnosticsTokenGetter(() => auth.user?.access_token)
+            setGraphHistoryTokenGetter(() => auth.user?.access_token)
+            setRealtimeTokenGetter(() => auth.user?.access_token)
         } else {
             setTokenGetter(() => undefined)
+            setIngestTokenGetter(() => undefined)
+            setDiagnosticsTokenGetter(() => undefined)
+            setGraphHistoryTokenGetter(() => undefined)
+            setRealtimeTokenGetter(() => undefined)
         }
     }, [auth.isAuthenticated, auth.user])
 
@@ -183,35 +215,50 @@ function AppShell() {
                 </div>
 
                 <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-4">
-                    {(['Observe', 'Configure'] as const).map((section) => (
-                        <div key={section} className="space-y-0.5">
-                            {!collapsed && (
-                                <div className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-ink-muted">
-                                    {section}
-                                </div>
-                            )}
-                            {NAV_ITEMS.filter((item) => item.section === section).map((item) => {
-                                const Icon = item.icon
-                                const active = isActive(item.to)
-                                return (
-                                    <Link
-                                        key={item.to}
-                                        to={item.to}
-                                        aria-current={active ? 'page' : undefined}
-                                        title={collapsed ? item.label : undefined}
-                                        className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                                            active
-                                                ? 'bg-selected text-accent border border-accent-border'
-                                                : 'text-ink-secondary hover:text-ink hover:bg-hover border border-transparent'
-                                        } ${collapsed ? 'justify-center px-0' : ''}`}
-                                    >
-                                        <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-accent' : 'text-ink-muted'}`} />
-                                        {!collapsed && <span className="truncate">{item.label}</span>}
-                                    </Link>
-                                )
-                            })}
-                        </div>
-                    ))}
+                    {(['Observe', 'Configure'] as const).map((section) => {
+                        const visible = NAV_ITEMS.filter(
+                            (item) => item.section === section && (showAdvancedNav || !item.advanced || isActive(item.to))
+                        )
+                        if (visible.length === 0) return null
+                        return (
+                            <div key={section} className="space-y-0.5">
+                                {!collapsed && (
+                                    <div className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-ink-muted">
+                                        {section}
+                                    </div>
+                                )}
+                                {visible.map((item) => {
+                                    const Icon = item.icon
+                                    const active = isActive(item.to)
+                                    return (
+                                        <Link
+                                            key={item.to}
+                                            to={item.to}
+                                            aria-current={active ? 'page' : undefined}
+                                            title={collapsed ? item.label : undefined}
+                                            className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                                                active
+                                                    ? 'bg-selected text-accent border border-accent-border'
+                                                    : 'text-ink-secondary hover:text-ink hover:bg-hover border border-transparent'
+                                            } ${collapsed ? 'justify-center px-0' : ''}`}
+                                        >
+                                            <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-accent' : 'text-ink-muted'}`} />
+                                            {!collapsed && <span className="truncate">{item.label}</span>}
+                                        </Link>
+                                    )
+                                })}
+                            </div>
+                        )
+                    })}
+                    {!collapsed && (
+                        <button
+                            type="button"
+                            onClick={toggleAdvancedNav}
+                            className="w-full text-left px-2.5 py-1.5 rounded-md text-[11px] font-medium text-ink-muted hover:text-ink hover:bg-hover transition-colors"
+                        >
+                            {showAdvancedNav ? 'Hide advanced tools' : 'Show advanced (3)'}
+                        </button>
+                    )}
                 </nav>
 
                 <div className="p-2 border-t border-line space-y-1.5 shrink-0">
@@ -350,6 +397,7 @@ function AppShell() {
                             <Route path="/explorer" element={<Explorer />} />
                             <Route path="/semantic" element={<SemanticPage />} />
                             <Route path="/runs" element={<Runs />} />
+                            <Route path="/realtime" element={<RealtimePlayground />} />
                             <Route path="/model" element={<DataModel />} />
                             <Route path="/settings" element={<Settings />} />
                         </Routes>

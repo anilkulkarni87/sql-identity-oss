@@ -27,11 +27,13 @@ def _register_builtins() -> None:
     from .bigquery import BigQueryAdapter
     from .databricks import DatabricksAdapter
     from .duckdb import DuckDBAdapter
+    from .postgres import PostgresAdapter
     from .snowflake import SnowflakeAdapter
 
     _ADAPTER_REGISTRY.update(
         {
             "duckdb": DuckDBAdapter,
+            "postgres": PostgresAdapter,
             "snowflake": SnowflakeAdapter,
             "bigquery": BigQueryAdapter,
             "databricks": DatabricksAdapter,

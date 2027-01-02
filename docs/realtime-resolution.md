@@ -208,6 +208,13 @@ engine.close()
 
 When real-time resolution is enabled and hydrated, the MCP tool `resolve_entity_360` automatically serves lookups from the `ServingStore` (`served_via: "realtime:<backend>"`) and falls back transparently to warehouse SQL otherwise.
 
+### Real-Time ServingStore Playground UI (`/realtime`)
+
+Launch `idr ui` and open **Real-Time** (`/realtime`) in the sidebar to:
+- View live `ServingStore` status (backend, indexed entities, identifier keys, provisional count) or follow the inline setup snippet when disabled.
+- Trigger **Incremental Sync**, **Full Sync**, or **Flush Provisional** actions in one click.
+- Test single-entity lookups interactively with `update_index` / `include_profile` toggles, sub-ms latency badges, clickable links to `/explorer?cluster=...`, Golden Profile JSON preview, and a rolling lookup history.
+
 ---
 
 ## Hot-vs-Cold Parity & Privacy Guarantees

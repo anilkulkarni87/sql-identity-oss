@@ -4,15 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SQL Identity Resolution — Headless, Warehouse-Native Identity Engine</title>
-  <meta name="description" content="Headless, warehouse-native deterministic &amp; external-edge identity resolution, Golden Layer v2, Zero-PII Semantic Publishing, Governed Segments, and Domain Context (idr_context) for Snowflake, Databricks, BigQuery, and DuckDB. 47 MCP agent tools (38 base + 9 governed domain context) with strict OIDC, RBAC, and fail-closed RTBF." />
+  <meta name="description" content="Headless, warehouse-native deterministic &amp; external-edge identity resolution, Golden Layer v2, Zero-PII Semantic Publishing, Governed Segments, and Domain Context (idr_context) for Snowflake, Databricks, BigQuery, PostgreSQL, and DuckDB. 50 MCP agent tools (41 base + 9 governed domain context) with strict OIDC, RBAC, and fail-closed RTBF." />
   <link rel="canonical" href="https://anilkulkarni87.github.io/sql-identity-oss/" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://anilkulkarni87.github.io/sql-identity-oss/" />
   <meta property="og:title" content="SQL Identity Resolution — Headless, Warehouse-Native Identity Engine" />
-  <meta property="og:description" content="Unify entities &amp; publish governed context inside Snowflake, Databricks, BigQuery, and DuckDB. 47 MCP tools (38 base + 9 idr_context), zero data egress, and hardened security defaults." />
+  <meta property="og:description" content="Unify entities &amp; publish governed context inside Snowflake, Databricks, BigQuery, PostgreSQL, and DuckDB. 50 MCP tools (41 base + 9 idr_context), zero data egress, and hardened security defaults." />
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:title" content="SQL Identity Resolution — Warehouse-Native Identity Engine" />
-  <meta name="twitter:description" content="Deterministic + external-edge entity resolution, Golden Layer v2, idr_context KB/policy wrapper, and 47 MCP agent tools across 4 SQL engines." />
+  <meta name="twitter:description" content="Deterministic + external-edge entity resolution, Golden Layer v2, idr_context KB/policy wrapper, and 50 MCP agent tools across 5 SQL engines." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -348,8 +348,8 @@
             <div class="text-xs font-medium text-[#475569] mt-1">100% SQL Parity</div>
           </div>
           <div class="p-5 sm:p-6">
-            <div class="font-mono text-2xl sm:text-3xl font-extrabold text-[#059669]">47 Tools</div>
-            <div class="text-xs font-medium text-[#475569] mt-1">38 Base + 9 Context MCP</div>
+            <div class="font-mono text-2xl sm:text-3xl font-extrabold text-[#059669]">50 Tools</div>
+            <div class="text-xs font-medium text-[#475569] mt-1">41 Base + 9 Context MCP</div>
           </div>
           <div class="p-5 sm:p-6">
             <div class="font-mono text-2xl sm:text-3xl font-extrabold text-[#0F172A]">0 Moves</div>
@@ -1010,7 +1010,7 @@ idr-context metrics query --policy ./my_policy.yaml --dims _entity_kind --metric
 idr-context mcp --context ./examples/context/marketing -p duckdb --db demo.duckdb`,
       mcp: `# 1. Remote /mcp is DISABLED by default (set IDR_ENABLE_REMOTE_MCP=true to opt in)
 #    Runs behind MCPAuthMiddleware with strict per-user adapter scoping (no cross-user fallback)
-#    47 tools total: 38 base tools (idr_mcp) + 9 governed context tools (idr_context)
+#    50 tools total: 41 base tools (idr_mcp) + 9 governed context tools (idr_context)
 IDR_ENABLE_REMOTE_MCP=true IDR_AUTH_ISSUER=https://your-idp/realms/idr \
 uvicorn idr_api.main:app --host 127.0.0.1 --port 8000
 

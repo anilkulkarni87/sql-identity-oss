@@ -14,8 +14,12 @@ from pydantic import BaseModel
 
 
 class ConnectionRequest(BaseModel):
-    platform: str  # duckdb, snowflake, bigquery, databricks
+    platform: str  # duckdb, postgres, snowflake, bigquery, databricks
     connection_string: Optional[str] = None
+    dsn: Optional[str] = None  # PostgreSQL / Supabase / Neon
+    host: Optional[str] = None
+    port: Optional[int] = None
+    sslmode: Optional[str] = None
     project_id: Optional[str] = None  # BigQuery
     dataset: Optional[str] = None  # BigQuery default dataset
     location: Optional[str] = None  # BigQuery location

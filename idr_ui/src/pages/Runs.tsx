@@ -6,6 +6,7 @@ import {
     Search, RefreshCw, XCircle, Copy, Check, GitCompareArrows
 } from 'lucide-react'
 import { api } from '../api/client'
+import GraphHistoryPanel from './Runs/GraphHistoryPanel'
 
 interface RunSummary {
     run_id: string
@@ -154,6 +155,8 @@ export default function Runs() {
                     <ArrowRight className="w-3.5 h-3.5 text-ink-muted" />
                 </button>
             </div>
+
+            <GraphHistoryPanel />
 
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1 p-0.5 bg-subtle border border-line rounded-md">

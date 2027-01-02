@@ -188,6 +188,9 @@ def register_semantic_tools(mcp, get_adapter_fn: Callable[[], Any]) -> Dict[str,
             return json.dumps({"error": "Not connected to warehouse"})
         return json.dumps(build_semantic_catalog(adapter, lens_id="default").model_dump(), indent=2, default=str)
 
+    from idr_mcp.diagnostics_tools import register_diagnostics_tools
+
+    diag_tools = register_diagnostics_tools(mcp, get_adapter_fn)
     return {
         "get_semantic_catalog": get_semantic_catalog,
         "export_semantic_spec": export_semantic_spec,
@@ -195,4 +198,5 @@ def register_semantic_tools(mcp, get_adapter_fn: Callable[[], Any]) -> Dict[str,
         "preview_segment": preview_segment,
         "materialize_segment": materialize_segment,
         "golden_catalog_resource": golden_catalog_resource,
+        **diag_tools,
     }
