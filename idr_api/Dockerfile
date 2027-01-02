@@ -12,7 +12,7 @@ RUN apt-get update \
 
 # Install the package with API + DuckDB support
 COPY pyproject.toml ./
-COPY Readme.md Readme.md
+COPY README.md README.md
 COPY idr_core/ idr_core/
 COPY idr_api/ idr_api/
 COPY idr_mcp/ idr_mcp/
